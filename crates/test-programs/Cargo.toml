@@ -49,6 +49,11 @@ path = "programs/blobstore/container.rs"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "blobstore_deleted"
+path = "programs/blobstore/deleted.rs"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "blobstore_unstable"
 path = "programs/blobstore/unstable.rs"
 crate-type = ["cdylib"]
