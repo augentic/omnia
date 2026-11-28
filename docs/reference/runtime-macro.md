@@ -6,7 +6,7 @@ Every key the `omnia::runtime!` macro accepts, with exact semantics. The task-or
 
 | Key | Purpose | You need it when |
 | --- | ------- | ---------------- |
-| `hosts:` | The `Host: Backend` map — which WASI interfaces are linked and what implements them | Always (except a backend-less command runtime) |
+| `hosts:` | The `Host: Backend` map — which WASI interfaces are linked and what implements them; a row may be a `match` that chooses its backend at boot | Always (except a backend-less command runtime) |
 | `mode:` | `server` (default) or `command` | Running jobs/CLIs instead of servers |
 | `manifest:` | Compile in a default manifest *path* | You want `run` with no arguments to work |
 | `guests:`, `mounts:`, `env:`, `plugins:` | Compile in a default manifest *value* (inline), the guests embedded | Same as `manifest:`, but self-contained — no TOML file and no `.wasm` beside the binary at run time |
@@ -15,12 +15,12 @@ There is no key for raw argv passthrough: a command-mode runtime with a compiled
 
 ## `hosts:`
 
-Each entry is a `Host: Backend` pair:
+Each entry is a `Host: Backend` pair, or a [`match`](#choosing-a-backend-at-boot) whose arms name the backends:
 
 - The **host** type (`WasiHttp`, `WasiKeyValue`, ...) is the interface implementation from an `omnia-wasi-*` crate. It links the WASI functions into the wasmtime linker and, for trigger interfaces, runs a server.
 - The **backend** type (`HttpDefault`, `KeyValueDefault`, or a production client such as `omnia_redis::Client`) is what the host delegates to. Every backend implements `omnia::Connect` and configures itself from environment variables at startup.
 
-The macro generates a `Backends` bundle (one connected backend per entry, with one `omnia::Provides` accessor impl per row), the wiring that links each host and runs every host's `Host::run` (a no-op for capability hosts; the serve loop for trigger hosts), and a `#[tokio::main] main` that parses the CLI (`run` subcommand) and drives the runtime.
+The macro generates a `Backends` bundle (one connected backend per entry, with one `omnia::Provides` accessor impl per row), the wiring that links each host and runs every host's `Host::run` (a no-op for capability hosts; the serve loop for trigger hosts), and a `#[tokio::main] main` that parses the CLI (`run` subcommand) and drives the runtime. A `match` row is one field, an enum with one variant per arm.
 
 ### Connect options
 
@@ -37,6 +37,38 @@ omnia::runtime!({
 ```
 
 The expression's type is the backend's `Connect::ConnectOptions`. Rows sharing a backend type share one connection, so their options must be written identically on every row (or omitted on every row) — a mismatch is a compile error, as are empty parentheses (drop the `()` to connect from the environment).
+
+### Choosing a backend at boot
+
+A row's backend may be a `match`. The scrutinee is any Rust expression, and each arm names a backend, with options or without:
+
+```rust
+omnia::runtime!({
+    mode: command,
+    hosts: {
+        WasiOtel: OtelDefault,
+        WasiModel: match ModelBackend::from_env()? {
+            ModelBackend::Cursor => Cursor(CursorOptions {
+                shell_roots: roots(),
+                ..CursorOptions::load_env()?
+            }),
+            #[cfg(feature = "genai")]
+            ModelBackend::Genai => Genai(GenaiOptions {
+                shell_roots: roots(),
+                ..GenaiOptions::load_env()?
+            }),
+        },
+    },
+});
+```
+
+- Only the arm taken connects. The other arm's options expression does not run, so that backend's environment need not be set.
+- An arm takes a `#[cfg]`. The feature decides what is linked, and the scrutinee decides what connects.
+- The product's `match` is the completeness check. Rust refuses a `match` that misses a variant, so a backend added to the product's enum must get an arm. The scrutinee's type is the product's; the macro never names it.
+- Each arm of `borrow` coerces to the host's borrow, as a field does. The macro names no client-trait method.
+- Each `match` row has its own scrutinee, so rows choose independently.
+- Two rows share a connection when their `match` is written identically. A `match` does not share with a `Host: Backend` row of an arm's type, and two matches that differ do not share.
+- A `match` row does not make a host optional. Every arm names a backend, and a `match` with no arms is a compile error, as is an arm whose body is not `Backend` or `Backend(options)`. An unknown value fails startup at `connecting backends`, as a failing options expression does.
 
 ## `mode:`
 

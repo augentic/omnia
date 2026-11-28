@@ -6,7 +6,9 @@ use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident, quote};
 use syn::{Expr, Ident, Path};
 
-use crate::runtime::parse::{Config, GrantsSpec, GuestSource, HostEntry, ManifestSpec, Mode};
+use crate::runtime::parse::{
+    BackendSpec, Config, GrantsSpec, GuestSource, HostEntry, ManifestSpec, MatchArm, Mode,
+};
 
 // Token fragments needed to expand the runtime macro.
 pub struct Codegen {
@@ -42,48 +44,49 @@ impl From<&Config> for Codegen {
 
 fn emit_backends(host_entries: &[HostEntry]) -> (TokenStream, TokenStream) {
     // order-preserving dedup: a backend shared by non-adjacent hosts must not
-    // emit two fields; parse validation made their options agree
-    let mut backends: Vec<(&Path, Option<&Expr>)> = Vec::new();
+    // emit two fields. fixed rows share by path (parse validation made their
+    // options agree); a match shares only with the same match
+    let mut specs: Vec<&BackendSpec> = Vec::new();
     let mut slots: Vec<usize> = Vec::with_capacity(host_entries.len());
     for entry in host_entries {
-        let key = path_key(&entry.backend);
-        let found = backends.iter().position(|(backend, _)| path_key(backend) == key);
+        let key = entry.backend.share_key();
+        let found = specs.iter().position(|spec| spec.share_key() == key);
         slots.push(found.unwrap_or_else(|| {
-            backends.push((&entry.backend, entry.options.as_ref()));
-            backends.len() - 1
+            specs.push(&entry.backend);
+            specs.len() - 1
         }));
     }
 
-    // positional, so two backends sharing a type name never share a field
-    let idents: Vec<Ident> = Vec::from_fn(backends.len(), |slot| format_ident!("backend_{slot}"));
-    let types: Vec<&Path> = backends.iter().map(|(backend, _)| *backend).collect();
-
-    if idents.is_empty() {
+    if specs.is_empty() {
         return (quote! { () }, quote! {});
     }
 
-    // `Host: Backend(options)` compiles the options in; a bare row connects
-    // from the environment.
-    let connects: Vec<TokenStream> = backends
+    // positional, so two backends sharing a type name never share a field
+    let idents: Vec<Ident> = Vec::from_fn(specs.len(), |slot| format_ident!("backend_{slot}"));
+    let enums: Vec<TokenStream> = specs
         .iter()
-        .map(|(ty, options)| {
-            options.map_or_else(
-                || quote! { <#ty as Connect>::connect() },
-                |options| quote! { <#ty as Connect>::connect_with(#options) },
-            )
+        .enumerate()
+        .filter_map(|(slot, spec)| match spec {
+            BackendSpec::Match { arms, .. } => Some(emit_match_enum(slot, arms)),
+            BackendSpec::Fixed { .. } => None,
         })
         .collect();
-
+    let types: Vec<TokenStream> =
+        specs.iter().enumerate().map(|(slot, spec)| field_ty(slot, spec)).collect();
+    let connects: Vec<TokenStream> =
+        specs.iter().enumerate().map(|(slot, spec)| connect_expr(slot, spec)).collect();
     let host_impls: Vec<TokenStream> = host_entries
         .iter()
         .zip(&slots)
-        .map(|(entry, slot)| host_impl(&entry.host, &idents[*slot]))
+        .map(|(entry, slot)| host_impl(&entry.host, &idents[*slot], *slot, &entry.backend))
         .collect();
 
     (
         quote! { Backends },
         quote! {
             use omnia::Connect;
+
+            #(#enums)*
 
             #[derive(Clone)]
             struct Backends {#(
@@ -104,17 +107,107 @@ fn emit_backends(host_entries: &[HostEntry]) -> (TokenStream, TokenStream) {
     )
 }
 
-fn path_key(path: &Path) -> String {
-    path.to_token_stream().to_string()
+fn field_ty(slot: usize, spec: &BackendSpec) -> TokenStream {
+    match spec {
+        BackendSpec::Fixed { backend, .. } => quote! { #backend },
+        BackendSpec::Match { .. } => {
+            let name = match_enum(slot);
+            quote! { #name }
+        }
+    }
 }
 
-// `&mut self.field` coerces to every carrier's `HostCtx::Borrow`, so
-// third-party hosts and re-exports work with no name surgery
-fn host_impl(host: &Path, field: &Ident) -> TokenStream {
+// `Host: Backend(options)` compiles the options in; a bare row connects from
+// the environment. A match connects inside the arm it takes, so the other
+// arm's options expression does not run
+fn connect_expr(slot: usize, spec: &BackendSpec) -> TokenStream {
+    match spec {
+        BackendSpec::Fixed { backend, options } => fixed_connect(backend, options.as_ref()),
+        BackendSpec::Match {
+            attrs,
+            scrutinee,
+            arms,
+        } => {
+            let name = match_enum(slot);
+            let arms = arms.iter().enumerate().map(|(index, arm)| {
+                let variant = format_ident!("Arm{index}");
+                let attrs = &arm.attrs;
+                let pat = &arm.pat;
+                let connect = fixed_connect(&arm.backend, arm.options.as_ref());
+                quote! {
+                    #(#attrs)*
+                    #pat => #name::#variant(#connect.await?),
+                }
+            });
+            quote! {
+                async {
+                    Ok::<_, omnia::anyhow::Error>(#(#attrs)* match #scrutinee {
+                        #(#arms)*
+                    })
+                }
+            }
+        }
+    }
+}
+
+fn fixed_connect(backend: &Path, options: Option<&Expr>) -> TokenStream {
+    options.map_or_else(
+        || quote! { <#backend as Connect>::connect() },
+        |options| quote! { <#backend as Connect>::connect_with(#options) },
+    )
+}
+
+// one variant per arm; an arm's `#[cfg]` is copied onto the variant, so a
+// feature that drops the arm drops the variant with it
+fn emit_match_enum(slot: usize, arms: &[MatchArm]) -> TokenStream {
+    let name = match_enum(slot);
+    let variants = arms.iter().enumerate().map(|(index, arm)| {
+        let variant = format_ident!("Arm{index}");
+        let attrs = &arm.attrs;
+        let backend = &arm.backend;
+        quote! {
+            #(#attrs)*
+            #variant(#backend),
+        }
+    });
+    quote! {
+        #[derive(Clone)]
+        enum #name {#(
+            #variants
+        )*}
+    }
+}
+
+fn match_enum(slot: usize) -> Ident {
+    format_ident!("Backend{slot}")
+}
+
+// `&mut self.field` coerces to every carrier's `HostCtx::Borrow`, and so does
+// each arm of a match over that field, so the macro never names a client method
+fn host_impl(host: &Path, field: &Ident, slot: usize, spec: &BackendSpec) -> TokenStream {
+    let body = match spec {
+        BackendSpec::Fixed { .. } => quote! { &mut self.#field },
+        BackendSpec::Match { arms, .. } => {
+            let name = match_enum(slot);
+            let arms = arms.iter().enumerate().map(|(index, arm)| {
+                let variant = format_ident!("Arm{index}");
+                let attrs = &arm.attrs;
+                quote! {
+                    #(#attrs)*
+                    #name::#variant(backend) => backend,
+                }
+            });
+            quote! {
+                match &mut self.#field {
+                    #(#arms)*
+                }
+            }
+        }
+    };
     quote! {
         impl omnia::Provides<#host> for Backends {
             fn borrow(&mut self) -> <#host as omnia::HostCtx>::Borrow<'_> {
-                &mut self.#field
+                #body
             }
         }
     }

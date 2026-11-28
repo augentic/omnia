@@ -222,6 +222,196 @@ mod shared_backend {
     });
 }
 
+// A `match` row connects the arm its scrutinee selects. The two matches are
+// the same text, so those rows share one connection; the `#[cfg(any())]` arm
+// names a backend that does not exist, and compiles only because the attribute
+// is copied through.
+mod matched {
+    use std::future::{Future, ready};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use omnia::wasmtime::component::Linker;
+    use omnia::{Host, HostCtx, Provides, Runtime, StoreCtx};
+
+    use super::TagClient;
+
+    pub static PICK: AtomicUsize = AtomicUsize::new(0);
+    pub static LEFT_CONNECTS: AtomicUsize = AtomicUsize::new(0);
+    pub static RIGHT_CONNECTS: AtomicUsize = AtomicUsize::new(0);
+    pub static RIGHT_OPTIONS: AtomicUsize = AtomicUsize::new(0);
+    pub static PLAIN_CONNECTS: AtomicUsize = AtomicUsize::new(0);
+    pub static SEEN_ALPHA: AtomicUsize = AtomicUsize::new(0);
+    pub static SEEN_BETA: AtomicUsize = AtomicUsize::new(0);
+
+    enum Pick {
+        Left,
+        Right,
+    }
+
+    fn pick() -> Pick {
+        if PICK.load(Ordering::SeqCst) == 0 { Pick::Left } else { Pick::Right }
+    }
+
+    fn right_options() -> omnia::NoOptions {
+        RIGHT_OPTIONS.fetch_add(1, Ordering::SeqCst);
+        omnia::NoOptions
+    }
+
+    #[derive(Clone)]
+    struct LeftBackend;
+
+    #[derive(Clone)]
+    struct RightBackend;
+
+    #[derive(Clone)]
+    struct PlainBackend;
+
+    impl TagClient for LeftBackend {
+        fn id(&self) -> usize {
+            1
+        }
+    }
+
+    impl TagClient for RightBackend {
+        fn id(&self) -> usize {
+            2
+        }
+    }
+
+    impl TagClient for PlainBackend {
+        fn id(&self) -> usize {
+            0
+        }
+    }
+
+    impl omnia::Connect for LeftBackend {
+        type ConnectOptions = omnia::NoOptions;
+
+        fn connect_with(
+            _: Self::ConnectOptions,
+        ) -> impl Future<Output = omnia::anyhow::Result<Self>> {
+            LEFT_CONNECTS.fetch_add(1, Ordering::SeqCst);
+            ready(Ok(Self))
+        }
+    }
+
+    impl omnia::Connect for RightBackend {
+        type ConnectOptions = omnia::NoOptions;
+
+        fn connect_with(
+            _: Self::ConnectOptions,
+        ) -> impl Future<Output = omnia::anyhow::Result<Self>> {
+            RIGHT_CONNECTS.fetch_add(1, Ordering::SeqCst);
+            ready(Ok(Self))
+        }
+    }
+
+    impl omnia::Connect for PlainBackend {
+        type ConnectOptions = omnia::NoOptions;
+
+        fn connect_with(
+            _: Self::ConnectOptions,
+        ) -> impl Future<Output = omnia::anyhow::Result<Self>> {
+            PLAIN_CONNECTS.fetch_add(1, Ordering::SeqCst);
+            ready(Ok(Self))
+        }
+    }
+
+    #[derive(HostCtx)]
+    #[host_ctx(client = TagClient, crate = omnia)]
+    struct WasiAlpha;
+
+    impl<B: Provides<Self>> Host<B> for WasiAlpha {
+        fn add_to_linker(_linker: &mut Linker<StoreCtx<B>>) -> omnia::anyhow::Result<()> {
+            Ok(())
+        }
+
+        fn run(runtime: &Runtime<B>) -> impl Future<Output = omnia::anyhow::Result<()>> + Send {
+            let mut backends = runtime.backends().clone();
+            SEEN_ALPHA.store(Provides::<Self>::borrow(&mut backends).id(), Ordering::SeqCst);
+            ready(Ok(()))
+        }
+    }
+
+    #[derive(HostCtx)]
+    #[host_ctx(client = TagClient, crate = omnia)]
+    struct WasiBeta;
+
+    impl<B: Provides<Self>> Host<B> for WasiBeta {
+        fn add_to_linker(_linker: &mut Linker<StoreCtx<B>>) -> omnia::anyhow::Result<()> {
+            Ok(())
+        }
+
+        fn run(runtime: &Runtime<B>) -> impl Future<Output = omnia::anyhow::Result<()>> + Send {
+            let mut backends = runtime.backends().clone();
+            SEEN_BETA.store(Provides::<Self>::borrow(&mut backends).id(), Ordering::SeqCst);
+            ready(Ok(()))
+        }
+    }
+
+    #[derive(HostCtx)]
+    #[host_ctx(client = TagClient, crate = omnia)]
+    struct WasiGamma;
+
+    impl<B: Provides<Self>> Host<B> for WasiGamma {
+        fn add_to_linker(_linker: &mut Linker<StoreCtx<B>>) -> omnia::anyhow::Result<()> {
+            Ok(())
+        }
+
+        fn run(_runtime: &Runtime<B>) -> impl Future<Output = omnia::anyhow::Result<()>> + Send {
+            ready(Ok(()))
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    struct MatchedStub;
+
+    impl TagClient for MatchedStub {
+        fn id(&self) -> usize {
+            0
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    pub struct MatchedBundle(MatchedStub);
+
+    impl Provides<WasiAlpha> for MatchedBundle {
+        fn borrow(&mut self) -> &dyn TagClient {
+            &self.0
+        }
+    }
+
+    impl Provides<WasiBeta> for MatchedBundle {
+        fn borrow(&mut self) -> &dyn TagClient {
+            &self.0
+        }
+    }
+
+    impl Provides<WasiGamma> for MatchedBundle {
+        fn borrow(&mut self) -> &dyn TagClient {
+            &self.0
+        }
+    }
+
+    omnia::runtime!({
+        hosts: {
+            WasiAlpha: match pick() {
+                Pick::Left => LeftBackend,
+                Pick::Right => RightBackend(right_options()),
+                #[cfg(any())]
+                Pick::Left => MissingBackend,
+            },
+            WasiBeta: match pick() {
+                Pick::Left => LeftBackend,
+                Pick::Right => RightBackend(right_options()),
+                #[cfg(any())]
+                Pick::Left => MissingBackend,
+            },
+            WasiGamma: PlainBackend,
+        },
+    });
+}
+
 mod manifest_file {
     omnia::runtime!({
         manifest: concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"),
@@ -320,6 +510,37 @@ fn shared_backend() {
         .expect("run_with succeeds");
     assert_eq!(status, ExitStatus::SUCCESS);
     assert_eq!(shared_backend::SHARED_CONNECTS.load(Ordering::SeqCst), 1);
+}
+
+// The left arm, then the right. The untaken arm's options expression does not
+// run, and the two identical matches connect once.
+#[test]
+fn matched_backend() {
+    let _ = (matched::main, matched::run_with::<matched::MatchedBundle>);
+
+    let boot = |pick: usize| {
+        matched::PICK.store(pick, Ordering::SeqCst);
+        let guest = Manifest::from_wasm(test_programs::LINK_ECHOER).expect("reading echoer");
+        matched::run(DeploymentBuilder::new().manifest(guest)).expect("deployment runs")
+    };
+
+    let status = boot(0);
+    assert_eq!(status, ExitStatus::SUCCESS);
+    assert_eq!(matched::LEFT_CONNECTS.load(Ordering::SeqCst), 1);
+    assert_eq!(matched::RIGHT_CONNECTS.load(Ordering::SeqCst), 0);
+    assert_eq!(matched::RIGHT_OPTIONS.load(Ordering::SeqCst), 0);
+    assert_eq!(matched::PLAIN_CONNECTS.load(Ordering::SeqCst), 1);
+    assert_eq!(matched::SEEN_ALPHA.load(Ordering::SeqCst), 1);
+    assert_eq!(matched::SEEN_BETA.load(Ordering::SeqCst), 1);
+
+    let status = boot(1);
+    assert_eq!(status, ExitStatus::SUCCESS);
+    assert_eq!(matched::LEFT_CONNECTS.load(Ordering::SeqCst), 1);
+    assert_eq!(matched::RIGHT_CONNECTS.load(Ordering::SeqCst), 1);
+    assert_eq!(matched::RIGHT_OPTIONS.load(Ordering::SeqCst), 1);
+    assert_eq!(matched::PLAIN_CONNECTS.load(Ordering::SeqCst), 2);
+    assert_eq!(matched::SEEN_ALPHA.load(Ordering::SeqCst), 2);
+    assert_eq!(matched::SEEN_BETA.load(Ordering::SeqCst), 2);
 }
 
 #[test]

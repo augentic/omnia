@@ -40,6 +40,8 @@ Each key is a **host type** from a `omnia-wasi-*` crate (`WasiHttp`, `WasiKeyVal
 
 A backend may carry a connect-options expression — `WasiBlobStore: Filesystem(opts)` lowers to `Connect::connect_with(opts)` instead of the env-sourced `Connect::connect()`, compiling the configuration in. Rows sharing a backend type share one connection, so their options must be written identically on every row (or omitted on every row); empty parentheses are rejected.
 
+A row may choose its backend at boot. The value is a `match` whose scrutinee is any expression and whose arms each name a backend, with options or without; only the arm taken connects, so the other arm's options expression does not run. An arm's `#[cfg]` is kept: the feature decides what is linked, and the scrutinee decides what connects. Rows whose `match` is written identically share one connection. The grammar is in the [`runtime!` reference](https://github.com/augentic/omnia/blob/main/docs/reference/runtime-macro.md#choosing-a-backend-at-boot).
+
 ## Configuration Format
 
 ```rust,ignore
@@ -95,7 +97,7 @@ The macro generates a private `runtime` module containing:
 
 ### `Backends` bundle
 
-A `Clone` struct with one connected backend per declared `Host: Backend` wiring, plus its `omnia::ConnectAll` impl whose `connect()` connects every backend concurrently. Its shape makes it an `omnia::Backends`, the bound every runtime type puts on a bundle. Its fields are positional (`backend_0`, `backend_1`, ...), so two backends whose paths end in the same name never share one. A deployment that declares no backends uses the library's `()` bundle, so nothing is generated.
+A `Clone` struct with one connected backend per declared `Host: Backend` wiring, plus its `omnia::ConnectAll` impl whose `connect()` connects every backend concurrently. Its shape makes it an `omnia::Backends`, the bound every runtime type puts on a bundle. Its fields are positional (`backend_0`, `backend_1`, ...), so two backends whose paths end in the same name never share one. A `match` row is one of those fields, an enum with one variant per arm: `connect` builds the variant the scrutinee selects, and `borrow` matches it back to the host's borrow. A deployment that declares no backends uses the library's `()` bundle, so nothing is generated.
 
 ```rust,ignore
 #[derive(Clone)]
