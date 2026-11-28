@@ -66,6 +66,7 @@ Unreleased
 - **A `--mount` spec that names a key twice fails:** each of `path`, `name`, and `writable` appears at most once, and a bare token counts as `path`. It used to keep the last value ([#515](https://github.com/augentic/omnia/issues/515)).
 - **A mount at or beneath a writable mount fails startup:** whatever its own permission, so only read-only mounts nest. Directories are told apart by identity, so a second mount of a writable mount's own directory fails too. A 0.38 deployment that nests a mount in a writable one moves the inner directory out, or mounts the outer one read-only ([#520](https://github.com/augentic/omnia/issues/520)).
 - **Mount paths are canonical:** `MountRegistry` records each mount's canonical path, so `Place::path` and `Workspace::local_path` pass through no symlink, and `omnia_test::host::Scratch::path` is canonical to match. A mount whose path is removed or replaced while guests run keeps serving the directory opened at startup. Each store reopened it by path, and left it out, with a warning, once the path was gone ([#520](https://github.com/augentic/omnia/issues/520)).
+- **`HTTP_CONNECT_TIMEOUT=0` fails startup:** `omnia_wasi_http::ConnectOptions::connect_timeout` is a `NonZeroU64`, so a deployment that sets `0` stops, naming the variable. A zero value loaded as zero seconds, and every outbound request then failed to connect ([#516](https://github.com/augentic/omnia/issues/516)).
 
 ### Fixed
 

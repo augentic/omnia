@@ -28,7 +28,7 @@ use omnia::{
 };
 use omnia_test::host::{Backends, Deployment, Metrics};
 use omnia_wasi_config::WasiConfig;
-use omnia_wasi_http::{HttpHandler, ServerOptions, WasiHttp};
+use omnia_wasi_http::{ConnectOptions, HttpHandler, ServerOptions, WasiHttp};
 use omnia_wasi_otel::WasiOtel;
 use rcgen::{
     BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
@@ -1041,4 +1041,17 @@ async fn echoed(response: Response<omnia_wasi_http::OutgoingBody>) -> (Value, Op
 fn epoch_millis(instant: SystemTime) -> u64 {
     let since_epoch = instant.duration_since(UNIX_EPOCH).expect("after the epoch");
     u64::try_from(since_epoch.as_millis()).expect("fits in u64 milliseconds")
+}
+
+// `0` leaves a new connection no time to complete, so startup refuses it
+// rather than reading it as no timeout.
+#[test]
+fn zero_connect_timeout() {
+    let error =
+        ConnectOptions::load_from(|name| (name == "HTTP_CONNECT_TIMEOUT").then(|| "0".to_owned()))
+            .expect_err("a zero connect timeout is refused");
+    assert!(error.to_string().contains("HTTP_CONNECT_TIMEOUT"), "{error}");
+
+    let options = ConnectOptions::load_from(|_| None).expect("defaults load");
+    assert_eq!(options.connect_timeout.get(), 10);
 }
