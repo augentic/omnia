@@ -18,6 +18,9 @@ use wasmtime::{Config, Enabled, InstanceAllocationStrategy, PoolingAllocationCon
 
 use crate::FromEnv;
 
+/// Default [`RuntimeOptions::package_max_bytes`]: 256 `MiB`.
+pub const PACKAGE_MAX_BYTES: usize = 268_435_456;
+
 /// Runtime configuration loaded from the environment.
 ///
 /// Read once at start-up and threaded through the runtime to every store.
@@ -35,6 +38,9 @@ pub struct RuntimeOptions {
     /// Wall-clock cap on a server or server-rooted link-dispatch invocation (`GUEST_TIMEOUT_MS`, default 30s, min 1ms; a command-mode chain, including its link hops, is uncapped).
     #[env(from = "GUEST_TIMEOUT_MS", default = "30000", with = crate::env::millis)]
     pub guest_timeout: Duration,
+    /// Wall-clock cap on getting a package from the store or a registry (`PACKAGE_TIMEOUT_MS`, default 30s, min 1ms).
+    #[env(from = "PACKAGE_TIMEOUT_MS", default = "30000", with = crate::env::millis)]
+    pub package_timeout: Duration,
     /// Wall-clock cap on an HTTP response body still streaming after its head is sent (`HTTP_STREAM_TIMEOUT_MS`, unset: no cap, min 1ms).
     #[env(from = "HTTP_STREAM_TIMEOUT_MS", with = crate::env::millis)]
     pub http_stream_timeout: Option<Duration>,
@@ -44,6 +50,9 @@ pub struct RuntimeOptions {
     /// Maximum linear-memory size a guest may grow to, in bytes (`MAX_MEMORY_BYTES`, default 256 `MiB`).
     #[env(from = "MAX_MEMORY_BYTES", default = "268435456")]
     pub max_memory_bytes: usize,
+    /// Largest response a package fetch reads, in bytes (`PACKAGE_MAX_BYTES`, default 256 `MiB`).
+    #[env(from = "PACKAGE_MAX_BYTES", default = "268435456")]
+    pub package_max_bytes: usize,
     /// Largest single file or socket read or write the host performs for a guest, in bytes (`WASI_MAX_IO_SIZE`, unset: Wasmtime default 64 `KiB`).
     #[env(from = "WASI_MAX_IO_SIZE")]
     pub wasi_max_io_size: Option<NonZeroUsize>,
@@ -176,8 +185,8 @@ impl RuntimeOptions {
     /// # Errors
     ///
     /// Returns an error when:
-    /// - [`guest_timeout`](Self::guest_timeout) or [`epoch_tick`](Self::epoch_tick)
-    ///   is zero;
+    /// - [`guest_timeout`](Self::guest_timeout), [`package_timeout`](Self::package_timeout),
+    ///   or [`epoch_tick`](Self::epoch_tick) is zero;
     /// - [`http_stream_timeout`](Self::http_stream_timeout) is set to zero;
     /// - [`max_concurrent_invocations`](Self::max_concurrent_invocations) is
     ///   set to zero;
@@ -198,6 +207,12 @@ impl RuntimeOptions {
         if self.guest_timeout.is_zero() {
             bail!(
                 "GUEST_TIMEOUT_MS must be at least 1 (a zero timeout would fail every invocation)"
+            );
+        }
+        if self.package_timeout.is_zero() {
+            bail!(
+                "PACKAGE_TIMEOUT_MS must be at least 1 (a zero timeout would fail every package \
+                 load)"
             );
         }
         if self.epoch_tick.is_zero() {
@@ -438,7 +453,7 @@ mod tests {
     use std::num::NonZeroUsize;
     use std::time::Duration;
 
-    use super::RuntimeOptions;
+    use super::{PACKAGE_MAX_BYTES, RuntimeOptions};
 
     fn options(instances: u32) -> RuntimeOptions {
         RuntimeOptions {
@@ -595,6 +610,26 @@ mod tests {
                 .contains("MESSAGING_MAX_IN_FLIGHT (2) exceeds the concurrency gate (1)"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn package_defaults() {
+        let options = RuntimeOptions::default();
+
+        assert_eq!(options.package_timeout, Duration::from_secs(30));
+        assert_eq!(options.package_max_bytes, PACKAGE_MAX_BYTES);
+    }
+
+    #[test]
+    fn zero_package_timeout() {
+        let options = RuntimeOptions {
+            pooling: false,
+            package_timeout: Duration::ZERO,
+            ..RuntimeOptions::default()
+        };
+
+        let error = options.validate().expect_err("a zero package timeout is refused");
+        assert!(error.to_string().contains("PACKAGE_TIMEOUT_MS"), "{error}");
     }
 
     #[test]

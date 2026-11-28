@@ -476,7 +476,7 @@ impl<B: Backends> Deployment<B> {
         #[cfg(feature = "loader")]
         let (deployment, loader) = deployment.with_loader_host()?;
         #[cfg(feature = "loader")]
-        let registry = loader.registry()?;
+        let registry = loader.registry(deployment.options.package_max_bytes)?;
 
         // name what reaches everything, so an operator sees what grants would
         // narrow, warning once another guest declares some
@@ -570,14 +570,19 @@ cfg_select! {
         }
 
         impl Loader {
-            fn registry(&self) -> Result<Arc<dyn RegistrySource>> {
+            fn registry(&self, max_bytes: usize) -> Result<Arc<dyn RegistrySource>> {
                 if let Some(registry) = &self.registry {
                     return Ok(Arc::clone(registry));
                 }
                 let config = self.config.as_deref();
                 Ok(match &self.store {
-                    Some(root) => Arc::new(RegistryClient::from_toml(config, FsStore::open(root))?),
-                    None => Arc::new(RegistryClient::from_toml(config, NoStore)?),
+                    Some(root) => Arc::new(
+                        RegistryClient::from_toml(config, FsStore::open(root))?
+                            .max_bytes(max_bytes),
+                    ),
+                    None => {
+                        Arc::new(RegistryClient::from_toml(config, NoStore)?.max_bytes(max_bytes))
+                    }
                 })
             }
         }

@@ -4,6 +4,7 @@
 //! echoer's digest.
 //!
 //! - The suite's faulting source fails `fault:<case>@1.0.0` with that case.
+//! - It never answers `fault:hang@1.0.0`, which the host cuts off as `unavailable`.
 //! - It serves the echoer as `test:echoer@1.0.0`, which the pin here misses.
 
 #![cfg(target_arch = "wasm32")]
@@ -27,6 +28,11 @@ async fn scenario() {
         let error = plugins::load(source).await.expect_err("the source fails the load");
         fails_with(&error, case, case);
     }
+
+    // a package the source never answers
+    let source = release("fault:hang@1.0.0", None);
+    let error = plugins::load(source).await.expect_err("the source never answers");
+    fails_with(&error, "unavailable", "timed out");
 
     // a release whose bytes miss the pin
     let loaded = plugins::load(release("test:echoer@1.0.0", Some(MISSED))).await;
