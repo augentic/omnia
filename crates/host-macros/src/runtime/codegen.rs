@@ -133,10 +133,11 @@ fn connect_expr(slot: usize, spec: &BackendSpec) -> TokenStream {
                 let variant = format_ident!("Arm{index}");
                 let attrs = &arm.attrs;
                 let pat = &arm.pat;
+                let guard = arm.guard.as_ref().map(|guard| quote!(if #guard));
                 let connect = fixed_connect(&arm.backend, arm.options.as_ref());
                 quote! {
                     #(#attrs)*
-                    #pat => #name::#variant(#connect.await?),
+                    #pat #guard => #name::#variant(#connect.await?),
                 }
             });
             quote! {

@@ -223,10 +223,10 @@ mod shared_backend {
 }
 
 // A `match` row connects the arm its scrutinee selects. The two matches are
-// the same text, so those rows share one connection; the `#[cfg(any())]` arm
-// names a backend that does not exist, and compiles only because the attribute
-// is copied through.
-mod matched {
+// the same text, guards included, so those rows share one connection. The
+// `#[cfg(any())]` arm names a backend that does not exist, and compiles only
+// because the attribute is copied through.
+mod match_row {
     use std::future::{Future, ready};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -239,21 +239,34 @@ mod matched {
     pub static LEFT_CONNECTS: AtomicUsize = AtomicUsize::new(0);
     pub static RIGHT_CONNECTS: AtomicUsize = AtomicUsize::new(0);
     pub static RIGHT_OPTIONS: AtomicUsize = AtomicUsize::new(0);
+    pub static RIGHT_TAG: AtomicUsize = AtomicUsize::new(0);
+    pub static FALLBACK_CONNECTS: AtomicUsize = AtomicUsize::new(0);
     pub static PLAIN_CONNECTS: AtomicUsize = AtomicUsize::new(0);
     pub static SEEN_ALPHA: AtomicUsize = AtomicUsize::new(0);
     pub static SEEN_BETA: AtomicUsize = AtomicUsize::new(0);
 
-    enum Pick {
-        Left,
-        Right,
+    struct Choice(u8);
+
+    // `2` is a value neither arm accepts, so the scrutinee fails before the match
+    fn choice() -> omnia::anyhow::Result<Choice> {
+        match PICK.load(Ordering::SeqCst) {
+            0 => Ok(Choice(0)),
+            1 => Ok(Choice(1)),
+            _ => Err(omnia::anyhow::Error::msg("no backend for this value")),
+        }
     }
 
-    fn pick() -> Pick {
-        if PICK.load(Ordering::SeqCst) == 0 { Pick::Left } else { Pick::Right }
+    const fn is_left(tag: u8) -> bool {
+        tag == 0
     }
 
-    fn right_options() -> omnia::NoOptions {
+    const fn is_right(tag: u8) -> bool {
+        tag == 1
+    }
+
+    fn right_options(tag: u8) -> omnia::NoOptions {
         RIGHT_OPTIONS.fetch_add(1, Ordering::SeqCst);
+        RIGHT_TAG.store(usize::from(tag), Ordering::SeqCst);
         omnia::NoOptions
     }
 
@@ -265,6 +278,9 @@ mod matched {
 
     #[derive(Clone)]
     struct PlainBackend;
+
+    #[derive(Clone)]
+    struct Fallback;
 
     impl TagClient for LeftBackend {
         fn id(&self) -> usize {
@@ -281,6 +297,12 @@ mod matched {
     impl TagClient for PlainBackend {
         fn id(&self) -> usize {
             0
+        }
+    }
+
+    impl TagClient for Fallback {
+        fn id(&self) -> usize {
+            9
         }
     }
 
@@ -313,6 +335,17 @@ mod matched {
             _: Self::ConnectOptions,
         ) -> impl Future<Output = omnia::anyhow::Result<Self>> {
             PLAIN_CONNECTS.fetch_add(1, Ordering::SeqCst);
+            ready(Ok(Self))
+        }
+    }
+
+    impl omnia::Connect for Fallback {
+        type ConnectOptions = omnia::NoOptions;
+
+        fn connect_with(
+            _: Self::ConnectOptions,
+        ) -> impl Future<Output = omnia::anyhow::Result<Self>> {
+            FALLBACK_CONNECTS.fetch_add(1, Ordering::SeqCst);
             ready(Ok(Self))
         }
     }
@@ -395,17 +428,19 @@ mod matched {
 
     omnia::runtime!({
         hosts: {
-            WasiAlpha: match pick() {
-                Pick::Left => LeftBackend,
-                Pick::Right => RightBackend(right_options()),
+            WasiAlpha: match choice()? {
+                Choice(tag) if is_left(tag) => LeftBackend,
+                Choice(tag) if is_right(tag) => RightBackend(right_options(tag)),
                 #[cfg(any())]
-                Pick::Left => MissingBackend,
+                Choice(tag) if tag == 9 => MissingBackend,
+                Choice(_) => Fallback,
             },
-            WasiBeta: match pick() {
-                Pick::Left => LeftBackend,
-                Pick::Right => RightBackend(right_options()),
+            WasiBeta: match choice()? {
+                Choice(tag) if is_left(tag) => LeftBackend,
+                Choice(tag) if is_right(tag) => RightBackend(right_options(tag)),
                 #[cfg(any())]
-                Pick::Left => MissingBackend,
+                Choice(tag) if tag == 9 => MissingBackend,
+                Choice(_) => Fallback,
             },
             WasiGamma: PlainBackend,
         },
@@ -512,35 +547,55 @@ fn shared_backend() {
     assert_eq!(shared_backend::SHARED_CONNECTS.load(Ordering::SeqCst), 1);
 }
 
-// The left arm, then the right. The untaken arm's options expression does not
-// run, and the two identical matches connect once.
+// Each arm, then a value neither arm accepts. The guard decides the arm, the
+// two identical matches connect once, and the failing value connects nothing.
 #[test]
-fn matched_backend() {
-    let _ = (matched::main, matched::run_with::<matched::MatchedBundle>);
+fn match_row() {
+    let _ = (match_row::main, match_row::run_with::<match_row::MatchedBundle>);
 
     let boot = |pick: usize| {
-        matched::PICK.store(pick, Ordering::SeqCst);
+        match_row::PICK.store(pick, Ordering::SeqCst);
         let guest = Manifest::from_wasm(test_programs::LINK_ECHOER).expect("reading echoer");
-        matched::run(DeploymentBuilder::new().manifest(guest)).expect("deployment runs")
+        match_row::run(DeploymentBuilder::new().manifest(guest))
     };
 
-    let status = boot(0);
+    let status = boot(0).expect("left arm");
     assert_eq!(status, ExitStatus::SUCCESS);
-    assert_eq!(matched::LEFT_CONNECTS.load(Ordering::SeqCst), 1);
-    assert_eq!(matched::RIGHT_CONNECTS.load(Ordering::SeqCst), 0);
-    assert_eq!(matched::RIGHT_OPTIONS.load(Ordering::SeqCst), 0);
-    assert_eq!(matched::PLAIN_CONNECTS.load(Ordering::SeqCst), 1);
-    assert_eq!(matched::SEEN_ALPHA.load(Ordering::SeqCst), 1);
-    assert_eq!(matched::SEEN_BETA.load(Ordering::SeqCst), 1);
+    assert_eq!(match_row::LEFT_CONNECTS.load(Ordering::SeqCst), 1);
+    assert_eq!(match_row::RIGHT_CONNECTS.load(Ordering::SeqCst), 0);
+    assert_eq!(match_row::RIGHT_OPTIONS.load(Ordering::SeqCst), 0);
+    assert_eq!(match_row::FALLBACK_CONNECTS.load(Ordering::SeqCst), 0);
+    assert_eq!(match_row::PLAIN_CONNECTS.load(Ordering::SeqCst), 1);
+    assert_eq!(match_row::SEEN_ALPHA.load(Ordering::SeqCst), 1);
+    assert_eq!(match_row::SEEN_BETA.load(Ordering::SeqCst), 1);
 
-    let status = boot(1);
+    let status = boot(1).expect("right arm");
     assert_eq!(status, ExitStatus::SUCCESS);
-    assert_eq!(matched::LEFT_CONNECTS.load(Ordering::SeqCst), 1);
-    assert_eq!(matched::RIGHT_CONNECTS.load(Ordering::SeqCst), 1);
-    assert_eq!(matched::RIGHT_OPTIONS.load(Ordering::SeqCst), 1);
-    assert_eq!(matched::PLAIN_CONNECTS.load(Ordering::SeqCst), 2);
-    assert_eq!(matched::SEEN_ALPHA.load(Ordering::SeqCst), 2);
-    assert_eq!(matched::SEEN_BETA.load(Ordering::SeqCst), 2);
+    assert_eq!(match_row::LEFT_CONNECTS.load(Ordering::SeqCst), 1);
+    assert_eq!(match_row::RIGHT_CONNECTS.load(Ordering::SeqCst), 1);
+    assert_eq!(match_row::RIGHT_OPTIONS.load(Ordering::SeqCst), 1);
+    assert_eq!(match_row::RIGHT_TAG.load(Ordering::SeqCst), 1);
+    assert_eq!(match_row::FALLBACK_CONNECTS.load(Ordering::SeqCst), 0);
+    assert_eq!(match_row::PLAIN_CONNECTS.load(Ordering::SeqCst), 2);
+    assert_eq!(match_row::SEEN_ALPHA.load(Ordering::SeqCst), 2);
+    assert_eq!(match_row::SEEN_BETA.load(Ordering::SeqCst), 2);
+
+    let left = match_row::LEFT_CONNECTS.load(Ordering::SeqCst);
+    let right = match_row::RIGHT_CONNECTS.load(Ordering::SeqCst);
+    let plain = match_row::PLAIN_CONNECTS.load(Ordering::SeqCst);
+    let err = boot(2).expect_err("a failing value stops startup");
+    let shown = format!("{err:#}");
+    let context =
+        shown.find("connecting backends").unwrap_or_else(|| panic!("startup context: {shown}"));
+    let own = shown
+        .find("no backend for this value")
+        .unwrap_or_else(|| panic!("the value's error: {shown}"));
+    assert!(context < own, "{shown}");
+    assert_eq!(match_row::LEFT_CONNECTS.load(Ordering::SeqCst), left);
+    assert_eq!(match_row::RIGHT_CONNECTS.load(Ordering::SeqCst), right);
+    assert_eq!(match_row::RIGHT_OPTIONS.load(Ordering::SeqCst), 1);
+    assert_eq!(match_row::FALLBACK_CONNECTS.load(Ordering::SeqCst), 0);
+    assert_eq!(match_row::PLAIN_CONNECTS.load(Ordering::SeqCst), plain);
 }
 
 #[test]

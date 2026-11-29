@@ -267,13 +267,16 @@ pub enum BackendSpec {
 pub struct MatchArm {
     pub attrs: Vec<Attribute>,
     pub pat: syn::Pat,
+    // `if` guard, split out of `Pat::Guard` so the generated match and the
+    // share key both keep it. The pattern's names stay in scope for `options`.
+    pub guard: Option<Expr>,
     pub backend: Path,
     pub options: Option<Expr>,
 }
 
 impl BackendSpec {
     // fixed rows share by backend path; match rows share when the match is the
-    // same, options and `#[cfg]` included
+    // same, guards, options and `#[cfg]` included
     pub fn share_key(&self) -> String {
         match self {
             Self::Fixed { backend, .. } => format!("fixed {}", backend.to_token_stream()),
@@ -294,6 +297,10 @@ impl BackendSpec {
                     }
                     key.push(' ');
                     key.push_str(&arm.pat.to_token_stream().to_string());
+                    if let Some(guard) = &arm.guard {
+                        key.push_str(" if ");
+                        key.push_str(&guard.to_token_stream().to_string());
+                    }
                     key.push(' ');
                     key.push_str(&arm.backend.to_token_stream().to_string());
                     if let Some(options) = &arm.options {
@@ -335,9 +342,12 @@ fn parse_backend(input: ParseStream) -> Result<BackendSpec> {
     let mut arms = Vec::with_capacity(matched.arms.len());
     for arm in matched.arms {
         let (backend, options) = arm_backend(&arm.body)?;
+        // syn 3 stores an arm's `if` guard inside its pattern
+        let (pat, guard) = split_guard(arm.pat);
         arms.push(MatchArm {
             attrs: arm.attrs,
-            pat: arm.pat,
+            pat,
+            guard,
             backend,
             options,
         });
@@ -368,6 +378,14 @@ fn parse_options(input: ParseStream) -> Result<Option<Expr>> {
         return Err(args.error("expected a single connect-options expression"));
     }
     Ok(Some(expr))
+}
+
+// `Pat::Guard` is the arm's `if`. The pattern underneath is what the arm matches.
+fn split_guard(pat: syn::Pat) -> (syn::Pat, Option<Expr>) {
+    match pat {
+        syn::Pat::Guard(guard) => (*guard.pat, Some(*guard.guard)),
+        other => (other, None),
+    }
 }
 
 // an arm body is `Backend` or `Backend(options)`, the same two shapes a row has

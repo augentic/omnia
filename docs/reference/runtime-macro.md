@@ -64,6 +64,7 @@ omnia::runtime!({
 
 - Only the arm taken connects. The other arm's options expression does not run, so that backend's environment need not be set.
 - An arm takes a `#[cfg]`. The feature decides what is linked, and the scrutinee decides what connects.
+- An arm may have an `if` guard. The pattern's names stay in scope for that arm's options.
 - The product's `match` is the completeness check. Rust refuses a `match` that misses a variant, so a backend added to the product's enum must get an arm. The scrutinee's type is the product's; the macro never names it.
 - Each arm of `borrow` coerces to the host's borrow, as a field does. The macro names no client-trait method.
 - Each `match` row has its own scrutinee, so rows choose independently.

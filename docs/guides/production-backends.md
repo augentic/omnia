@@ -51,9 +51,9 @@ omnia-redis = "0.29"
 
 For development against unreleased omnia changes, the `omnia-backends` workspace patches all `omnia`/`omnia-wasi-*` crates via `[patch.crates-io]` — to the omnia git repository by default, or to a sibling checkout by switching those entries to `path = "../omnia/crates/<name>"`. Mirror whichever pattern fits if your host lives in a third workspace.
 
-## Choosing at boot
+## Choosing a backend at startup
 
-Cargo features decide which backends a binary links. The row decides which of them connects, at boot. Two shapes cover it.
+Cargo features decide which backends a binary links. The row decides which of them connects, at startup. Two shapes cover it.
 
 **A profile** is a second `runtime!` in a sibling module, and a `main` that calls one of them. It repeats the whole runtime. Reach for it when the deployments differ by more than the backend.
 
