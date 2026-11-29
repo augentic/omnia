@@ -118,9 +118,9 @@ The generated `main` and `run` stay untouched; the test reaches the same hosts t
 
 ## Contract rows
 
-`omnia_test::contract` holds one `async fn` per invariant every backend of `omnia:keyvalue`, `omnia:blobstore`, `omnia:docstore`, or `omnia:sql` meets. The rows run inside a guest, over the `omnia_sdk` bindings, so the `contract` feature builds on `wasm32`. A row panics when the backend behind the host breaks its invariant, which traps the guest and fails the test that booted it.
+`omnia_test::contract` holds rows for `omnia:keyvalue`, `omnia:blobstore`, `omnia:docstore`, `omnia:sql`, `omnia:vault`, and `omnia:identity`. The rows run inside a guest, over the `omnia_sdk` bindings, so the `contract` feature builds on `wasm32`. A row panics when the backend behind the host breaks the rule it checks, which traps the guest and fails the test that booted it.
 
-omnia's own guests run the rows over the in-memory defaults: [`programs/keyvalue/state_store.rs`](../../crates/test-programs/programs/keyvalue/state_store.rs), [`programs/blobstore/blob_store.rs`](../../crates/test-programs/programs/blobstore/blob_store.rs), [`programs/docstore/document_db.rs`](../../crates/test-programs/programs/docstore/document_db.rs), and [`programs/sql/sql_db.rs`](../../crates/test-programs/programs/sql/sql_db.rs). A production backend crate runs the same programs over its own client. Passing the rows is the first of the [provider obligations](../reference/provider-contract.md#obligations).
+omnia's own guests run the rows over the in-memory defaults: [`programs/keyvalue/state_store.rs`](../../crates/test-programs/programs/keyvalue/state_store.rs), [`programs/blobstore/blob_store.rs`](../../crates/test-programs/programs/blobstore/blob_store.rs), [`programs/docstore/document_db.rs`](../../crates/test-programs/programs/docstore/document_db.rs), [`programs/sql/sql_db.rs`](../../crates/test-programs/programs/sql/sql_db.rs), [`programs/vault/secret_store.rs`](../../crates/test-programs/programs/vault/secret_store.rs), and [`programs/identity/token_issuer.rs`](../../crates/test-programs/programs/identity/token_issuer.rs). A production backend crate runs the same programs over its own client. Passing the rows is the first of the [provider obligations](../reference/provider-contract.md#obligations).
 
 ## Fixture rung: `Components` in `build.rs`
 

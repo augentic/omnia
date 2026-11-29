@@ -24,6 +24,7 @@ async fn scenario() {
         state::persist(&bucket, wait),
         state::set_ttl(&bucket, wait),
         state::zero_ttl(&bucket),
+        state::ttl_rounds_up(&bucket, wait),
         state::create_ttl(&bucket, wait),
         state::update_ttl(&bucket, wait),
         state::swap_expiring(&bucket),

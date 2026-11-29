@@ -3,11 +3,15 @@
 //! Each row creates tables of its own, so the rows run in any order, or all
 //! at once, over one database. Every statement keeps to the portable dialect
 //! the [SQL reference](https://github.com/augentic/omnia/blob/main/docs/reference/sql.md#the-portable-dialect)
-//! defines. The database must start without the rows' tables.
+//! defines. The database must start without the rows' tables, and the
+//! deployment must leave [`UNDECLARED`] undeclared.
 
-use omnia_sdk::sql::{Database, FromColumn, Row, Statement, Transaction, Value};
+use omnia_sdk::sql::{self, Database, FromColumn, Row, Statement, Transaction, Value};
 
 use super::expect_code;
+
+/// A database the deployment does not declare.
+pub const UNDECLARED: &str = "undeclared";
 
 const DATE: &str = "2024-02-29";
 const TIME: &str = "23:59:58";
@@ -250,6 +254,18 @@ pub async fn values(db: &Database) {
         let value = &null.fields.iter().find(|field| field.name == name).expect(name).value;
         assert!(value.is_null(), "`{name}` read back {value:?}, not `NULL`");
     }
+}
+
+/// Opening a database the deployment does not declare fails with the code
+/// `not-found`.
+///
+/// # Panics
+///
+/// Panics if [`UNDECLARED`] opens or fails with another code.
+pub async fn undeclared() {
+    let opened = sql::open(UNDECLARED).await;
+
+    expect_code(opened, "not-found", "opening an undeclared database");
 }
 
 async fn create(db: &Database, ddl: &str) {

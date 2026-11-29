@@ -21,6 +21,7 @@ async fn scenario() {
         document::portable_query(),
         document::filter_limits(),
         document::optional_query(),
+        document::undeclared(),
     );
 
     // a filter at the depth and list limits is served

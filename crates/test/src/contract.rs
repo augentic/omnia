@@ -1,17 +1,19 @@
-//! Behaviour rows every backend of an `omnia:*` interface meets.
+//! Behaviour rows a backend of an `omnia:*` interface meets.
 //!
-//! A row is one invariant of an interface, written once as an `async fn`
-//! that panics when the backend behind the host breaks it. A guest component
-//! runs the rows over the [`omnia_sdk`] bindings, against a real host and its
-//! backend, so the rows run in guests only.
+//! A row is an `async fn` that panics when the backend behind the host breaks
+//! the rule it checks. A guest component runs the rows over the [`omnia_sdk`]
+//! bindings, against a real host and its backend, so the rows run in guests
+//! only.
 //!
 //! The rows are the testable half of the
 //! [provider obligations](https://github.com/augentic/omnia/blob/main/docs/reference/provider-contract.md#obligations).
 
 pub mod blob;
 pub mod document;
+pub mod identity;
 pub mod sql;
 pub mod state;
+pub mod vault;
 
 use std::fmt::Debug;
 

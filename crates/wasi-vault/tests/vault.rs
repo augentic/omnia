@@ -36,29 +36,25 @@ async fn declaring(lockers: &[&str]) -> VaultDefault {
 
 #[tokio::test]
 async fn vault_locker() {
-    let lockers = declaring(&["locker", "default", "payments"]).await;
+    let lockers = declaring(&["locker"]).await;
     let backends = Backends::defaults().await.vault(lockers);
     let locker = backends.vault.open_locker("locker".to_owned()).await.expect("locker");
     locker.set("seeded".to_owned(), b"from-host".to_vec()).await.expect("seed");
 
     run_guest(test_programs::VAULT_LOCKER, backends.clone()).await;
 
-    // Persisted state: the overwrite won, the deleted name was set again,
-    // and the seed survived.
+    // the seed is what the guest read, and it left the locker otherwise empty
     let locker = backends.vault.open_locker("locker".to_owned()).await.expect("locker");
-    let mut names = locker.list_ids().await.expect("list-ids");
-    names.sort();
-    assert_eq!(names, ["doomed", "seeded", "tls-cert", "tls-key", "token"]);
-    assert_eq!(locker.get("token".to_owned()).await.expect("get"), Some(b"v2".to_vec()));
-    assert_eq!(locker.get("doomed".to_owned()).await.expect("get"), Some(b"back".to_vec()));
+    assert_eq!(locker.list_ids().await.expect("list-ids"), ["seeded"]);
+    assert_eq!(locker.get("seeded".to_owned()).await.expect("get"), Some(b"from-host".to_vec()));
+}
 
-    // `default` holds only what the guest wrote to it.
-    let default = backends.vault.open_locker("default".to_owned()).await.expect("locker");
-    assert_eq!(default.list_ids().await.expect("list-ids"), ["api-key"]);
-    assert_eq!(
-        default.get("api-key".to_owned()).await.expect("get"),
-        Some(b"default-key".to_vec())
-    );
+#[tokio::test]
+async fn vault_secret_store() {
+    // `omnia_test::contract::vault` runs over the store's own locker and `second`
+    let lockers = declaring(&["default", "second"]).await;
+
+    run_guest(test_programs::VAULT_SECRET_STORE, Backends::defaults().await.vault(lockers)).await;
 }
 
 #[tokio::test]

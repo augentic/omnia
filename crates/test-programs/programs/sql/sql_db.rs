@@ -18,5 +18,6 @@ async fn scenario() {
         sql::placeholders(&db),
         sql::transaction(&db),
         sql::values(&db),
+        sql::undeclared(),
     );
 }

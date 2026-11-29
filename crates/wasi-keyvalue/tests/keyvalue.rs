@@ -71,6 +71,22 @@ async fn keyvalue_state_store() {
 }
 
 #[tokio::test]
+async fn keyvalue_truncated_ttl() {
+    // rounds each TTL down to whole seconds, so `state::ttl_rounds_up` fails
+    let backends = Backends::defaults().await.keyvalue(Truncated {
+        inner: declaring(&["default", "second"]).await,
+    });
+    let outcome = Deployment::new()
+        .guest("guest", test_programs::KEYVALUE_STATE_STORE)
+        .run_host::<WasiKeyValue, _>(backends)
+        .await;
+    assert!(
+        !matches!(outcome, Ok(ExitStatus::SUCCESS)),
+        "a store that rounds a TTL down passed the rows: {outcome:?}"
+    );
+}
+
+#[tokio::test]
 async fn keyvalue_update_raced() {
     let racing = Racing {
         inner: declaring(&["default"]).await,
@@ -97,6 +113,68 @@ async fn keyvalue_update_raced() {
     assert_eq!(calls, [Call::Get, Call::Set(seeded), Call::Set(raced)]);
     let visits = bucket.get("visits".to_owned()).await.expect("get").map(|entry| entry.value);
     assert_eq!(visits, Some(b"11".to_vec()));
+}
+
+// rounds each TTL down to a whole number of seconds, and never below one
+#[derive(Clone, Debug)]
+struct Truncated {
+    inner: KeyValueDefault,
+}
+
+impl KeyValueClient for Truncated {
+    fn open_bucket(&self, identifier: String) -> FutureResult<Arc<dyn Bucket>> {
+        let inner = self.inner.clone();
+        Box::pin(async move {
+            let inner = inner.open_bucket(identifier).await?;
+            Ok(Arc::new(TruncatedBucket { inner }) as Arc<dyn Bucket>)
+        })
+    }
+}
+
+#[derive(Debug)]
+struct TruncatedBucket {
+    inner: Arc<dyn Bucket>,
+}
+
+impl Bucket for TruncatedBucket {
+    fn get(&self, key: String) -> FutureResult<Option<Entry>> {
+        self.inner.get(key)
+    }
+
+    fn set(
+        &self, key: String, value: Vec<u8>, lifetime: Lifetime, when: Option<Precondition>,
+    ) -> FutureResult<Result<Revision, Option<Entry>>> {
+        self.inner.set(key, value, truncate(lifetime), when)
+    }
+
+    fn delete(
+        &self, key: String, when: Option<Revision>,
+    ) -> FutureResult<Result<(), Option<Entry>>> {
+        self.inner.delete(key, when)
+    }
+
+    fn exists(&self, key: String) -> FutureResult<bool> {
+        self.inner.exists(key)
+    }
+
+    fn keys(&self) -> FutureResult<Vec<String>> {
+        self.inner.keys()
+    }
+
+    fn increment(&self, key: String, delta: i64, ttl: Option<Duration>) -> FutureResult<i64> {
+        self.inner.increment(key, delta, ttl.map(whole_seconds))
+    }
+}
+
+fn truncate(lifetime: Lifetime) -> Lifetime {
+    match lifetime {
+        Lifetime::Replace(ttl) => Lifetime::Replace(ttl.map(whole_seconds)),
+        Lifetime::Keep(ttl) => Lifetime::Keep(ttl.map(whole_seconds)),
+    }
+}
+
+fn whole_seconds(ttl: Duration) -> Duration {
+    Duration::from_secs(ttl.as_secs().max(1))
 }
 
 // lands a write of `10` before the first conditional set reaches the

@@ -129,6 +129,15 @@ async fn identity_named() {
     run_guest(test_programs::IDENTITY_NAMED, backends).await;
 }
 
+#[tokio::test]
+async fn identity_token_issuer() {
+    // `omnia_test::contract::identity` runs over the stub, which serves `default`
+    let stub = IdentityStub::default();
+    let backends = omnia_test::host::Backends::defaults().await.identity(stub);
+
+    run_guest(test_programs::IDENTITY_TOKEN_ISSUER, backends).await;
+}
+
 // fails `get_token` with the kind an identity is named for, delegating any
 // other name, and records each name so the run's exchanges are pinned
 #[derive(Clone, Debug)]

@@ -19,8 +19,9 @@ workspace = true
 # No default: a consumer names the rung it uses, and a build-dependency line
 # that forgets `default-features = false` still pulls nothing but `std`.
 default = []
-# Behaviour rows every backend of an `omnia:*` interface meets, run by a guest
-# component over the `omnia_sdk` bindings.
+# Rows for `omnia:keyvalue`, `omnia:blobstore`, `omnia:docstore`, `omnia:sql`,
+# `omnia:vault`, and `omnia:identity`, run by a guest over the `omnia_sdk`
+# bindings.
 contract = [
     "dep:omnia-sdk",
     "dep:serde_json",
