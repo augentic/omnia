@@ -11,13 +11,5 @@ omnia_sdk::command::export!(scenario);
 async fn scenario() {
     let locker = store::open(DEFAULT.to_owned()).await.expect("open the default locker");
 
-    futures::join!(
-        vault::undeclared(),
-        vault::replace(&locker),
-        vault::absent(&locker),
-        vault::delete_absent(&locker),
-        vault::listing(&locker),
-        vault::named(&locker),
-        vault::portable(&locker),
-    );
+    vault::all(&locker).await;
 }

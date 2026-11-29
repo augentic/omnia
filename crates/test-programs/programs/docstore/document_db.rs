@@ -15,14 +15,7 @@ omnia_sdk::command::export!(scenario);
 const AT_LIMITS: &str = "atlimits";
 
 async fn scenario() {
-    // every row, all at once
-    futures::join!(
-        document::insert_exists(),
-        document::portable_query(),
-        document::filter_limits(),
-        document::optional_query(),
-        document::undeclared(),
-    );
+    document::all().await;
 
     // a filter at the depth and list limits is served
     let collection = store::open(AT_LIMITS.to_owned()).await.expect("open the collection");

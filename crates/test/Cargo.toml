@@ -23,6 +23,7 @@ default = []
 # `omnia:vault`, and `omnia:identity`, run by a guest over the `omnia_sdk`
 # bindings.
 contract = [
+    "dep:futures",
     "dep:omnia-sdk",
     "dep:serde_json",
 ]
@@ -64,6 +65,7 @@ build = []
 # Every dependency is optional so `--no-default-features --features build`
 # resolves to `std` alone on a consumer's build-dependency line.
 [dependencies]
+futures = { workspace = true, optional = true }
 omnia-sdk = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 
@@ -71,7 +73,6 @@ serde_json = { workspace = true, optional = true }
 anyhow = { workspace = true, optional = true }
 bytes = { workspace = true, optional = true }
 cap-std = { workspace = true, optional = true }
-futures = { workspace = true, optional = true }
 http = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }
 omnia = { workspace = true, optional = true }

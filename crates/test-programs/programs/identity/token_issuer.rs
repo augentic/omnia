@@ -13,9 +13,5 @@ async fn scenario() {
     // `read` is a scope the in-memory stub serves; an issuer passes one of its own
     let scope = "read";
 
-    futures::join!(
-        rows::undeclared(),
-        rows::issued(&identity, scope),
-        rows::scopes(&identity, scope),
-    );
+    rows::all(&identity, scope).await;
 }

@@ -30,6 +30,29 @@ const BINARY: &[u8] = &[0, 159, 146, 150, 255];
 // dated it in a finer unit
 const YEAR_2100: u64 = 4_102_444_800_000;
 
+/// Runs every row of this module at once.
+///
+/// The rows share `scope` as the prefix of each container they create.
+/// [This module](crate::contract::blob) says what a deployment must provide.
+///
+/// # Panics
+///
+/// Panics when the backend breaks a row's rule.
+pub async fn all(scope: &str) {
+    futures::join!(
+        objects(scope),
+        absent(scope),
+        attributes(scope),
+        delete_absent(scope),
+        uncreated(scope),
+        containers(scope),
+        range(scope),
+        listing(scope),
+        copy_rename(scope),
+        clear(scope),
+    );
+}
+
 /// An object reads back as written, and a second
 /// [`write`](Container::write) replaces all of it.
 ///

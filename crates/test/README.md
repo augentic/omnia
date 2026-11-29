@@ -5,7 +5,7 @@ pipeline for code built on omnia.
 
 | Feature | Carries | Depends on |
 | ------- | ------- | ---------- |
-| `contract` | Rows for `omnia:keyvalue`, `omnia:blobstore`, `omnia:docstore`, `omnia:sql`, `omnia:vault`, and `omnia:identity`, run by a guest component | `omnia-sdk` |
+| `contract` | Rows for `omnia:keyvalue`, `omnia:blobstore`, `omnia:docstore`, `omnia:sql`, `omnia:vault`, and `omnia:identity`. `contract::state::all`, `contract::blob::all`, `contract::document::all`, `contract::sql::all`, `contract::vault::all`, and `contract::identity::all` each run every row of their module at once, from a guest component | `omnia-sdk` |
 | `host` | `Deployment`, `Backends`, the scripted and recording backends, `send` and `deliver`, `precompiled`, `Metrics`, `Scratch` — the component runtime harness | `omnia` and the `wasi-*` host crates, `opentelemetry_sdk`, `tracing-subscriber` |
 | `build` | `Components` — the nested wasm32 build and `gen.rs` generator for a `build.rs` | `std` only |
 

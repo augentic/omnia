@@ -11,13 +11,5 @@ omnia_sdk::command::export!(scenario);
 async fn scenario() {
     let db = store::open(DEFAULT.to_owned()).await.expect("open the default database");
 
-    futures::join!(
-        sql::batch(&db),
-        sql::batch_rollback(&db),
-        sql::conversions(&db),
-        sql::placeholders(&db),
-        sql::transaction(&db),
-        sql::values(&db),
-        sql::undeclared(),
-    );
+    sql::all(&db).await;
 }
