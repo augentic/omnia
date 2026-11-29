@@ -106,19 +106,37 @@ pub async fn listing(locker: &Locker) {
 
 /// Two lockers keep the same secret name apart.
 ///
+/// A listing of one locker returns none of the other's names.
+///
 /// # Panics
 ///
-/// Panics if a write through one name reaches another.
+/// Panics if a write or a listing through one locker reaches another.
 pub async fn named(locker: &Locker) {
     let second = open(SECOND).await;
     write(locker, "named", b"own").await;
     assert_eq!(read(&second, "named").await, None, "a second locker saw the secret");
 
     write(&second, "named", b"second").await;
+    write(&second, "second-only", b"own").await;
 
     let own = read(locker, "named").await;
     assert_eq!(own, Some(b"own".to_vec()), "a second locker overwrote the secret");
     assert_eq!(read(&second, "named").await, Some(b"second".to_vec()));
+    let crossed = read(locker, "second-only").await;
+    assert_eq!(crossed, None, "a second locker wrote into the rows' locker");
+
+    let leaked = list(locker, "second-", None, Some(1)).await;
+    assert!(
+        leaked.secrets.is_empty(),
+        "a listing crossed into the rows' locker: {:?}",
+        leaked.secrets
+    );
+    let listed = list(&second, "", None, None).await;
+    assert_eq!(listed.next, None, "the second locker's names did not fit on one page");
+    let mut names = listed.secrets;
+    names.sort();
+    assert_eq!(names, ["named", "second-only"], "a listing crossed lockers");
+
     let default = vault::default().await.expect("open the default locker");
     let default = read(&default, "named").await;
     assert_eq!(default, Some(b"own".to_vec()), "the rows' locker is not `default`");
