@@ -15,6 +15,7 @@ use omnia_wasi_keyvalue::{
     Bucket, ConnectOptions, Entry, Error, FutureResult, KeyValueClient, KeyValueDefault, Lifetime,
     Precondition, Revision, WasiKeyValue,
 };
+use omnia_wasi_otel::WasiOtel;
 
 // Every guest program in `crates/test-programs` must have a matching test
 // here; a new program without one fails to compile.
@@ -68,6 +69,20 @@ async fn keyvalue_state_store() {
     assert_eq!(backends.state("host.raw").await, Some(b"raw".to_vec()));
     assert_eq!(backends.state("host.persist").await, Some(b"kept".to_vec()));
     assert_eq!(backends.state("host.expiring").await, None);
+}
+
+#[tokio::test]
+async fn keyvalue_provider() {
+    // the provider is composed into the contract guest, so no key-value host is linked
+    let status = Deployment::new()
+        .guest("guest", test_programs::KEYVALUE_PLUGGED)
+        .run(Backends::defaults().await, |deployment| {
+            deployment.host::<WasiOtel>()?;
+            Ok(())
+        })
+        .await
+        .expect("guest runs");
+    assert_eq!(status, ExitStatus::SUCCESS, "guest `keyvalue_provider` failed");
 }
 
 #[tokio::test]
