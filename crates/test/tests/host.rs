@@ -89,6 +89,45 @@ mod same_named {
     });
 }
 
+// The echo guest runs on the arm the match takes. The other arm's options
+// expression never runs, so that backend is not connected.
+mod matched {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use omnia_wasi_model::{ConnectOptions, ModelDefault, WasiModel};
+    use omnia_wasi_otel::{OtelDefault, WasiOtel};
+
+    pub static UNUSED_OPTIONS: AtomicUsize = AtomicUsize::new(0);
+
+    enum ModelBackend {
+        Echo,
+        #[expect(dead_code, reason = "constructed only if the match takes this arm")]
+        Unused,
+    }
+
+    const fn model_backend() -> ModelBackend {
+        ModelBackend::Echo
+    }
+
+    fn unused_options() -> ConnectOptions {
+        UNUSED_OPTIONS.fetch_add(1, Ordering::SeqCst);
+        ConnectOptions {
+            models: vec!["default".to_owned()],
+        }
+    }
+
+    omnia::runtime!({
+        mode: command,
+        hosts: {
+            WasiOtel: OtelDefault,
+            WasiModel: match model_backend() {
+                ModelBackend::Echo => ModelDefault,
+                ModelBackend::Unused => ModelDefault(unused_options()),
+            },
+        },
+    });
+}
+
 // every model test here boots it, so it is compiled once
 fn echo_text() -> SourceSpec {
     precompiled(test_programs::MODEL_ECHO_TEXT).expect("the echo guest precompiles")
@@ -153,6 +192,16 @@ async fn same_named_backends() {
         .await
         .expect("deployment runs");
     assert_eq!(status, ExitStatus::SUCCESS);
+}
+
+#[test]
+fn matched_model() {
+    let _ = (matched::main, matched::run_with::<Backends>);
+    let guest = omnia::Manifest::from_wasm(test_programs::MODEL_ECHO_TEXT).expect("reading echo");
+    let status =
+        matched::run(omnia::DeploymentBuilder::new().manifest(guest)).expect("deployment runs");
+    assert_eq!(status, ExitStatus::SUCCESS);
+    assert_eq!(matched::UNUSED_OPTIONS.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
