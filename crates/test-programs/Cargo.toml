@@ -648,3 +648,8 @@ crate-type = ["cdylib"]
 name = "websocket_handler_echo"
 path = "programs/websocket/handler_echo.rs"
 crate-type = ["cdylib"]
+
+[[example]]
+name = "websocket_route_echo"
+path = "programs/websocket/route_echo.rs"
+crate-type = ["cdylib"]

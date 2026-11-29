@@ -1,7 +1,7 @@
 //! The websocket trigger, whose [`WebSocketHandler`] routes each event to a
 //! guest.
 
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 
 use anyhow::{Context, Result, anyhow};
 use futures::{FutureExt as _, StreamExt};
@@ -75,6 +75,7 @@ where
     state: Runtime<B>,
     component: String,
     routing: Arc<TriggerRouter<PatternRoutes>>,
+    unrouted: Arc<Once>,
 }
 
 impl<B> WebSocketHandler<B>
@@ -104,16 +105,18 @@ where
             state: runtime.clone(),
             component: runtime.name().to_owned(),
             routing: Arc::new(routing),
+            unrouted: Arc::new(Once::new()),
         }))
     }
 
     /// Forward an event to the guest routed by its route key (or the
     /// catch-all guest when it carries none).
     ///
-    /// An event with no matching route is dropped silently. The guest
-    /// receives the event with its `deadline` set to the instant the guest
-    /// timeout expires, counted from when the event took its slot of the
-    /// gate. A guest's error leaves the connection open.
+    /// An event that matches no route is dropped. The first event that
+    /// matches no route logs a warning, naming its route or saying that it
+    /// has none. The guest receives the event with its `deadline` set to the
+    /// instant the guest timeout expires, counted from when the event took
+    /// its slot of the gate. A guest's error leaves the connection open.
     ///
     /// Every event is counted on the `event_counter` counter, and every
     /// failure logged and counted on `processing_errors`, before it is
@@ -160,7 +163,7 @@ where
             .as_deref()
             .map_or_else(|| self.routing.catch_all(), |route| self.routing.resolve(route));
         let Some(guest_id) = routed else {
-            tracing::debug!("no route for websocket event; dropping");
+            self.log_unrouted(event.route.as_deref());
             return Ok(());
         };
 
@@ -207,6 +210,22 @@ where
                 Err(anyhow::Error::from(timeout).context("websocket handler timed out"))
             }
             Err(error) => Err(error.into()),
+        }
+    }
+
+    // the first miss warns so a wrong path shows up once, and later misses stay at debug
+    fn log_unrouted(&self, route: Option<&str>) {
+        self.unrouted.call_once(|| {
+            if let Some(route) = route {
+                tracing::warn!(route, "websocket event matched no guest");
+            } else {
+                tracing::warn!("websocket event has no route");
+            }
+        });
+        if let Some(route) = route {
+            tracing::debug!(route, "no route for websocket event; dropping");
+        } else {
+            tracing::debug!("websocket event has no route; dropping");
         }
     }
 

@@ -59,7 +59,7 @@ This is the analogue of putting two services behind one reverse proxy. Each gues
 
 - **`routes.http`** — path prefixes, longest prefix wins. One HTTP server fronts all guests.
 - **`routes.messaging`** — topics matched by NATS-style pattern (`.`-separated tokens, `*` matches one token, `>` matches the rest).
-- **`routes.websocket`** — same pattern syntax, for WebSocket routes.
+- **`routes.websocket`** — same pattern syntax, for WebSocket routes ([WebSockets](messaging.md#websockets)).
 
 If a trigger has no routes and exactly one guest compiled into the runtime (an embedded `path:`, the `run <component>` file) exports its handler, that guest is the catch-all — so a single-guest deployment run from the command line needs no routes at all. A manifest file's guest loads at first use and is never the catch-all: give it routes, or the `command = true` mark.
 

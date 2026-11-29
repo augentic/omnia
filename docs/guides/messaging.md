@@ -104,7 +104,7 @@ Semantics to keep in mind when moving from the default to a broker: the in-memor
 
 ## WebSockets
 
-The `omnia:websocket` interface is the same trigger shape pointed at WebSocket connections. The host (`WasiWebSocket`, default backend `WebSocketDefault`, a tungstenite server on `WEBSOCKET_ADDR`) accepts connections, names each with an opaque id, and delivers every message a peer sends to the guest's exported `incoming-handler`. A message is text or binary, and travels in a frame of that type. A guest connects a `Client` with `websocket::connect`, sends to the connections it names with `Client::send`, and reaches every open one with `Client::broadcast`. The handler fails with the wire `types::Error`, so inside it the generated `connections` and `broadcast` calls, which fail with that same type, do the sending:
+The `omnia:websocket` interface is the same trigger shape pointed at WebSocket connections. The host (`WasiWebSocket`, default backend `WebSocketDefault`, a tungstenite server on `WEBSOCKET_ADDR`) accepts connections, names each with an opaque id, and delivers every message a peer sends to the guest's exported `incoming-handler`. Each message's route is the path its client connected on: the path's segments joined by dots, leaving out the query string and any empty segment, with each segment as the client sent it. A client at `/` sends a message with no route. A message is text or binary, and travels in a frame of that type. A guest connects a `Client` with `websocket::connect`, sends to the connections it names with `Client::send`, and reaches every open one with `Client::broadcast`. The handler fails with the wire `types::Error`, so inside it the generated `connections` and `broadcast` calls, which fail with that same type, do the sending:
 
 ```rust,noplayground
 use omnia_sdk::websocket::types::{Client, Error};
@@ -129,4 +129,4 @@ impl omnia_sdk::exports::websocket::incoming_handler::Guest for WebSocket {
 
 `omnia_sdk::exports::websocket::export!` runs each event inside the guest telemetry scope. The host sets each event's `deadline` to when it stops waiting for `handle`.
 
-The [`websocket`](../../examples/websocket/) example pairs an HTTP control endpoint (POST a message) with a WebSocket broadcast to all connected clients. In manifests, `routes.websocket` entries use the same pattern syntax as messaging routes.
+The [`websocket`](../../examples/websocket/) example pairs an HTTP control endpoint (POST a message) with a WebSocket broadcast to all connected clients. In manifests, `routes.websocket` entries use the same pattern syntax as messaging routes. A client at `/` reaches only a deployment without routes.

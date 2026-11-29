@@ -2708,6 +2708,7 @@ dependencies = [
  "tokio-stream",
  "tokio-tungstenite",
  "tracing",
+ "tracing-subscriber",
  "wasmtime",
 ]
 
