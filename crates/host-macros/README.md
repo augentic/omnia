@@ -38,7 +38,7 @@ omnia::runtime!({
 
 Each key is a **host type** from a `omnia-wasi-*` crate (`WasiHttp`, `WasiKeyValue`, ...); each value is a **backend type** implementing that interface's client trait (`KeyValueClient` for `WasiKeyValue`) — an in-tree default (`HttpDefault`, `KeyValueDefault`, ...) or a production client from the [`omnia-backends`](https://github.com/augentic/omnia-backends) repo.
 
-A backend may carry a connect-options expression — `WasiBlobStore: Filesystem(opts)` lowers to `Connect::connect_with(opts)` instead of the env-sourced `Connect::connect()`, compiling the configuration in. Rows sharing a backend type share one connection, so their options must be written identically on every row (or omitted on every row); empty parentheses are rejected.
+A backend may carry a connect-options expression — `WasiBlobStore: Filesystem(opts)` lowers to `Connect::connect_with(opts)` instead of the env-sourced `Connect::connect()`, compiling the configuration in. Rows sharing a backend type share one connection, so their options must be written identically on every row (or omitted on every row); empty parentheses are rejected. `package_store:` names a backend as the package store and shares that rule with a `hosts:` row of the same type.
 
 A row may choose its backend at boot. The value is a `match` whose scrutinee is any expression and whose arms each name a backend, with options or without; only the arm taken connects, so the other arm's options expression does not run. An arm's `#[cfg]` is kept: the feature decides what is linked, and the scrutinee decides what connects. Rows whose `match` is written identically share one connection. The grammar is in the [`runtime!` reference](https://github.com/augentic/omnia/blob/main/docs/reference/runtime-macro.md#choosing-a-backend-at-boot).
 
@@ -48,6 +48,7 @@ A row may choose its backend at boot. The value is a `match` whose scrutinee is 
 omnia::runtime!({
     mode: server,          // optional: `server` (default) or `command`
     manifest: concat!(env!("CARGO_MANIFEST_DIR"), "/omnia.toml"),  // optional default manifest
+    package_store: AzureBlob,  // optional: the backend that keeps fetched packages
     hosts: {
         HostType: BackendType,
         // ...
@@ -97,7 +98,7 @@ The macro generates a private `runtime` module containing:
 
 ### `Backends` bundle
 
-A `Clone` struct with one connected backend per declared `Host: Backend` wiring, plus its `omnia::ConnectAll` impl whose `connect()` connects every backend concurrently. Its shape makes it an `omnia::Backends`, the bound every runtime type puts on a bundle. Its fields are positional (`backend_0`, `backend_1`, ...), so two backends whose paths end in the same name never share one. A `match` row is one of those fields, an enum with one variant per arm: `connect` builds the variant the scrutinee selects, and `borrow` matches it back to the host's borrow. A deployment that declares no backends uses the library's `()` bundle, so nothing is generated.
+A `Clone` struct with one connected backend per declared `Host: Backend` wiring, plus its `omnia::ConnectAll` impl whose `connect()` connects every backend concurrently and whose `package_store` returns the backend `package_store:` names. Its shape makes it an `omnia::Backends`, the bound every runtime type puts on a bundle. Its fields are positional (`backend_0`, `backend_1`, ...), so two backends whose paths end in the same name never share one. A `package_store:` backend is one of those fields, shared with a `hosts:` row of the same type. A `match` row is one of those fields, an enum with one variant per arm: `connect` builds the variant the scrutinee selects, and `borrow` matches it back to the host's borrow. A deployment that declares no backends and no `package_store:` uses the library's `()` bundle, so nothing is generated.
 
 ```rust,ignore
 #[derive(Clone)]
@@ -108,6 +109,9 @@ struct Backends {
 impl omnia::ConnectAll for Backends {
     // connect every backend concurrently
     async fn connect() -> Result<Self> { /* ... */ }
+
+    // the backend `package_store:` names, when the runtime names one
+    fn package_store(&self) -> Option<Arc<dyn omnia::PackageStore>> { /* ... */ }
 }
 ```
 

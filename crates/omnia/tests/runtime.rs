@@ -222,6 +222,154 @@ mod shared_backend {
     });
 }
 
+// A `hosts:` row and `package_store:` naming one type connect it once.
+mod shared_store {
+    use std::future::{Future, ready};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use omnia::futures::FutureExt as _;
+    use omnia::futures::future::BoxFuture;
+    use omnia::{PackageStore, Reference};
+
+    use super::{TagClient, WasiAlpha};
+
+    pub static CONNECTS: AtomicUsize = AtomicUsize::new(0);
+
+    #[derive(Clone)]
+    struct SharedStore(usize);
+
+    impl TagClient for SharedStore {
+        fn id(&self) -> usize {
+            self.0
+        }
+    }
+
+    impl omnia::Connect for SharedStore {
+        type ConnectOptions = omnia::NoOptions;
+
+        fn connect_with(
+            _: Self::ConnectOptions,
+        ) -> impl Future<Output = omnia::anyhow::Result<Self>> {
+            let id = CONNECTS.fetch_add(1, Ordering::SeqCst) + 1;
+            ready(Ok(Self(id)))
+        }
+    }
+
+    impl PackageStore for SharedStore {
+        fn get<'a>(
+            &'a self, _reference: &'a Reference,
+        ) -> BoxFuture<'a, omnia::anyhow::Result<Option<Vec<u8>>>> {
+            async { Ok(None) }.boxed()
+        }
+
+        fn put<'a>(
+            &'a self, _reference: &'a Reference, _bytes: &'a [u8],
+        ) -> BoxFuture<'a, omnia::anyhow::Result<()>> {
+            async { Ok(()) }.boxed()
+        }
+
+        fn describe(&self, reference: &Reference) -> String {
+            format!("the test store holds no `{}`", reference.file_name())
+        }
+    }
+
+    omnia::runtime!({
+        hosts: {
+            WasiAlpha: SharedStore,
+        },
+        package_store: SharedStore,
+    });
+}
+
+// `package_store:` takes a row's right-hand side, so a `match` connects the
+// arm it takes and the other arm's backend is not connected.
+mod store_match {
+    use std::future::{Future, ready};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use omnia::futures::FutureExt as _;
+    use omnia::futures::future::BoxFuture;
+    use omnia::{PackageStore, Reference};
+
+    pub static LEFT_CONNECTS: AtomicUsize = AtomicUsize::new(0);
+    pub static RIGHT_CONNECTS: AtomicUsize = AtomicUsize::new(0);
+
+    const fn pick() -> u8 {
+        0
+    }
+
+    #[derive(Clone)]
+    struct Left;
+
+    #[derive(Clone)]
+    struct Right;
+
+    impl omnia::Connect for Left {
+        type ConnectOptions = omnia::NoOptions;
+
+        fn connect_with(
+            _: Self::ConnectOptions,
+        ) -> impl Future<Output = omnia::anyhow::Result<Self>> {
+            LEFT_CONNECTS.fetch_add(1, Ordering::SeqCst);
+            ready(Ok(Self))
+        }
+    }
+
+    impl omnia::Connect for Right {
+        type ConnectOptions = omnia::NoOptions;
+
+        fn connect_with(
+            _: Self::ConnectOptions,
+        ) -> impl Future<Output = omnia::anyhow::Result<Self>> {
+            RIGHT_CONNECTS.fetch_add(1, Ordering::SeqCst);
+            ready(Ok(Self))
+        }
+    }
+
+    impl PackageStore for Left {
+        fn get<'a>(
+            &'a self, _reference: &'a Reference,
+        ) -> BoxFuture<'a, omnia::anyhow::Result<Option<Vec<u8>>>> {
+            async { Ok(None) }.boxed()
+        }
+
+        fn put<'a>(
+            &'a self, _reference: &'a Reference, _bytes: &'a [u8],
+        ) -> BoxFuture<'a, omnia::anyhow::Result<()>> {
+            async { Ok(()) }.boxed()
+        }
+
+        fn describe(&self, reference: &Reference) -> String {
+            format!("the test store holds no `{}`", reference.file_name())
+        }
+    }
+
+    impl PackageStore for Right {
+        fn get<'a>(
+            &'a self, _reference: &'a Reference,
+        ) -> BoxFuture<'a, omnia::anyhow::Result<Option<Vec<u8>>>> {
+            async { Ok(None) }.boxed()
+        }
+
+        fn put<'a>(
+            &'a self, _reference: &'a Reference, _bytes: &'a [u8],
+        ) -> BoxFuture<'a, omnia::anyhow::Result<()>> {
+            async { Ok(()) }.boxed()
+        }
+
+        fn describe(&self, reference: &Reference) -> String {
+            format!("the test store holds no `{}`", reference.file_name())
+        }
+    }
+
+    omnia::runtime!({
+        package_store: match pick() {
+            0 => Left,
+            _ => Right,
+        },
+    });
+}
+
 // A `match` row connects the arm its scrutinee selects. The two matches are
 // the same text, guards included, so those rows share one connection. The
 // `#[cfg(any())]` arm names a backend that does not exist, and compiles only
@@ -545,6 +693,31 @@ fn shared_backend() {
         .expect("run_with succeeds");
     assert_eq!(status, ExitStatus::SUCCESS);
     assert_eq!(shared_backend::SHARED_CONNECTS.load(Ordering::SeqCst), 1);
+}
+
+// A row and `package_store:` naming one backend connect it once.
+#[test]
+fn shared_store() {
+    let _ = shared_store::main;
+
+    let guest = Manifest::from_wasm(test_programs::LINK_ECHOER).expect("reading echoer");
+    let status =
+        shared_store::run(DeploymentBuilder::new().manifest(guest)).expect("deployment runs");
+    assert_eq!(status, ExitStatus::SUCCESS);
+    assert_eq!(shared_store::CONNECTS.load(Ordering::SeqCst), 1);
+}
+
+// A `match` store connects the arm its scrutinee selects.
+#[test]
+fn store_match() {
+    let _ = store_match::main;
+
+    let guest = Manifest::from_wasm(test_programs::LINK_ECHOER).expect("reading echoer");
+    let status =
+        store_match::run(DeploymentBuilder::new().manifest(guest)).expect("deployment runs");
+    assert_eq!(status, ExitStatus::SUCCESS);
+    assert_eq!(store_match::LEFT_CONNECTS.load(Ordering::SeqCst), 1);
+    assert_eq!(store_match::RIGHT_CONNECTS.load(Ordering::SeqCst), 0);
 }
 
 // Each arm, then a value neither arm accepts. The guard decides the arm, the

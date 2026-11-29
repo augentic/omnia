@@ -14,7 +14,7 @@ The in-tree `*Default` backends make development friction-free, but production d
 | `omnia-kafka` | Apache Kafka (optional Schema Registry) | messaging |
 | `omnia-postgres` | PostgreSQL | sql |
 | `omnia-mongodb` | MongoDB | blobstore |
-| `omnia-azure-blob` | Azure Blob Storage | blobstore |
+| `omnia-azure-blob` | Azure Blob Storage | blobstore, package store |
 | `omnia-azure-table` | Azure Table Storage | docstore |
 | `omnia-azure-vault` | Azure Key Vault | vault |
 | `omnia-azure-id` | Azure Managed Identity | identity |
@@ -22,6 +22,8 @@ The in-tree `*Default` backends make development friction-free, but production d
 | `omnia-cursor` | `cursor-sdk-bridge` | model |
 
 The model backends (`genai`, `cursor`) are covered in [Model Completions and MCP](model-completions.md). Guest telemetry needs no production backend: `OtelDefault` sends it to the collector the host's own telemetry goes to.
+
+`omnia-azure-blob` can also be the package store. `package_store: AzureBlob` keeps every package a generated runtime fetches in the backend's container, which every copy of a service shares. Its blobstore view refuses that container, so a guest cannot read the store.
 
 ## Swapping a backend
 

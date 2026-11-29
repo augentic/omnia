@@ -25,6 +25,18 @@ pub trait ConnectAll: Backends {
     ///
     /// Returns the first backend connection error.
     fn connect() -> impl Future<Output = Result<Self>>;
+
+    /// The package store this bundle connected, when the runtime names one.
+    ///
+    /// [`run`] installs it on the deployment. A deployment that also names a
+    /// store directory is refused, and the directory is named. The default is
+    /// none, so packages stay in that directory, or nowhere when the deployment
+    /// names none either.
+    #[cfg(feature = "loader")]
+    #[must_use]
+    fn package_store(&self) -> Option<std::sync::Arc<dyn crate::PackageStore>> {
+        None
+    }
 }
 
 // the zero-backend bundle: a deployment linking only backend-less hosts connects nothing
@@ -119,14 +131,26 @@ pub fn report(error: &anyhow::Error) -> ExitCode {
 ///
 /// # Errors
 ///
-/// Returns an error if backends cannot connect, runtime state cannot be
-/// assembled, bootstrap fails, or a trigger server exits with an error.
+/// Returns an error if backends cannot connect, the bundle's package store is
+/// refused beside a store directory, runtime state cannot be assembled,
+/// bootstrap fails, or a trigger server exits with an error.
 pub async fn run<B, H>(deployment: Deployment<B>) -> Result<ExitStatus>
 where
     B: ConnectAll,
     H: Wiring<B>,
 {
     let backends = B::connect().await.context("connecting backends")?;
+    // the store connects with the bundle, after the deployment is built, so
+    // the directory beside it is refused here, before a guest runs. `mut` is
+    // inside the feature: without `loader` the parameter is not written
+    #[cfg(feature = "loader")]
+    let deployment = {
+        let mut deployment = deployment;
+        if let Some(store) = backends.package_store() {
+            deployment.install_package_store(store)?;
+        }
+        deployment
+    };
     run_with::<B, H>(deployment, backends).await
 }
 

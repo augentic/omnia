@@ -1297,6 +1297,167 @@ async fn stored_release() {
     assert_eq!(status, ExitStatus::SUCCESS, "a mismatched pin conflicts against the store");
 }
 
+// A backend named as `package_store:`, over no store directory. The releases
+// and the calls live in statics, reset between the two runs.
+mod backend_store {
+    use std::future::{Future, ready};
+    use std::sync::Mutex;
+
+    use omnia::futures::FutureExt as _;
+    use omnia::futures::future::BoxFuture;
+    use omnia::{PackageStore, Reference};
+    use omnia_wasi_otel::{OtelDefault, WasiOtel};
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Call {
+        Get(bool),
+        Put,
+    }
+
+    static CALLS: Mutex<Vec<Call>> = Mutex::new(Vec::new());
+    static RELEASE: Mutex<Option<(String, Vec<u8>)>> = Mutex::new(None);
+
+    pub fn calls() -> Vec<Call> {
+        CALLS.lock().expect("calls").clone()
+    }
+
+    pub fn reset() {
+        CALLS.lock().expect("calls").clear();
+        *RELEASE.lock().expect("release") = None;
+    }
+
+    pub fn hold(package: &str, bytes: Vec<u8>) {
+        *RELEASE.lock().expect("release") = Some((package.to_owned(), bytes));
+    }
+
+    fn release(package: &str) -> Option<Vec<u8>> {
+        RELEASE
+            .lock()
+            .expect("release")
+            .as_ref()
+            .filter(|(name, _)| name == package)
+            .map(|(_, bytes)| bytes.clone())
+    }
+
+    pub fn stored(package: &str) -> Option<Vec<u8>> {
+        release(package)
+    }
+
+    #[derive(Clone)]
+    struct Store;
+
+    impl omnia::Connect for Store {
+        type ConnectOptions = omnia::NoOptions;
+
+        fn connect_with(
+            _: Self::ConnectOptions,
+        ) -> impl Future<Output = omnia::anyhow::Result<Self>> {
+            ready(Ok(Self))
+        }
+    }
+
+    impl PackageStore for Store {
+        fn get<'a>(
+            &'a self, reference: &'a Reference,
+        ) -> BoxFuture<'a, omnia::anyhow::Result<Option<Vec<u8>>>> {
+            let package = reference.to_string();
+            async move {
+                let found = release(&package);
+                CALLS.lock().expect("calls").push(Call::Get(found.is_some()));
+                Ok(found)
+            }
+            .boxed()
+        }
+
+        fn put<'a>(
+            &'a self, reference: &'a Reference, bytes: &'a [u8],
+        ) -> BoxFuture<'a, omnia::anyhow::Result<()>> {
+            let package = reference.to_string();
+            let bytes = bytes.to_vec();
+            async move {
+                *RELEASE.lock().expect("release") = Some((package, bytes));
+                CALLS.lock().expect("calls").push(Call::Put);
+                Ok(())
+            }
+            .boxed()
+        }
+
+        fn describe(&self, reference: &Reference) -> String {
+            format!("the test store holds no `{}`", reference.file_name())
+        }
+    }
+
+    omnia::runtime!({
+        mode: command,
+        hosts: {
+            WasiOtel: OtelDefault,
+        },
+        package_store: Store,
+    });
+}
+
+// The store already holds the release, and no registry is routed: the load
+// reads it and writes nothing. Then the store starts empty and the deployment
+// routes the package: the read misses and the fetched release is written.
+#[test]
+fn backend_store() {
+    let echoer = std::fs::read(test_programs::LINK_ECHOER).expect("reading the echoer");
+    let run = |manifest: Manifest| {
+        backend_store::run(
+            DeploymentBuilder::new()
+                .manifest(manifest)
+                .args(["release".to_owned(), ECHOER_PACKAGE.to_owned()]),
+        )
+        .expect("deployment runs")
+    };
+
+    backend_store::reset();
+    backend_store::hold(ECHOER_PACKAGE, echoer.clone());
+    let manifest = requester(test_programs::PLUGINS_LOAD);
+    assert_eq!(run(manifest), ExitStatus::SUCCESS, "the stored release loaded");
+    let seen = backend_store::calls();
+    assert_eq!(
+        seen.iter().filter(|call| matches!(call, backend_store::Call::Put)).count(),
+        0,
+        "{seen:?}"
+    );
+    assert!(seen.iter().all(|call| matches!(call, backend_store::Call::Get(true))), "{seen:?}");
+    assert_eq!(seen.len(), 3, "the requester reads the release once per load: {seen:?}");
+
+    let scratch = scratch();
+    stage_package(scratch.path(), ECHOER_PACKAGE, test_programs::LINK_ECHOER);
+    backend_store::reset();
+    let manifest = requester(test_programs::PLUGINS_LOAD)
+        .registries(RegistryConfig::contents(local_registry_toml(scratch.path())));
+    assert_eq!(run(manifest), ExitStatus::SUCCESS, "the fetched release loaded");
+    let seen = backend_store::calls();
+    let misses = seen.iter().filter(|call| matches!(call, backend_store::Call::Get(false))).count();
+    let hits = seen.iter().filter(|call| matches!(call, backend_store::Call::Get(true))).count();
+    let writes = seen.iter().filter(|call| matches!(call, backend_store::Call::Put)).count();
+    assert_eq!((misses, hits, writes), (2, 1, 2), "{seen:?}");
+    assert_eq!(backend_store::stored(ECHOER_PACKAGE).as_deref(), Some(echoer.as_slice()));
+}
+
+// A manifest that also names a store directory is refused before a guest runs.
+#[test]
+fn two_stores() {
+    let scratch = scratch();
+    let store = scratch.path().join("store");
+    let manifest = requester(test_programs::PLUGINS_LOAD).store(&store);
+    let error = backend_store::run(
+        DeploymentBuilder::new()
+            .manifest(manifest)
+            .args(["release".to_owned(), ECHOER_PACKAGE.to_owned()]),
+    )
+    .expect_err("a store directory beside a store backend is refused");
+    let message = format!("{error:#}");
+    assert!(
+        message.contains(&store.display().to_string()),
+        "the refusal names the directory: {message}"
+    );
+    assert!(message.contains("store directory"), "the refusal names the directory: {message}");
+}
+
 // A pre-compiled release a registry serves is refused before it is written,
 // so the store holds nothing a later start would load.
 #[tokio::test]

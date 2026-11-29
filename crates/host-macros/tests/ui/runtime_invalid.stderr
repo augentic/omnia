@@ -87,3 +87,15 @@ error: unknown grants key `network`; expected `env`, `mounts`, `hosts`, `guests`
    |
 91 |         guests: [{ path: "app.wasm", grants: { network: ["api"] } }],
    |                                                ^^^^^^^
+
+error: `package_store:` and `store:` both name the package store; a runtime keeps its packages in one of them
+  --> tests/ui/runtime_invalid.rs:98:20
+   |
+98 |         plugins: { store: "store" },
+   |                    ^^^^^
+
+error: `package_store:` and a `hosts:` row name one backend with connect options written differently; they share one connection, so the options must be identical (or omitted on both)
+   --> tests/ui/runtime_invalid.rs:107:34
+    |
+107 |         package_store: AzureBlob(Opts("blob")),
+    |                                  ^^^^
