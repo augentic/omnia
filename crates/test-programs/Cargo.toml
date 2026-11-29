@@ -33,6 +33,7 @@ omnia-test = { workspace = true, features = ["contract"] }
 
 [build-dependencies]
 omnia-test = { workspace = true, features = ["build"] }
+wac-graph.workspace = true
 
 [lints]
 
@@ -211,6 +212,11 @@ crate-type = ["cdylib"]
 [[example]]
 name = "keyvalue_error_codes"
 path = "programs/keyvalue/error_codes.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "keyvalue_provider"
+path = "programs/keyvalue/provider.rs"
 crate-type = ["cdylib"]
 
 [[example]]
