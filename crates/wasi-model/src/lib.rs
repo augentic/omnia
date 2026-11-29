@@ -26,7 +26,7 @@ mod generated {
         world: "imports",
         path: "wit",
         imports: {
-            default: store | tracing | trappable,
+            default: store | trappable,
         },
         with: {
             "wasi:clocks": wasmtime_wasi::p3::bindings::clocks,

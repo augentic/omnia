@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use futures::FutureExt as _;
 use omnia::{Connect as _, ExitStatus, FutureResult, Provides};
-use omnia_test::host::Deployment;
+use omnia_test::host::{Deployment, Run};
 use omnia_wasi_config::{ConfigClient, ConfigDefault, ConnectOptions, Error, WasiConfig};
 use omnia_wasi_otel::{OtelClient, OtelDefault, WasiOtel};
 use tracing::field::{Field, Visit};
@@ -43,15 +43,35 @@ where
     assert_eq!(status, ExitStatus::SUCCESS, "guest `{wasm}` failed");
 }
 
+// `run_guest` with the guest's streams and the host's logs captured
+async fn run_captured<B>(wasm: &str, backends: B) -> Run
+where
+    B: Provides<WasiConfig> + Provides<WasiOtel>,
+{
+    let captured = Deployment::new().guest("guest", wasm).captured();
+    let run = captured
+        .run_host::<WasiConfig, _>(backends)
+        .await
+        .unwrap_or_else(|error| panic!("guest runs: {error:#}\n{}", captured.stderr()));
+    assert_eq!(run.status, ExitStatus::SUCCESS, "guest `{wasm}` failed: {}", run.stderr);
+    run
+}
+
 #[tokio::test]
 async fn config_seeded() {
     let backends = omnia_test::host::Backends::defaults().await.config([
         ("GREETING", "hello"),
         ("EMPTY", ""),
+        ("API_KEY", "config-secret-marker"),
         ("ORDERS_CURRENCY", "nzd"),
         ("ORDERS_REGION", "eu"),
     ]);
-    run_guest(test_programs::CONFIG_SEEDED, backends).await;
+
+    let run = run_captured(test_programs::CONFIG_SEEDED, backends).await;
+
+    // the guest read the key's value, which never reached the host's logs
+    assert!(run.logs.contains("wasi:cli/run exited"), "the host's logs: {}", run.logs);
+    assert!(!run.logs.contains("config-secret-marker"), "the value reached the host's logs");
 }
 
 #[tokio::test]

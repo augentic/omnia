@@ -19,7 +19,7 @@ mod generated {
         world: "imports",
         path: "wit",
         imports: {
-            default: store | tracing | trappable,
+            default: store | trappable,
         },
         with: {
             "omnia:identity/credentials.identity": IdentityProxy,

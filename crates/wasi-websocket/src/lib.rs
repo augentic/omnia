@@ -22,10 +22,10 @@ mod generated {
         world: "websocket",
         path: "wit",
         imports: {
-            default: store | tracing | trappable,
+            default: store | trappable,
         },
         exports: {
-            default: store | tracing | trappable,
+            default: store | trappable,
         },
         with: {
             "omnia:websocket/types.client": ClientProxy,

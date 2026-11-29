@@ -136,13 +136,15 @@ async fn unmarked_commands() {
 
 // A captured deployment answers what the guest wrote beside its status: the
 // rendered answer on stdout, the refusal's envelope on stderr, and each
-// stream empty where the guest wrote nothing to it.
+// stream empty where the guest wrote nothing to it. It also answers what
+// the host logged, apart from the guest's streams.
 #[tokio::test]
 async fn captured_run() {
     let run = captured(&["ok"]).await;
     assert_eq!(run.status.code_u8(), 0);
     assert_eq!(run.stdout, "ok\n");
     assert_eq!(run.stderr, "", "a success writes nothing to stderr");
+    assert!(run.logs.contains("wasi:cli/run exited"), "the host's logs: {}", run.logs);
 
     let run = captured(&["--format", "json", "missing"]).await;
     assert_eq!(run.status.code_u8(), 2, "the exit ignores the format");

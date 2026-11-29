@@ -4,6 +4,7 @@
 //! and deadline the `Context` extractor carried in, the deadline in
 //! milliseconds since the Unix epoch. Middleware first asserts the host's
 //! request normalisation reached it: scheme and authority filled from `Host`.
+//! Every answer sets a session cookie.
 
 #![cfg(target_arch = "wasm32")]
 
@@ -12,9 +13,11 @@ use std::time::UNIX_EPOCH;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Json, Query};
-use axum::http::Request;
+use axum::http::header::SET_COOKIE;
 use axum::http::uri::Authority;
-use axum::middleware::map_request;
+use axum::http::{HeaderValue, Request};
+use axum::middleware::{map_request, map_response};
+use axum::response::Response;
 use axum::routing::get;
 use omnia_sdk::{Context, Error, http};
 use serde::{Deserialize, Serialize};
@@ -34,13 +37,22 @@ struct Echo {
 http::export!(router);
 
 fn router() -> Router {
-    Router::new().route("/echo", get(echo_get).post(echo_post)).layer(map_request(check_uri))
+    Router::new()
+        .route("/echo", get(echo_get).post(echo_post))
+        .layer(map_request(check_uri))
+        .layer(map_response(set_session))
 }
 
 async fn check_uri(request: Request<Body>) -> Request<Body> {
     assert_eq!(request.uri().scheme_str(), Some("http"));
     assert_eq!(request.uri().authority().map(Authority::as_str), Some("echo.test"));
     request
+}
+
+async fn set_session(mut response: Response) -> Response {
+    let cookie = HeaderValue::from_static("session=session-secret-marker");
+    response.headers_mut().insert(SET_COOKIE, cookie);
+    response
 }
 
 async fn echo_get(context: Context, Query(input): Query<Input>) -> Result<Json<Echo>, Error> {

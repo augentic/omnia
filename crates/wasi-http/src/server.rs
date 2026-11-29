@@ -346,7 +346,7 @@ where
         T: Body<Data = Bytes> + Send + 'static,
         T::Error: Into<wasmtime_wasi_http::Error>,
     {
-        tracing::debug!(method = %request.method(), uri = %request.uri(), "handling request");
+        tracing::debug!(method = %request.method(), path = request.uri().path(), "handling request");
 
         // answer a probe before the request is checked, so it needs no `Host`
         if self.options.health_path.as_deref() == Some(request.uri().path()) {
@@ -422,7 +422,7 @@ where
 
         // the body's drop ends the task from here on
         guest_task.detach_all();
-        tracing::debug!("received response: {response:?}");
+        tracing::debug!(status = %response.status(), "received response");
         if response.status() >= StatusCode::INTERNAL_SERVER_ERROR {
             tracing::error!(
                 service = %self.component,

@@ -10,7 +10,7 @@ mod generated {
         world: "imports",
         path: "wit",
         imports: {
-            default: store | tracing | trappable,
+            default: store | trappable,
         },
         with: {
             "omnia:types/types": omnia_wasi_types::types,

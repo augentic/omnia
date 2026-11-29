@@ -1,6 +1,8 @@
 //! A manifest-driven command deployment run over a backend bundle.
 
+use std::io;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
@@ -11,6 +13,11 @@ use omnia::{
     Stdio, Wiring,
 };
 use omnia_wasi_otel::WasiOtel;
+use tracing::Dispatch;
+use tracing::instrument::WithSubscriber as _;
+use tracing_subscriber::filter::Targets;
+use tracing_subscriber::fmt::MakeWriter;
+use tracing_subscriber::layer::SubscriberExt as _;
 
 /// One command-mode deployment: guests, mounts, the environment they
 /// inherit, arguments, the package store and registries, the tracing level,
@@ -29,7 +36,7 @@ use omnia_wasi_otel::WasiOtel;
 /// hosts by hand with [`run`](Self::run); either way the guest loader is
 /// assembly's, and a guest added as an [`entry`](Self::entry) loads at its
 /// first use. [`captured`](Self::captured) reads back what the guests wrote
-/// to stdout and stderr beside the exit status.
+/// to stdout and stderr, and what the host logged, beside the exit status.
 ///
 /// ```no_run
 /// use omnia::{ExitStatus, GuestEntry};
@@ -150,8 +157,11 @@ impl Deployment {
     }
 
     /// Captures every guest's stdout and stderr instead of inheriting the
-    /// test process's streams, so a run answers what the command wrote
-    /// beside its exit status.
+    /// test process's streams, and what the host's `omnia*` crates log at
+    /// every level, so a run answers what it wrote beside its exit status.
+    ///
+    /// While a run is captured, the test process's own `tracing` subscriber
+    /// sees nothing the host logs.
     #[must_use]
     pub fn captured(self) -> Captured {
         let stdout = MemoryOutputPipe::new(CAPTURE_BYTES);
@@ -160,10 +170,13 @@ impl Deployment {
             stdio: Some(Stdio::new(stdout.clone(), stderr.clone())),
             ..self
         };
+        let logs = Logs::default();
         Captured {
             deployment,
             stdout,
             stderr,
+            dispatch: logs.dispatch(),
+            logs,
         }
     }
 
@@ -350,13 +363,16 @@ struct Entry {
 // generous, since a run past it traps the guest's write
 const CAPTURE_BYTES: usize = 64 << 20;
 
-/// A [`Deployment`] whose guests write to captured streams, from
-/// [`Deployment::captured`]; each run answers a [`Run`].
+/// A [`Deployment`] whose guests write to captured streams, and whose host
+/// logs are captured beside them, from [`Deployment::captured`]; each run
+/// answers a [`Run`].
 #[derive(Clone, Debug)]
 pub struct Captured {
     deployment: Deployment,
     stdout: MemoryOutputPipe,
     stderr: MemoryOutputPipe,
+    logs: Logs,
+    dispatch: Dispatch,
 }
 
 impl Captured {
@@ -374,7 +390,7 @@ impl Captured {
     pub async fn run<B: Backends>(
         &self, backends: B, link: impl FnOnce(&mut omnia::Deployment<B>) -> Result<()>,
     ) -> Result<Run> {
-        let status = self.deployment.run(backends, link).await?;
+        let status = self.record(self.deployment.run(backends, link)).await?;
         Ok(self.collect(status))
     }
 
@@ -388,7 +404,7 @@ impl Captured {
         H: Host<B>,
         B: Provides<WasiOtel>,
     {
-        let status = self.deployment.run_host::<H, B>(backends).await?;
+        let status = self.record(self.deployment.run_host::<H, B>(backends)).await?;
         Ok(self.collect(status))
     }
 
@@ -402,15 +418,46 @@ impl Captured {
         H: Wiring<B>,
         B: Backends,
     {
-        let status = self.deployment.run_with::<H, B>(backends).await?;
+        let status = self.record(self.deployment.run_with::<H, B>(backends)).await?;
         Ok(self.collect(status))
+    }
+
+    /// Drives `future` with the host's logs captured, as a run is.
+    ///
+    /// A test that boots [`deployment`](Self::deployment) by hand drives a
+    /// trigger through it, such as
+    /// [`HttpHandler::handle`](omnia_wasi_http::HttpHandler::handle), then
+    /// reads [`logs`](Self::logs). What a task spawned by `future` logs is
+    /// not captured.
+    pub async fn record<F: Future>(&self, future: F) -> F::Output {
+        future.with_subscriber(self.dispatch.clone()).await
+    }
+
+    /// Everything the guests have written to stdout so far, lossily as UTF-8.
+    #[must_use]
+    pub fn stdout(&self) -> String {
+        String::from_utf8_lossy(&self.stdout.contents()).into_owned()
+    }
+
+    /// Everything the guests have written to stderr so far, lossily as UTF-8.
+    #[must_use]
+    pub fn stderr(&self) -> String {
+        String::from_utf8_lossy(&self.stderr.contents()).into_owned()
+    }
+
+    /// Everything the host's `omnia*` crates have logged so far under a run
+    /// or [`record`](Self::record), at every level, one line per event.
+    #[must_use]
+    pub fn logs(&self) -> String {
+        self.logs.text()
     }
 
     fn collect(&self, status: ExitStatus) -> Run {
         Run {
             status,
-            stdout: String::from_utf8_lossy(&self.stdout.contents()).into_owned(),
-            stderr: String::from_utf8_lossy(&self.stderr.contents()).into_owned(),
+            stdout: self.stdout(),
+            stderr: self.stderr(),
+            logs: self.logs(),
         }
     }
 }
@@ -424,4 +471,48 @@ pub struct Run {
     pub stdout: String,
     /// Everything the guests wrote to stderr, lossily as UTF-8.
     pub stderr: String,
+    /// Everything the host's `omnia*` crates logged, at every level, one
+    /// line per event.
+    pub logs: String,
+}
+
+// the host's `omnia*` events as uncoloured `fmt` lines, kept apart from the
+// test process's own subscriber
+#[derive(Clone, Debug, Default)]
+struct Logs(Arc<Mutex<Vec<u8>>>);
+
+impl Logs {
+    fn dispatch(&self) -> Dispatch {
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(LevelFilter::TRACE)
+            .with_writer(self.clone())
+            .finish()
+            .with(Targets::new().with_target("omnia", LevelFilter::TRACE));
+        Dispatch::new(subscriber)
+    }
+
+    fn text(&self) -> String {
+        let bytes = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+}
+
+impl io::Write for Logs {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl MakeWriter<'_> for Logs {
+    type Writer = Self;
+
+    fn make_writer(&self) -> Self::Writer {
+        self.clone()
+    }
 }

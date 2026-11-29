@@ -9,7 +9,7 @@
 use std::sync::{Arc, Mutex};
 
 use omnia::{Connect as _, ExitStatus};
-use omnia_test::host::{Backends, Deployment};
+use omnia_test::host::{Backends, Deployment, Run};
 use omnia_wasi_docstore::{
     ConnectOptions, DocStoreClient, DocStoreDefault, Document, Error, Filter, FutureResult,
     QueryOpts, QueryResult, WasiDocStore,
@@ -27,6 +27,17 @@ async fn run_guest(wasm: &str, backends: Backends) {
         .await
         .expect("guest runs");
     assert_eq!(status, ExitStatus::SUCCESS, "guest `{wasm}` failed");
+}
+
+// `run_guest` with the guest's streams and the host's logs captured
+async fn run_captured(wasm: &str, backends: Backends) -> Run {
+    let captured = Deployment::new().guest("guest", wasm).captured();
+    let run = captured
+        .run_host::<WasiDocStore, _>(backends)
+        .await
+        .unwrap_or_else(|error| panic!("guest runs: {error:#}\n{}", captured.stderr()));
+    assert_eq!(run.status, ExitStatus::SUCCESS, "guest `{wasm}` failed: {}", run.stderr);
+    run
 }
 
 async fn declaring(collections: &[&str]) -> DocStoreDefault {
@@ -67,7 +78,7 @@ async fn docstore_crud_query() {
     let docstore = declaring(&["items", "edges"]).await;
     let backends = Backends::defaults().await.docstore(docstore.clone());
 
-    run_guest(test_programs::DOCSTORE_CRUD_QUERY, backends).await;
+    let run = run_captured(test_programs::DOCSTORE_CRUD_QUERY, backends).await;
 
     // Persisted state: the inserts landed, the overwrite and the upsert took,
     // and the deleted document is gone.
@@ -81,6 +92,11 @@ async fn docstore_crud_query() {
         Some(json!({"kind": "veg", "rank": 9, "zone": "z2", "fresh": true}))
     );
     assert_eq!(body(&docstore, "items", "f").await, Some(json!({"kind": "veg", "rank": 0})));
+
+    // the bodies the guest wrote and read, `fruit` in most, never reached the
+    // host's logs
+    assert!(run.logs.contains("wasi:cli/run exited"), "the host's logs: {}", run.logs);
+    assert!(!run.logs.contains("fruit"), "a document body reached the host's logs");
 }
 
 #[tokio::test]

@@ -1,7 +1,8 @@
 //! Config reads and listings answer from the host's seeded map and nothing
-//! else. A seeded key resolves, an empty value is still set, and a variable
-//! every test process carries in its environment reads as unset. A listing
-//! returns exactly the seeded entries, and pages a prefix one entry at a time.
+//! else. A seeded key resolves, a credential among them too, an empty value
+//! is still set, and a variable every test process carries in its environment
+//! reads as unset. A listing returns exactly the seeded entries, and pages a
+//! prefix one entry at a time.
 
 #![cfg(target_arch = "wasm32")]
 
@@ -13,6 +14,8 @@ async fn scenario() {
     // reads
     let greeting = config::parse::<String>("GREETING").await.expect("seeded key");
     assert_eq!(greeting.as_deref(), Some("hello"));
+    let key = config::parse::<String>("API_KEY").await.expect("seeded key");
+    assert_eq!(key.as_deref(), Some("config-secret-marker"));
     let empty = config::parse::<String>("EMPTY").await.expect("seeded key");
     assert_eq!(empty.as_deref(), Some(""), "an empty value is set");
     let path = config::parse::<String>("PATH").await.expect("an unset key is not an error");
@@ -24,6 +27,7 @@ async fn scenario() {
     assert_eq!(
         sorted(all.entries),
         pairs(&[
+            ("API_KEY", "config-secret-marker"),
             ("EMPTY", ""),
             ("GREETING", "hello"),
             ("ORDERS_CURRENCY", "nzd"),
