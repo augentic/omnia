@@ -29,7 +29,7 @@ use omnia::{
     AcquireError, ExitStatus, Grants, GuestEntry, GuestId, LevelFilter, RegistrySource, Runtime,
     RuntimeOptions,
 };
-use omnia_test::host::{Backends, Deployment, Metrics, Run};
+use omnia_test::host::{Backends, Captured, Deployment, Metrics, Run};
 use omnia_wasi_config::WasiConfig;
 use omnia_wasi_http::{ConnectOptions, HttpHandler, ServerOptions, WasiHttp};
 use omnia_wasi_otel::WasiOtel;
@@ -415,9 +415,10 @@ async fn http_builder() {
     // the timeout fired on a connection the origin held, not before one was made
     assert_eq!(stalling.accepted(), 1);
 
-    // the guest logged each request at trace, but neither credential nor the
-    // echoed body
+    // both sides' logs were captured, the guest's at trace, and neither holds a
+    // credential or the echoed body
     assert!(run.stderr.contains("sending request"), "the guest's logs: {}", run.stderr);
+    assert!(run.logs.contains("wasi:cli/run exited"), "the host's logs: {}", run.logs);
     for marker in ["t0ken", "key-secret-marker", "coupon-secret-marker"] {
         assert!(!run.stderr.contains(marker), "`{marker}` reached the guest's logs");
         assert!(!run.logs.contains(marker), "`{marker}` reached the host's logs");
@@ -502,31 +503,9 @@ async fn http_incoming_echo() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(echoed(response).await.0, json!({ "message": "proxied", "request_id": "req-fwd" }));
 
-    // credentials: a token in the query, credential headers in, and the
+    // credentials: a token in the query and credential headers in, and the
     // guest's session cookie out, each logged by neither the host nor the guest
-    let request = Request::get("/echo?message=hi&token=query-secret-marker")
-        .header(HOST, "echo.test")
-        .header(AUTHORIZATION, "Bearer auth-secret-marker")
-        .header(COOKIE, "session=cookie-secret-marker")
-        .header("x-request-id", "req-creds")
-        .body(Full::new(Bytes::new()))
-        .expect("request");
-    let response = captured.record(handler.handle(request)).await.expect("handled");
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.headers()[SET_COOKIE], "session=session-secret-marker");
-    assert_eq!(echoed(response).await.0, json!({ "message": "hi", "request_id": "req-creds" }));
-    let (logs, stderr) = (captured.logs(), captured.stderr());
-    assert!(logs.contains("handling request"), "the host's logs: {logs}");
-    assert!(stderr.contains("serving request"), "the guest's logs: {stderr}");
-    for marker in [
-        "query-secret-marker",
-        "auth-secret-marker",
-        "cookie-secret-marker",
-        "session-secret-marker",
-    ] {
-        assert!(!logs.contains(marker), "`{marker}` reached the host's logs");
-        assert!(!stderr.contains(marker), "`{marker}` reached the guest's logs");
-    }
+    echo_credentials(&captured, &handler).await;
 
     // a malformed request target is refused before any guest is built
     let echo = || Request::get("/echo").header(HOST, "echo.test");
@@ -566,6 +545,33 @@ async fn http_incoming_echo() {
     }
 
     runtime.shutdown();
+}
+
+async fn echo_credentials(captured: &Captured, handler: &HttpHandler<Backends>) {
+    let request = Request::get("/echo?message=hi&token=query-secret-marker")
+        .header(HOST, "echo.test")
+        .header(AUTHORIZATION, "Bearer auth-secret-marker")
+        .header(COOKIE, "session=cookie-secret-marker")
+        .header("x-request-id", "req-creds")
+        .body(Full::new(Bytes::new()))
+        .expect("request");
+    let response = captured.record(handler.handle(request)).await.expect("handled");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[SET_COOKIE], "session=session-secret-marker");
+    assert_eq!(echoed(response).await.0, json!({ "message": "hi", "request_id": "req-creds" }));
+
+    let (logs, stderr) = (captured.logs(), captured.stderr());
+    assert!(logs.contains("handling request"), "the host's logs: {logs}");
+    assert!(stderr.contains("serving request"), "the guest's logs: {stderr}");
+    for marker in [
+        "query-secret-marker",
+        "auth-secret-marker",
+        "cookie-secret-marker",
+        "session-secret-marker",
+    ] {
+        assert!(!logs.contains(marker), "`{marker}` reached the host's logs");
+        assert!(!stderr.contains(marker), "`{marker}` reached the guest's logs");
+    }
 }
 
 // The guest's route covers the health path, and the probe names no host, so
