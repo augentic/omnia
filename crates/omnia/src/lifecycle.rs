@@ -134,18 +134,23 @@ pub fn report(error: &anyhow::Error) -> ExitCode {
 /// Returns an error if backends cannot connect, the bundle's package store is
 /// refused beside a store directory, runtime state cannot be assembled,
 /// bootstrap fails, or a trigger server exits with an error.
-pub async fn run<B, H>(mut deployment: Deployment<B>) -> Result<ExitStatus>
+pub async fn run<B, H>(deployment: Deployment<B>) -> Result<ExitStatus>
 where
     B: ConnectAll,
     H: Wiring<B>,
 {
     let backends = B::connect().await.context("connecting backends")?;
     // the store connects with the bundle, after the deployment is built, so
-    // the directory beside it is refused here, before a guest runs
+    // the directory beside it is refused here, before a guest runs. `mut` is
+    // inside the feature: without `loader` the parameter is not written
     #[cfg(feature = "loader")]
-    if let Some(store) = backends.package_store() {
-        deployment.install_package_store(store)?;
-    }
+    let deployment = {
+        let mut deployment = deployment;
+        if let Some(store) = backends.package_store() {
+            deployment.install_package_store(store)?;
+        }
+        deployment
+    };
     run_with::<B, H>(deployment, backends).await
 }
 
