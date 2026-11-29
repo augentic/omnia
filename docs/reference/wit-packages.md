@@ -59,7 +59,21 @@ A component whose own `wit/` imports an `omnia:*` interface runs `wkg fetch`. It
 
 - A package's version is its own and moves independently of the crate version.
 - A published release is immutable. `mise run wit-verify` fails when the registry holds a package's version with WIT, docs included, that differs from the tree's. CI's `WIT` job runs it on every push. Give a changed package a new version.
-- While a package is on `0.x`, a breaking change bumps its minor version and an additive change its patch version. `wkg publish` refuses a release that is not additive over the releases of its series, such as `0.1.1` over `0.1.0`.
+- While a package is on `0.x`, a breaking change bumps its minor version and an additive change its patch version. `mise run wit-verify` and the publish step refuse a release that is not additive over the releases of its series, such as `0.1.1` over `0.1.0`, judged from a guest's side. Below 1.0 the series is `0.Y.*` (`0.0.Z` stands alone), and from 1.0 it is `X.*`. A guest built against the earlier version must load against the later. The failure names the package and the published version it breaks.
+- An additive change, a new patch version, is:
+  - in an interface a guest imports, a new function, type, resource, or method
+  - a new interface a world imports, or a new world
+  - a change to docs alone
+- A breaking change, a new minor version, is anything else:
+  - anything added to an interface a guest exports, such as the handler a messaging guest exports
+  - a new case in a variant or enum, including `error` in `omnia:types`
+  - a new field in a record
+  - a changed parameter or result
+  - any rename or removal
+- An interface behind an `@unstable` gate is outside those rules. Any change to it is a new patch version. The WIT specification lets such an interface change or go at any time. `wit-verify` still checks it. [#514](https://github.com/augentic/omnia/issues/514) tracks leaving those interfaces out of the check, and putting the SDK's six gated interfaces behind an `unstable` feature of `omnia-sdk`.
+- A changed result is a break, so a new outcome a caller acts on is a new function. [`bucket.set`](../../crates/wasi-keyvalue/wit/keyvalue.wit) returns `result<result<revision, conflict>, error>` on that pattern. The [`error`](../../crates/wasi-types/wit/types.wit) docs say an outcome a caller acts on is a result of its own.
+- A break ships only once a host can serve the new minor version and the previous one side by side. Until that exists, every change stays additive. The omnia release that first serves the new minor version also serves the previous one, and the next omnia minor release may drop it. A spike, filed when a change first needs a new minor version, settles how a host serves both.
+- The release notes name each package's new version, what changed, and the last omnia release that serves the previous one.
 - A new version changes the package's `package` line, and every `use` or `import` that names the package in another package's WIT. `mise run wit-sync` then rewrites the copies, and `mise run bindgen` the guest bindings. Each host crate's `bindgen!` names an interface without its version, so a new version alone changes no Rust.
 
 ## Authoring a package
@@ -72,10 +86,10 @@ A component whose own `wit/` imports an `omnia:*` interface runs `wkg fetch`. It
 
 ## Publishing
 
-The **Publish Release** workflow publishes the WIT once the release is tagged. Its `CI` job runs `wit-check` with the workspace test. Its `Publish WIT` job then checks out the tag and runs `cargo xtask publish` with the workflow's `GITHUB_TOKEN`. `publish` goes in two steps:
+The **Publish Release** workflow runs `cargo xtask verify` before it tags a release, so a refused version stops the tag and the crates. Its `CI` job runs `wit-check` with the workspace test. Once the release is tagged, its `Publish WIT` job checks out the tag and runs `cargo xtask publish` with the workflow's `GITHUB_TOKEN`. `publish` runs the same check, then publishes. It goes in two steps:
 
-1. Read each release the registry holds, and fail before publishing anything if one differs from the tree.
-2. Publish each release the registry lacks, `omnia:types` first.
+1. Read each release the registry holds, and fail before publishing anything if one differs from the tree, or if a version the registry does not hold yet is not additive over its series, judged from a guest's side.
+2. Publish each release the registry lacks, `omnia:types` first, using the check from step 1.
 
 A run that stops partway is re-run as it is, since a release already published with the same WIT is skipped.
 
