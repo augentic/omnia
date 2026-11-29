@@ -20,7 +20,7 @@ use crate::{BlobStoreClient, ContainerMetadata, ObjectMetadata, Page, missing_co
 /// Default implementation for `omnia:blobstore`.
 #[derive(Debug, Clone)]
 pub struct BlobStoreDefault {
-    store: Arc<RwLock<HashMap<String, InMemContainer>>>,
+    store: Arc<RwLock<HashMap<String, StoredContainer>>>,
 }
 
 impl Connect for BlobStoreDefault {
@@ -41,12 +41,12 @@ impl BlobStoreClient for BlobStoreDefault {
         let store = Arc::clone(&self.store);
 
         async move {
-            // idempotent: re-creating a container returns it rather than replace it
-            let container = {
+            {
                 let mut store = store.write();
-                store.entry(name.clone()).or_insert_with(|| InMemContainer::new(name)).clone()
-            };
-            Ok(Arc::new(container) as Arc<dyn Container>)
+                // idempotent: re-creating a container returns it rather than replace it
+                store.entry(name.clone()).or_insert_with(StoredContainer::new);
+            }
+            Ok(Arc::new(InMemContainer { name, store }) as Arc<dyn Container>)
         }
         .boxed()
     }
@@ -56,11 +56,13 @@ impl BlobStoreClient for BlobStoreDefault {
         let store = Arc::clone(&self.store);
 
         async move {
-            let container = {
+            {
                 let store = store.read();
-                store.get(&name).cloned().ok_or_else(|| missing_container(&name))?
-            };
-            Ok(Arc::new(container) as Arc<dyn Container>)
+                if !store.contains_key(&name) {
+                    return Err(missing_container(&name).into());
+                }
+            }
+            Ok(Arc::new(InMemContainer { name, store }) as Arc<dyn Container>)
         }
         .boxed()
     }
@@ -91,35 +93,50 @@ impl BlobStoreClient for BlobStoreDefault {
     }
 }
 
-#[derive(Debug, Clone)]
+// A handle names its container and resolves it on each call, so a delete
+// drops the objects and a later create is what the handle reaches.
+#[derive(Clone, Debug)]
 struct InMemContainer {
     name: String,
+    store: Arc<RwLock<HashMap<String, StoredContainer>>>,
+}
+
+#[derive(Clone, Debug)]
+struct StoredContainer {
     objects: Arc<RwLock<HashMap<String, Object>>>,
     created_at: SystemTime,
 }
 
-impl InMemContainer {
-    fn new(name: String) -> Self {
+impl StoredContainer {
+    fn new() -> Self {
         Self {
-            name,
             objects: Arc::new(RwLock::new(HashMap::new())),
             created_at: SystemTime::now(),
         }
     }
 }
 
+impl InMemContainer {
+    fn resolve(&self) -> Result<StoredContainer> {
+        let store = self.store.read();
+        store.get(&self.name).cloned().ok_or_else(|| missing_container(&self.name).into())
+    }
+}
+
 impl Container for InMemContainer {
     fn info(&self) -> Result<ContainerMetadata> {
+        let created_at = self.resolve()?.created_at;
         Ok(ContainerMetadata {
-            created_at: self.created_at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),
+            created_at: created_at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),
         })
     }
 
     fn get_data(&self, name: String, range: Range<u64>) -> FutureResult<Option<Bytes>> {
         tracing::trace!("getting object: {name} from container: {}", self.name);
-        let objects = Arc::clone(&self.objects);
+        let container = self.clone();
 
         async move {
+            let objects = container.resolve()?.objects;
             let Some(data) = ({
                 let objects = objects.read();
                 objects.get(&name).map(|object| object.data.clone())
@@ -137,9 +154,10 @@ impl Container for InMemContainer {
 
     fn write_data(&self, name: String, data: Bytes) -> FutureResult<()> {
         tracing::trace!("writing object: {name} to container: {}", self.name);
-        let objects = Arc::clone(&self.objects);
+        let container = self.clone();
 
         async move {
+            let objects = container.resolve()?.objects;
             {
                 let mut objects = objects.write();
                 objects.insert(
@@ -157,9 +175,10 @@ impl Container for InMemContainer {
 
     fn list_objects(&self, prefix: String, after: Option<String>) -> FutureResult<Page> {
         tracing::trace!("listing objects in container: {}", self.name);
-        let objects = Arc::clone(&self.objects);
+        let container = self.clone();
 
         async move {
+            let objects = container.resolve()?.objects;
             let mut listed: Vec<_> = {
                 let objects = objects.read();
                 objects
@@ -182,9 +201,10 @@ impl Container for InMemContainer {
 
     fn delete_object(&self, name: String) -> FutureResult<()> {
         tracing::trace!("deleting object: {name} from container: {}", self.name);
-        let objects = Arc::clone(&self.objects);
+        let container = self.clone();
 
         async move {
+            let objects = container.resolve()?.objects;
             {
                 let mut objects = objects.write();
                 objects.remove(&name)
@@ -196,9 +216,10 @@ impl Container for InMemContainer {
 
     fn has_object(&self, name: String) -> FutureResult<bool> {
         tracing::trace!("checking existence of object: {name} in container: {}", self.name);
-        let objects = Arc::clone(&self.objects);
+        let container = self.clone();
 
         async move {
+            let objects = container.resolve()?.objects;
             let objects = objects.read();
             Ok(objects.contains_key(&name))
         }
@@ -207,9 +228,10 @@ impl Container for InMemContainer {
 
     fn object_info(&self, name: String) -> FutureResult<Option<ObjectMetadata>> {
         tracing::trace!("getting info for object: {name} in container: {}", self.name);
-        let objects = Arc::clone(&self.objects);
+        let container = self.clone();
 
         async move {
+            let objects = container.resolve()?.objects;
             let objects = objects.read();
             Ok(objects.get(&name).map(|object| object.metadata(name)))
         }
