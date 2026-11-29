@@ -22,6 +22,26 @@ pub const UNDECLARED: &str = "undeclared";
 const MAX_NAME: usize = 63;
 const MAX_VALUE: usize = 16 * 1024;
 
+/// Runs every row of this module at once.
+///
+/// The rows share one locker.
+/// [This module](crate::contract::vault) says what a deployment must provide.
+///
+/// # Panics
+///
+/// Panics when the backend breaks a row's rule.
+pub async fn all(locker: &Locker) {
+    futures::join!(
+        undeclared(),
+        replace(locker),
+        absent(locker),
+        delete_absent(locker),
+        listing(locker),
+        named(locker),
+        portable(locker),
+    );
+}
+
 /// Opening a locker the deployment does not declare fails with the code
 /// `not-found`.
 ///

@@ -13,6 +13,18 @@ use super::{expect_code, is_code};
 /// An identity the deployment does not declare.
 pub const UNDECLARED: &str = "undeclared";
 
+/// Runs every row of this module at once.
+///
+/// The rows that ask for a token share `identity` and `scope`.
+/// [This module](crate::contract::identity) says what a deployment must provide.
+///
+/// # Panics
+///
+/// Panics when the backend breaks a row's rule.
+pub async fn all(identity: &Identity, scope: &str) {
+    futures::join!(undeclared(), issued(identity, scope), scopes(identity, scope));
+}
+
 /// Opening an identity the deployment does not declare fails with the code
 /// `not-found`.
 ///

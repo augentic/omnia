@@ -18,6 +18,26 @@ const TIME: &str = "23:59:58";
 const STAMP: &str = "2024-02-29 23:59:58";
 const STAMPTZ: &str = "2024-02-29T23:59:58+00:00";
 
+/// Runs every row of this module at once.
+///
+/// The rows share one database.
+/// [This module](crate::contract::sql) says what a deployment must provide.
+///
+/// # Panics
+///
+/// Panics when the backend breaks a row's rule.
+pub async fn all(db: &Database) {
+    futures::join!(
+        batch(db),
+        batch_rollback(db),
+        conversions(db),
+        placeholders(db),
+        transaction(db),
+        values(db),
+        undeclared(),
+    );
+}
+
 /// [`batch`](Database::batch) runs its statements in order and returns each
 /// one's changed-row count.
 ///
