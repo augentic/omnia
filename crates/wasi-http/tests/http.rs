@@ -17,16 +17,19 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use base64ct::{Base64, Encoding};
 use bytes::Bytes;
 use futures::future::BoxFuture;
-use http::header::{AUTHORIZATION, CONTENT_TYPE, FORWARDED, HOST, LOCATION, RETRY_AFTER};
+use http::header::{
+    AUTHORIZATION, CONTENT_TYPE, COOKIE, FORWARDED, HOST, LOCATION, RETRY_AFTER, SET_COOKIE,
+};
 use http::{HeaderMap, Method, Request, Response, StatusCode, Version};
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use omnia::{
-    AcquireError, ExitStatus, Grants, GuestEntry, GuestId, RegistrySource, Runtime, RuntimeOptions,
+    AcquireError, ExitStatus, Grants, GuestEntry, GuestId, LevelFilter, RegistrySource, Runtime,
+    RuntimeOptions,
 };
-use omnia_test::host::{Backends, Deployment, Metrics};
+use omnia_test::host::{Backends, Captured, Deployment, Metrics, Run};
 use omnia_wasi_config::WasiConfig;
 use omnia_wasi_http::{ConnectOptions, HttpHandler, ServerOptions, WasiHttp};
 use omnia_wasi_otel::WasiOtel;
@@ -127,17 +130,27 @@ async fn run_guest(wasm: &str, backends: Backends) {
 }
 
 async fn run_deployment(deployment: Deployment, backends: Backends) {
-    // linked by hand: the guest reads the origin from `omnia:config`
-    let status = deployment
-        .run(backends, |deployment| {
-            deployment.host::<WasiHttp>()?;
-            deployment.host::<WasiConfig>()?;
-            deployment.host::<WasiOtel>()?;
-            Ok(())
-        })
-        .await
-        .expect("guest runs");
+    let status = deployment.run(backends, link).await.expect("guest runs");
     assert_eq!(status, ExitStatus::SUCCESS, "the guest's assertions held");
+}
+
+// `run_deployment` with the guest's streams and the host's logs captured
+async fn run_captured(deployment: Deployment, backends: Backends) -> Run {
+    let captured = deployment.captured();
+    let run = captured
+        .run(backends, link)
+        .await
+        .unwrap_or_else(|error| panic!("guest runs: {error:#}\n{}", captured.stderr()));
+    assert_eq!(run.status, ExitStatus::SUCCESS, "the guest's assertions held: {}", run.stderr);
+    run
+}
+
+// linked by hand: the guest reads the origin from `omnia:config`
+fn link(deployment: &mut omnia::Deployment<Backends>) -> anyhow::Result<()> {
+    deployment.host::<WasiHttp>()?;
+    deployment.host::<WasiConfig>()?;
+    deployment.host::<WasiOtel>()?;
+    Ok(())
 }
 
 // The origin listens on `127.0.0.1`, so one origin answers both names the
@@ -380,11 +393,13 @@ async fn http_builder() {
     let (origin, url) = Origin::serve().await;
     let (stalling, stalling_url) = StallingOrigin::serve().await;
     let backends = Backends::defaults().await.config([("ORIGIN", url), ("STALLING", stalling_url)]);
+    let deployment =
+        Deployment::new().guest("guest", test_programs::HTTP_BUILDER).level(LevelFilter::TRACE);
 
-    run_guest(test_programs::HTTP_BUILDER, backends).await;
+    let run = run_captured(deployment, backends).await;
 
     // the sent request carried the guest's header, and the post arrived as
-    // built: its method, credential, content type, and body
+    // built: its method, credentials, content type, and body
     let hits = origin.hits();
     let paths: Vec<_> = hits.iter().map(|hit| hit.path.as_str()).collect();
     assert_eq!(paths, ["/resource", "/orders", "/resource"]);
@@ -392,12 +407,22 @@ async fn http_builder() {
     let posted = &hits[1];
     assert_eq!(posted.method, Method::POST);
     assert_eq!(posted.headers[AUTHORIZATION], "Bearer t0ken");
+    assert_eq!(posted.headers["x-api-key"], "key-secret-marker");
     assert_eq!(posted.headers[CONTENT_TYPE], "application/json");
     let body: Value = serde_json::from_slice(&posted.body).expect("a JSON body");
-    assert_eq!(body, json!({ "sku": "a-1", "quantity": 2 }));
+    assert_eq!(body, json!({ "sku": "a-1", "quantity": 2, "coupon": "coupon-secret-marker" }));
 
     // the timeout fired on a connection the origin held, not before one was made
     assert_eq!(stalling.accepted(), 1);
+
+    // both sides' logs were captured, the guest's at trace, and neither holds a
+    // credential, the token in the query, or the echoed body
+    assert!(run.stderr.contains("sending request"), "the guest's logs: {}", run.stderr);
+    assert!(run.logs.contains("wasi:cli/run exited"), "the host's logs: {}", run.logs);
+    for marker in ["t0ken", "key-secret-marker", "query-secret-marker", "coupon-secret-marker"] {
+        assert!(!run.stderr.contains(marker), "`{marker}` reached the guest's logs");
+        assert!(!run.logs.contains(marker), "`{marker}` reached the host's logs");
+    }
 }
 
 #[tokio::test]
@@ -408,10 +433,14 @@ async fn http_incoming_echo() {
     let guest = std::fs::read(test_programs::HTTP_INCOMING_ECHO).expect("guest bytes");
     // declared from a path that does not exist, so it loads (and fails) at first use
     let absent = std::env::temp_dir().join("omnia-http-absent-guest.wasm");
-    let runtime = Deployment::new()
+    let captured = Deployment::new()
         .entry(GuestEntry::new("guest", guest).route_http("/echo"))
         .entry(GuestEntry::new("absent", absent).route_http("/echo/absent"))
         .guest_timeout(GUEST_TIMEOUT)
+        .level(LevelFilter::TRACE)
+        .captured();
+    let runtime = captured
+        .deployment()
         .boot(Backends::defaults().await, |deployment| {
             deployment.host::<WasiHttp>()?;
             deployment.host::<WasiOtel>()?;
@@ -474,6 +503,10 @@ async fn http_incoming_echo() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(echoed(response).await.0, json!({ "message": "proxied", "request_id": "req-fwd" }));
 
+    // credentials: a token in the query and credential headers in, and the
+    // guest's session cookie out, each logged by neither the host nor the guest
+    echo_credentials(&captured, &handler).await;
+
     // a malformed request target is refused before any guest is built
     let echo = || Request::get("/echo").header(HOST, "echo.test");
     for (case, request) in [
@@ -512,6 +545,33 @@ async fn http_incoming_echo() {
     }
 
     runtime.shutdown();
+}
+
+async fn echo_credentials(captured: &Captured, handler: &HttpHandler<Backends>) {
+    let request = Request::get("/echo?message=hi&token=query-secret-marker")
+        .header(HOST, "echo.test")
+        .header(AUTHORIZATION, "Bearer auth-secret-marker")
+        .header(COOKIE, "session=cookie-secret-marker")
+        .header("x-request-id", "req-creds")
+        .body(Full::new(Bytes::new()))
+        .expect("request");
+    let response = captured.record(handler.handle(request)).await.expect("handled");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[SET_COOKIE], "session=session-secret-marker");
+    assert_eq!(echoed(response).await.0, json!({ "message": "hi", "request_id": "req-creds" }));
+
+    let (logs, stderr) = (captured.logs(), captured.stderr());
+    assert!(logs.contains("handling request"), "the host's logs: {logs}");
+    assert!(stderr.contains("serving request"), "the guest's logs: {stderr}");
+    for marker in [
+        "query-secret-marker",
+        "auth-secret-marker",
+        "cookie-secret-marker",
+        "session-secret-marker",
+    ] {
+        assert!(!logs.contains(marker), "`{marker}` reached the host's logs");
+        assert!(!stderr.contains(marker), "`{marker}` reached the guest's logs");
+    }
 }
 
 // The guest's route covers the health path, and the probe names no host, so

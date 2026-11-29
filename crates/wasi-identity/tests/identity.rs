@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use futures::FutureExt as _;
 use omnia::{Connect as _, ExitStatus, FutureResult, Provides};
-use omnia_test::host::Deployment;
+use omnia_test::host::{Deployment, Run};
 use omnia_wasi_identity::{
     AccessToken, Error, Identity, IdentityClient, IdentityStub, StubOptions, WasiIdentity,
 };
@@ -104,11 +104,25 @@ async fn run_guest<B: Provides<WasiIdentity> + Provides<WasiOtel>>(wasm: &str, b
     assert_eq!(status, ExitStatus::SUCCESS, "guest `{wasm}` failed");
 }
 
+// `run_guest` with the guest's streams and the host's logs captured
+async fn run_captured<B>(wasm: &str, backends: B) -> Run
+where
+    B: Provides<WasiIdentity> + Provides<WasiOtel>,
+{
+    let captured = Deployment::new().guest("guest", wasm).captured();
+    let run = captured
+        .run_host::<WasiIdentity, _>(backends)
+        .await
+        .unwrap_or_else(|error| panic!("guest runs: {error:#}\n{}", captured.stderr()));
+    assert_eq!(run.status, ExitStatus::SUCCESS, "guest `{wasm}` failed: {}", run.stderr);
+    run
+}
+
 #[tokio::test]
 async fn identity_credentials() {
     let backends = Backends::new();
 
-    run_guest(test_programs::IDENTITY_CREDENTIALS, backends.clone()).await;
+    let run = run_captured(test_programs::IDENTITY_CREDENTIALS, backends.clone()).await;
 
     // Wire fidelity: the scopes reached the backend in order, under the
     // opened name, and the refused name never issued a token.
@@ -116,6 +130,10 @@ async fn identity_credentials() {
         backends.identity.requests(),
         [("default".to_owned(), vec!["read".to_owned(), "write".to_owned()])]
     );
+
+    // the token the backend issued reached the guest, never the host's logs
+    assert!(run.logs.contains("wasi:cli/run exited"), "the host's logs: {}", run.logs);
+    assert!(!run.logs.contains("recorded-token"), "the token reached the host's logs");
 }
 
 #[tokio::test]

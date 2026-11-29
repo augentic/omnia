@@ -21,7 +21,7 @@ mod generated {
         world: "imports",
         path: "wit",
         imports: {
-            default: store | tracing | trappable,
+            default: store | trappable,
         },
         with: {
             "omnia:sql/database.database": DatabaseHandle,

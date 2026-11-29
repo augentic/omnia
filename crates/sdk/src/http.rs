@@ -93,7 +93,7 @@ where
     T::Data: Into<Vec<u8>>,
     T::Error: Into<Box<dyn StdError + Send + Sync + 'static>>,
 {
-    tracing::trace!("sending request: {:?}", request.headers());
+    tracing::trace!(method = %request.method(), path = request.uri().path(), "sending request");
     let request = http_into_wasi_request(request).context("converting request")?;
     let response = client::send(request).await.context("calling the outbound client")?;
     let response = http_from_wasi_response(response).context("converting response")?;
@@ -108,8 +108,8 @@ where
         vec![]
     };
 
-    let response = Response::from_parts(parts, bytes.into());
-    tracing::trace!("response: {response:?}");
+    let response = Response::from_parts(parts, Bytes::from(bytes));
+    tracing::trace!(status = %response.status(), body_len = response.body().len(), "received response");
     Ok(response)
 }
 

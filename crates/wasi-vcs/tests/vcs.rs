@@ -17,7 +17,7 @@ use cap_std::ambient_authority;
 use cap_std::fs::{Dir, MetadataExt as _};
 use futures::FutureExt as _;
 use omnia::{ExitStatus, Grants, GuestEntry, Mount};
-use omnia_test::host::{Backends, Deployment, scratch};
+use omnia_test::host::{Backends, Deployment, Run, scratch};
 use omnia_wasi_vcs::{
     Change, ChangeKind, CloneOptions, Entry, Error, FutureResult, Merged, Place, Rule, VcsClient,
     WasiVcs,
@@ -51,6 +51,19 @@ async fn run_over(recorder: Recorder, wasm: &str, mounts: Vec<Mount>, args: &[&s
         .expect("guest runs");
     assert_eq!(status, ExitStatus::SUCCESS, "guest `{wasm}` failed");
     recorder
+}
+
+// `run_over` with the guest's streams and the host's logs captured
+async fn run_captured(recorder: &Recorder, wasm: &str, mounts: Vec<Mount>, args: &[&str]) -> Run {
+    let backends = Backends::defaults().await.vcs(recorder.clone());
+    let captured =
+        Deployment::new().guest("guest", wasm).mounts(mounts).args(args.iter().copied()).captured();
+    let run = captured
+        .run_host::<WasiVcs, _>(backends)
+        .await
+        .unwrap_or_else(|error| panic!("guest runs: {error:#}\n{}", captured.stderr()));
+    assert_eq!(run.status, ExitStatus::SUCCESS, "guest `{wasm}` failed: {}", run.stderr);
+    run
 }
 
 // ------------------------------------------------------------------------
@@ -503,17 +516,18 @@ async fn vcs_addresses() {
         writable: true,
     };
     let (repo, missing) = (shown(&repo), shown(&outside.path().join("missing")));
-    let recorder = run_over(
-        recorder,
+    let tokened = "https://x-access-token:vcs-secret-marker@example.test/repo.git";
+    let run = run_captured(
+        &recorder,
         test_programs::VCS_ADDRESSES,
         vec![mount, readonly.mount_as("ro", false)],
-        &[&repo, &missing],
+        &[&repo, &missing, tokened],
     )
     .await;
 
     // only the addresses beneath the mounts located a place
-    let [refused, clone, origin] =
-        ["refused", "clone", "origin"].map(|subpath| shown(&project.join(subpath)));
+    let [refused, clone, origin, cloned] =
+        ["refused", "clone", "origin", "tokened"].map(|subpath| shown(&project.join(subpath)));
     let ro_origin = shown(&readonly.path().join("origin"));
     assert_eq!(
         recorder.calls(),
@@ -532,12 +546,17 @@ async fn vcs_addresses() {
             format!("push {clone} readonly main"),
             format!("push {clone} inside main"),
             format!("located {origin}"),
+            format!("clone {tokened} {cloned} depth=None"),
         ]
     );
     assert!(
         fs::symlink_metadata(project.join("escape")).is_ok_and(|meta| meta.is_symlink()),
         "the guest planted `escape` through the mount"
     );
+
+    // the token in the clone's address reached the backend, never the host's logs
+    assert!(run.logs.contains("wasi:cli/run exited"), "the host's logs: {}", run.logs);
+    assert!(!run.logs.contains("vcs-secret-marker"), "the token reached the host's logs");
 }
 
 #[tokio::test]

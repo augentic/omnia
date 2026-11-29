@@ -7,9 +7,10 @@
 //!   through a link the guest lays out of its mount.
 //! - A push to an address beneath a read-only mount is `denied`.
 //! - An address beneath a mount that holds no directory is `not-found`.
+//! - A remote address reaches the backend as given, a token in it included.
 //!
 //! The arguments name a repository outside every mount, then a path beside
-//! it that does not exist.
+//! it that does not exist, then a remote address that carries a token.
 
 #![cfg(target_arch = "wasm32")]
 
@@ -20,8 +21,8 @@ omnia_sdk::command::export!(scenario);
 
 async fn scenario() {
     let args = wasip3::cli::environment::get_arguments();
-    let [_, outside, missing] = args.as_slice() else {
-        panic!("expected two outside paths, got {args:?}");
+    let [_, outside, missing, tokened] = args.as_slice() else {
+        panic!("expected two outside paths and a remote address, got {args:?}");
     };
 
     // a clone from outside the mounts, through a link out of one, or from
@@ -49,6 +50,12 @@ async fn scenario() {
     let pushed = clone.push("readonly", "main").await;
     refused(pushed.err(), "denied", "beneath no writable mount");
     clone.push("inside", "main").await.expect("push").expect("a forward push");
+
+    // a clone from a remote address that carries a token
+    vcs::clone(tokened, "./tokened", None)
+        .await
+        .expect("clone from a remote address")
+        .expect("a new workspace");
 }
 
 fn refused(error: Option<omnia_sdk::Error>, code: &str, needle: &str) {

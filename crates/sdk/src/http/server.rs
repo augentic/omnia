@@ -65,12 +65,12 @@ pub async fn serve(
 
     let router = router.into().layer(axum::middleware::from_fn(trace));
     let request = http_from_wasi_request(request)?;
-    tracing::trace!("serving request: {:?}", request.headers());
+    tracing::trace!(method = %request.method(), path = request.uri().path(), "serving request");
 
     let response = tower::ServiceExt::oneshot(router, request)
         .await
         .map_err(|e| ErrorCode::InternalError(Some(format!("issue processing request: {e}"))))?;
-    tracing::trace!("guest response: {response:?}");
+    tracing::trace!(status = %response.status(), "guest response");
     http_into_wasi_response(response)
 }
 

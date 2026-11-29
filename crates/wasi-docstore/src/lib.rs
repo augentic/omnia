@@ -20,7 +20,7 @@ mod generated {
         world: "imports",
         path: "wit",
         imports: {
-            default: store | tracing | trappable,
+            default: store | trappable,
         },
         with: {
             "omnia:docstore/collection.collection": CollectionHandle,
