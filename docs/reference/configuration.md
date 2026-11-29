@@ -120,7 +120,7 @@ Two further compile-affecting options trade artifact size against introspection:
 
 | Variable                                                             | Default                  | Used by                                                     |
 | -------------------------------------------------------------------- | ------------------------ | ----------------------------------------------------------- |
-| `HTTP_CONNECT_TIMEOUT`                                               | `10` (seconds)           | `HttpDefault` outbound client                               |
+| `HTTP_CONNECT_TIMEOUT`                                               | `10` (seconds)           | `HttpDefault` outbound client. `0` is refused.              |
 | `HTTP_BODY_BUFFER_CHUNKS`                                            | `1`                      | `HttpDefault`: body chunks a guest may write ahead of the network, on the responses it serves and the requests it sends |
 | `WEBSOCKET_ADDR`                                                     | `0.0.0.0:80`             | `WebSocketDefault` server                                   |
 | `CONFIG_KEYS`                                                        | unset (serves none)      | `ConfigDefault`: the host variables served, comma-separated |
