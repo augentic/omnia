@@ -92,4 +92,20 @@ mod case_grants_unknown_key {
     });
 }
 
+mod case_package_store_beside_store {
+    omnia_host_macros::runtime!({
+        package_store: AzureBlob,
+        plugins: { store: "store" },
+    });
+}
+
+mod case_package_store_options_differ {
+    omnia_host_macros::runtime!({
+        hosts: {
+            WasiBlobStore: AzureBlob(Opts("disk")),
+        },
+        package_store: AzureBlob(Opts("blob")),
+    });
+}
+
 fn main() {}

@@ -28,6 +28,8 @@ impl Mode {
 pub struct Config {
     pub mode: Mode,
     pub host_entries: Vec<HostEntry>,
+    // a backend the bundle connects as the package store
+    pub package_store: Option<BackendSpec>,
     // set when the deployment is a manifest file rather than inline keys
     pub manifest_file: Option<Expr>,
     pub manifest: ManifestSpec,
@@ -43,25 +45,30 @@ impl Config {
             ));
         }
 
+        if let (Some(_), Some(span)) = (
+            &self.package_store,
+            self.manifest.plugins.as_ref().and_then(|plugins| plugins.store_span),
+        ) {
+            return Err(syn::Error::new(
+                span,
+                "`package_store:` and `store:` both name the package store; a runtime keeps its \
+                 packages in one of them",
+            ));
+        }
+
         // rows sharing a backend share one connection, so their options must agree.
         // a `match` row is not one of them: it shares only with a row whose match
-        // is written identically, which the bundle dedups by the match itself
-        let mut options_seen: std::collections::HashMap<String, Option<String>> =
-            std::collections::HashMap::new();
+        // is written identically, which the bundle dedups by the match itself.
+        // `package_store:` joins the same check and shares with a plain row of its type
+        let mut options_seen = std::collections::HashMap::new();
         for entry in &self.host_entries {
             let BackendSpec::Fixed { backend, options } = &entry.backend else {
                 continue;
             };
-            let key = backend.to_token_stream().to_string();
-            let rendered = options.as_ref().map(|expr| expr.to_token_stream().to_string());
-            if *options_seen.entry(key).or_insert_with(|| rendered.clone()) != rendered {
-                let span = options.as_ref().map_or_else(|| backend.span(), Spanned::span);
-                return Err(syn::Error::new(
-                    span,
-                    "hosts rows sharing a backend share one connection; their connect \
-                     options must be identical (or omitted on every row)",
-                ));
-            }
+            record_options(&mut options_seen, backend, options.as_ref(), false)?;
+        }
+        if let Some(BackendSpec::Fixed { backend, options }) = &self.package_store {
+            record_options(&mut options_seen, backend, options.as_ref(), true)?;
         }
 
         let mut marked: Option<Span> = None;
@@ -88,10 +95,43 @@ impl Config {
     }
 }
 
+// `from_store` is the `package_store:` backend, so a mismatch with a row names
+// that key. A `match` is not recorded: it shares by its text, not its type.
+fn record_options(
+    seen: &mut std::collections::HashMap<String, (Option<String>, bool)>, backend: &Path,
+    options: Option<&Expr>, from_store: bool,
+) -> syn::Result<()> {
+    let key = backend.to_token_stream().to_string();
+    let rendered = options.map(|expr| expr.to_token_stream().to_string());
+    match seen.entry(key) {
+        std::collections::hash_map::Entry::Vacant(slot) => {
+            slot.insert((rendered, from_store));
+            Ok(())
+        }
+        std::collections::hash_map::Entry::Occupied(slot) => {
+            let (previous, seen_store) = slot.get();
+            if previous == &rendered {
+                return Ok(());
+            }
+            let span = options.map_or_else(|| backend.span(), Spanned::span);
+            let message = if from_store || *seen_store {
+                "`package_store:` and a `hosts:` row name one backend with connect options \
+                 written differently; they share one connection, so the options must be \
+                 identical (or omitted on both)"
+            } else {
+                "hosts rows sharing a backend share one connection; their connect \
+                 options must be identical (or omitted on every row)"
+            };
+            Err(syn::Error::new(span, message))
+        }
+    }
+}
+
 impl Parse for Config {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let mut mode = Mode::default();
         let mut host_entries = Vec::new();
+        let mut package_store = None;
         let mut manifest_file = None;
         let mut manifest = ManifestSpec::default();
         let mut manifest_span: Option<Span> = None;
@@ -111,6 +151,7 @@ impl Parse for Config {
             match value {
                 OptValue::Mode(m) => mode = m,
                 OptValue::Hosts(h) => host_entries = h,
+                OptValue::PackageStore(store) => package_store = Some(store),
                 OptValue::Manifest(m) => {
                     manifest_file = Some(m);
                     manifest_span = Some(span);
@@ -137,6 +178,7 @@ impl Parse for Config {
         let config = Self {
             mode,
             host_entries,
+            package_store,
             manifest_file,
             manifest,
         };
@@ -174,6 +216,10 @@ impl Parse for Opt {
             let list;
             syn::braced!(list in input);
             ("hosts", key.span, OptValue::Hosts(parse_host_entries(&list)?))
+        } else if l.peek(kw::package_store) {
+            let key = input.parse::<kw::package_store>()?;
+            input.parse::<Token![:]>()?;
+            ("package_store", key.span, OptValue::PackageStore(parse_backend(input)?))
         } else if l.peek(kw::manifest) {
             let key = input.parse::<kw::manifest>()?;
             input.parse::<Token![:]>()?;
@@ -211,6 +257,7 @@ impl Parse for Opt {
 enum OptValue {
     Mode(Mode),
     Hosts(Vec<HostEntry>),
+    PackageStore(BackendSpec),
     Manifest(Expr),
     Guests(Vec<GuestSpec>),
     Plugins(Box<PluginsSpec>),
@@ -221,6 +268,7 @@ enum OptValue {
 mod kw {
     syn::custom_keyword!(mode);
     syn::custom_keyword!(hosts);
+    syn::custom_keyword!(package_store);
     syn::custom_keyword!(manifest);
     syn::custom_keyword!(guests);
     syn::custom_keyword!(plugins);
@@ -480,6 +528,8 @@ impl Parse for EnvSpec {
 pub struct PluginsSpec {
     // a leading `~/` expands against `$HOME` at start-up
     pub store: Option<Expr>,
+    // the `store:` key, so a refusal beside `package_store:` can point at it
+    pub store_span: Option<Span>,
     // the wasm-pkg configuration (TOML), typically an `include_str!`
     pub registries: Option<Expr>,
     // what a guest loaded at run time reaches, within its loader's grants
@@ -489,11 +539,15 @@ pub struct PluginsSpec {
 impl Parse for PluginsSpec {
     fn parse(input: ParseStream) -> Result<Self> {
         let mut store = None;
+        let mut store_span = None;
         let mut registries = None;
         let mut grants = None;
         let span = parse_kv_block(input, |key, value| {
             match key.to_string().as_str() {
-                "store" => store = Some(value.parse()?),
+                "store" => {
+                    store_span = Some(key.span());
+                    store = Some(value.parse()?);
+                }
                 "registries" => registries = Some(value.parse()?),
                 "grants" => grants = Some(value.parse()?),
                 other => {
@@ -517,6 +571,7 @@ impl Parse for PluginsSpec {
         }
         Ok(Self {
             store,
+            store_span,
             registries,
             grants,
         })

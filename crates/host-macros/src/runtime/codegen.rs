@@ -26,7 +26,8 @@ impl From<&Config> for Codegen {
         let host_entries = &config.host_entries;
         let host_types: Vec<Path> = host_entries.iter().map(|entry| entry.host.clone()).collect();
 
-        let (backends_ty, backends_def) = emit_backends(host_entries);
+        let (backends_ty, backends_def) =
+            emit_backends(host_entries, config.package_store.as_ref());
 
         let manifest = emit_manifest(config);
         let main_options = emit_main_options(config, manifest.is_some());
@@ -42,20 +43,19 @@ impl From<&Config> for Codegen {
     }
 }
 
-fn emit_backends(host_entries: &[HostEntry]) -> (TokenStream, TokenStream) {
+fn emit_backends(
+    host_entries: &[HostEntry], package_store: Option<&BackendSpec>,
+) -> (TokenStream, TokenStream) {
     // order-preserving dedup: a backend shared by non-adjacent hosts must not
     // emit two fields. fixed rows share by path (parse validation made their
-    // options agree); a match shares only with the same match
+    // options agree); a match shares only with the same match. the package
+    // store joins the same dedup, so a row of its type shares its field
     let mut specs: Vec<&BackendSpec> = Vec::new();
     let mut slots: Vec<usize> = Vec::with_capacity(host_entries.len());
     for entry in host_entries {
-        let key = entry.backend.share_key();
-        let found = specs.iter().position(|spec| spec.share_key() == key);
-        slots.push(found.unwrap_or_else(|| {
-            specs.push(&entry.backend);
-            specs.len() - 1
-        }));
+        slots.push(share_slot(&mut specs, &entry.backend));
     }
+    let store_slot = package_store.map(|spec| share_slot(&mut specs, spec));
 
     if specs.is_empty() {
         return (quote! { () }, quote! {});
@@ -80,6 +80,16 @@ fn emit_backends(host_entries: &[HostEntry]) -> (TokenStream, TokenStream) {
         .zip(&slots)
         .map(|(entry, slot)| host_impl(&entry.host, &idents[*slot], *slot, &entry.backend))
         .collect();
+    let store_method = package_store.zip(store_slot).map(|(spec, slot)| {
+        let value = store_value(slot, spec, &idents[slot]);
+        quote! {
+            fn package_store(
+                &self,
+            ) -> ::std::option::Option<::std::sync::Arc<dyn omnia::PackageStore>> {
+                ::std::option::Option::Some(#value)
+            }
+        }
+    });
 
     (
         quote! { Backends },
@@ -100,11 +110,48 @@ fn emit_backends(host_entries: &[HostEntry]) -> (TokenStream, TokenStream) {
                     )?;
                     Ok(Self { #(#idents,)* })
                 }
+
+                #store_method
             }
 
             #(#host_impls)*
         },
     )
+}
+
+// the connected backend, erased, so the deployment can keep packages in it
+fn store_value(slot: usize, spec: &BackendSpec, field: &Ident) -> TokenStream {
+    match spec {
+        BackendSpec::Fixed { .. } => quote! { ::std::sync::Arc::new(self.#field.clone()) },
+        BackendSpec::Match { arms, .. } => {
+            let name = match_enum(slot);
+            let arms = arms.iter().enumerate().map(|(index, arm)| {
+                let variant = format_ident!("Arm{index}");
+                let attrs = &arm.attrs;
+                quote! {
+                    #(#attrs)*
+                    #name::#variant(backend) => {
+                        let store: ::std::sync::Arc<dyn omnia::PackageStore> =
+                            ::std::sync::Arc::new(backend.clone());
+                        store
+                    },
+                }
+            });
+            quote! {
+                match &self.#field {
+                    #(#arms)*
+                }
+            }
+        }
+    }
+}
+
+fn share_slot<'a>(specs: &mut Vec<&'a BackendSpec>, spec: &'a BackendSpec) -> usize {
+    let key = spec.share_key();
+    specs.iter().position(|seen| seen.share_key() == key).unwrap_or_else(|| {
+        specs.push(spec);
+        specs.len() - 1
+    })
 }
 
 fn field_ty(slot: usize, spec: &BackendSpec) -> TokenStream {

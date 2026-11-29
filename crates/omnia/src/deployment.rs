@@ -25,7 +25,9 @@ use omnia_core::{Grants, RegistrySource};
 #[cfg(feature = "link")]
 use omnia_link::InProcessLinks;
 #[cfg(feature = "loader")]
-use omnia_plugin::{FsStore, NoStore, Plugins, RegistryClient, WasiPlugins};
+use omnia_plugin::{
+    FsStore, NoStore, PackageStore, Plugins, Reference, RegistryClient, WasiPlugins,
+};
 
 use crate::Mode;
 
@@ -316,6 +318,7 @@ impl DeploymentBuilder {
             #[cfg(feature = "loader")]
             loader: Loader {
                 store,
+                backend: None,
                 registry: None,
                 config: registry_config,
                 grants: manifest.plugins.map_or_else(Grants::all, |plugins| plugins.grants),
@@ -399,8 +402,9 @@ impl<B: Backends> Deployment<B> {
     /// `plugins` table builds.
     ///
     /// Without this call, [`assemble`](Self::assemble) installs a
-    /// [`RegistryClient`] over the deployment's package store (`plugins.store`,
-    /// else none) routed by its `plugins.registries` configuration.
+    /// [`RegistryClient`] over the deployment's package store, routed by its
+    /// `plugins.registries` configuration. The store is the backend a generated
+    /// runtime connected, or the `plugins.store` directory, or none.
     /// Chainable.
     ///
     /// A source of your own holds a fetch from the registry a load names to
@@ -455,7 +459,8 @@ impl<B: Backends> Deployment<B> {
     /// first-use seam for the guests the deployment declares and the
     /// deployment's read-only mounts as the roots a path load reads through;
     /// every package — declared or named by a guest — is acquired through the
-    /// runtime's own client, the deployment's package store first and the
+    /// runtime's own client, the deployment's package store first (the backend
+    /// a generated runtime connected, else `plugins.store`, else none) and the
     /// registry its `plugins.registries` routes it to after, unless
     /// [`registry_source`](Self::registry_source) selected one. A guest
     /// loaded by path or package runs under `plugins.grants` within the
@@ -522,6 +527,21 @@ impl<B: Backends> Deployment<B> {
         Ok(runtime)
     }
 
+    // the bundle's store. a directory beside it is refused here, so a manifest
+    // cannot lose the directory it names
+    #[cfg(feature = "loader")]
+    pub(crate) fn install_package_store(&mut self, store: Arc<dyn PackageStore>) -> Result<()> {
+        if let Some(root) = &self.loader.store {
+            bail!(
+                "the deployment names a store directory at {} and links a store backend; a \
+                 runtime keeps its packages in one store",
+                root.display()
+            );
+        }
+        self.loader.backend = Some(ErasedStore(store));
+        Ok(())
+    }
+
     // Linked beside WASI so wasmtime wires it only into worlds that import
     // `omnia:plugins/loader`; `assemble` hands the registry to the runtime.
     #[cfg(feature = "loader")]
@@ -548,8 +568,10 @@ impl<B: Backends> Deployment<B> {
 cfg_select! {
     feature = "loader" => {
         struct Loader {
-            // the package store's root; `None` keeps nothing fetched
+            // the package store's root; `None` keeps nothing fetched there
             store: Option<PathBuf>,
+            // a backend the runtime connected as its store; refused beside `store`
+            backend: Option<ErasedStore>,
             // `None` installs a `RegistryClient` over the store and the deployment's `registries`
             registry: Option<Arc<dyn RegistrySource>>,
             // the `registries` configuration, one document despite the public plural key
@@ -562,6 +584,7 @@ cfg_select! {
             fn default() -> Self {
                 Self {
                     store: None,
+                    backend: None,
                     registry: None,
                     config: None,
                     grants: Grants::all(),
@@ -575,15 +598,39 @@ cfg_select! {
                     return Ok(Arc::clone(registry));
                 }
                 let config = self.config.as_deref();
-                Ok(match &self.store {
-                    Some(root) => Arc::new(
+                let client: Arc<dyn RegistrySource> = if let Some(store) = &self.backend {
+                    Arc::new(RegistryClient::from_toml(config, store.clone())?.max_bytes(max_bytes))
+                } else if let Some(root) = &self.store {
+                    Arc::new(
                         RegistryClient::from_toml(config, FsStore::open(root))?
                             .max_bytes(max_bytes),
-                    ),
-                    None => {
-                        Arc::new(RegistryClient::from_toml(config, NoStore)?.max_bytes(max_bytes))
-                    }
-                })
+                    )
+                } else {
+                    Arc::new(RegistryClient::from_toml(config, NoStore)?.max_bytes(max_bytes))
+                };
+                Ok(client)
+            }
+        }
+
+        // `RegistryClient<S>` needs `S: PackageStore`, which `Arc<dyn PackageStore>` is not
+        #[derive(Clone)]
+        struct ErasedStore(Arc<dyn PackageStore>);
+
+        impl PackageStore for ErasedStore {
+            fn get<'a>(
+                &'a self, reference: &'a Reference,
+            ) -> futures::future::BoxFuture<'a, Result<Option<Vec<u8>>>> {
+                self.0.get(reference)
+            }
+
+            fn put<'a>(
+                &'a self, reference: &'a Reference, bytes: &'a [u8],
+            ) -> futures::future::BoxFuture<'a, Result<()>> {
+                self.0.put(reference, bytes)
+            }
+
+            fn describe(&self, reference: &Reference) -> String {
+                self.0.describe(reference)
             }
         }
     }
