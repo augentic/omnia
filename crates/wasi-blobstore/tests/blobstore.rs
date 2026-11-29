@@ -65,6 +65,16 @@ async fn blobstore_unstable() {
 }
 
 #[tokio::test]
+async fn blobstore_deleted() {
+    let backends = Backends::defaults().await;
+
+    run_guest(test_programs::BLOBSTORE_DELETED, backends.clone()).await;
+
+    // the object written once the name existed again
+    assert_eq!(backends.object("deleted", "doc").await, Some(b"new".to_vec()));
+}
+
+#[tokio::test]
 async fn blobstore_deferred_write() {
     let defaults = Backends::defaults().await;
     let inner = defaults.blobstore.clone();
