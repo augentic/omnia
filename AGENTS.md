@@ -86,7 +86,7 @@ Never `git commit`, `git push`, open or close a pull request, or delete a branch
 
 ## Issues
 
-An issue is written for the maintainer first and the implementer second. Read the `github-issues` skill, where you have it, before you create, edit or rewrite one. The comment rules under Code style apply to code, not to issue text.
+An issue is written for the maintainer first and the implementer second. Read the `issues-create` skill, where you have it, before you create, edit or rewrite one. The comment rules under Code style apply to code, not to issue text.
 
 - The glossary is omnia's [docs/glossary.md](https://github.com/augentic/omnia/blob/main/docs/glossary.md).
 - Until 1.0, a vulnerability is a public issue labelled `security`, fixed as an ordinary bug. A private advisory is only for a finding the maintainer chooses to embargo.
@@ -95,7 +95,7 @@ An issue is written for the maintainer first and the implementer second. Read th
 
 Before you plan an issue with the maintainer, check that its claims still hold on `main`. Where one does not, correct the body so it stays a current statement, and comment on the issue saying what changed and why.
 
-When you implement an issue on your own, check its claims the same way, but never edit it. Tell drift from substance. Drift is a moved line or a renamed private item: note it in the pull request and carry on. Substance is a claim that no longer holds, or a fix that is no longer the best one: comment on the issue saying why and stop, without editing the issue or implementing.
+When you implement an issue on your own, check its claims the same way, but never edit it. Tell drift from substance. Drift is a stale claim that changes neither the fix nor an Accepted when item, such as a moved line or a renamed private item: note it in the pull request and carry on. Substance is a stale claim that changes the fix or an Accepted when item, or a fix that is no longer the best one: comment on the issue saying why and stop, without editing the issue or implementing.
 
 ## Code style
 
