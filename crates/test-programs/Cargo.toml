@@ -199,6 +199,11 @@ path = "programs/identity/named.rs"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "identity_token_issuer"
+path = "programs/identity/token_issuer.rs"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "keyvalue_bucket"
 path = "programs/keyvalue/bucket.rs"
 crate-type = ["cdylib"]
@@ -576,6 +581,11 @@ crate-type = ["cdylib"]
 [[example]]
 name = "vault_locker"
 path = "programs/vault/locker.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "vault_secret_store"
+path = "programs/vault/secret_store.rs"
 crate-type = ["cdylib"]
 
 [[example]]

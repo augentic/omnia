@@ -6,7 +6,7 @@
 //! [document store reference](https://github.com/augentic/omnia/blob/main/docs/reference/docstore.md#portable-names-and-bodies)
 //! defines it. The store must declare the rows' collections, `insertexists`,
 //! `portablequery`, `filterlimits`, and `optionalquery`, and start with them
-//! empty.
+//! empty. It must leave [`UNDECLARED`] undeclared.
 
 use std::iter;
 
@@ -15,6 +15,9 @@ use omnia_sdk::docstore::{self, Collection, Exists, Filter, Query, ScalarValue, 
 use serde_json::{Value, json};
 
 use super::{expect_code, is_code};
+
+/// A collection the deployment does not declare.
+pub const UNDECLARED: &str = "undeclared";
 
 const EXISTS: &str = "insertexists";
 const PORTABLE: &str = "portablequery";
@@ -199,6 +202,34 @@ pub async fn optional_query() {
         let expected: Vec<String> = expected.into_iter().map(|(id, _)| (*id).to_owned()).collect();
         let query = Query::builder().order_by(vec![sort.clone()]).build();
         served(walk(&collection, &query).await, &expected, &format!("{sort:?}"));
+    }
+}
+
+/// Opening a collection the deployment does not declare, or the first call
+/// on it, fails with the code `not-found`.
+///
+/// # Panics
+///
+/// Panics if [`UNDECLARED`] opens and a call on it succeeds, or either fails
+/// with another code.
+pub async fn undeclared() {
+    match docstore::open(UNDECLARED).await {
+        Err(err) => expect_code::<(), _>(Err(err), "not-found", "opening an undeclared collection"),
+        Ok(collection) => {
+            let read = collection.read("doc").await;
+            let contains = collection.contains("doc").await;
+            let inserted = collection.insert("doc", &json!({})).await;
+            let upserted = collection.upsert("doc", &json!({})).await;
+            let removed = collection.remove("doc").await;
+            let found = collection.find(&Query::default()).await;
+
+            expect_code(read, "not-found", "read on an undeclared collection");
+            expect_code(contains, "not-found", "contains on an undeclared collection");
+            expect_code(inserted, "not-found", "insert on an undeclared collection");
+            expect_code(upserted, "not-found", "upsert on an undeclared collection");
+            expect_code(removed, "not-found", "remove on an undeclared collection");
+            expect_code(found, "not-found", "find on an undeclared collection");
+        }
     }
 }
 

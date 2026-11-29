@@ -7,9 +7,10 @@
 //!   the in-memory defaults, any of them swapped for a scripted or recording
 //!   backend. [`host::send`] and [`host::deliver`] drive one request or one
 //!   message through it in process.
-//! - **Contract rows** ([`contract`]) — the invariants every backend of an
-//!   `omnia:*` interface meets, run by a guest component over the
-//!   `omnia_sdk` bindings.
+//! - **Contract rows** ([`contract`]) — the rows for `omnia:keyvalue`,
+//!   `omnia:blobstore`, `omnia:docstore`, `omnia:sql`, `omnia:vault`, and
+//!   `omnia:identity`, run by a guest component over the `omnia_sdk`
+//!   bindings.
 //! - **Fixture rung** ([`build`]) — the nested cargo build a consumer's
 //!   `build.rs` runs to produce those components and the `gen.rs` naming them.
 //!

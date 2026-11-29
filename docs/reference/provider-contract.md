@@ -1,6 +1,6 @@
 # Provider Contract
 
-What a provider owes the application beyond the WIT signatures, and what each transport sets on an invocation. A guest reaches a provider only through the bindings in `omnia_sdk` ([Writing Guests](../guides/writing-guests.md#using-host-interfaces)), and a backend proves it keeps this contract with the rows in [Testing Omnia-Based Code](../guides/testing-omnia-code.md#contract-rows).
+What a provider owes the application beyond the WIT signatures, and what each transport sets on an invocation. A guest reaches a provider only through the bindings in `omnia_sdk` ([Writing Guests](../guides/writing-guests.md#using-host-interfaces)). A backend conforms when the rows of every interface it serves pass and it meets the obligations no row covers ([Testing Omnia-Based Code](../guides/testing-omnia-code.md#contract-rows)).
 
 - [What a provider is](#what-a-provider-is)
 - [What each transport sets](#what-each-transport-sets)
@@ -50,7 +50,15 @@ What any provider owes the application beyond the WIT signatures, each with how 
 
 ### Pass the shared rows
 
-Each behavioural invariant of an interface is one `async fn` in `omnia_test::contract` (behind the `contract` feature), which panics when the backend breaks it. A guest runs the rows over the bindings, against a host and its backend. A backend conforms when the rows of every interface it serves pass over it. Omnia runs them through `test-programs` guests over its in-memory defaults.
+A backend conforms when the rows of every interface it serves pass and it meets the obligations no row covers. A row is an `async fn` in `omnia_test::contract` (behind the `contract` feature) that panics when the backend breaks it. A guest runs the rows over the bindings, against a host and its backend. Omnia runs them through `test-programs` guests over its in-memory defaults.
+
+Rows cover `omnia:keyvalue`, `omnia:blobstore`, `omnia:docstore`, `omnia:sql`, `omnia:vault`, and `omnia:identity`. No rows cover `omnia:config`, `omnia:messaging`, `omnia:model`, `omnia:otel`, `omnia:vcs`, or `omnia:websocket`.
+
+No row covers:
+
+- a call past its time limit, which fails with the code `unavailable`;
+- a request a backend does not serve, which fails with the code `unsupported`, beyond blob attributes, optional document query features, and token scopes;
+- every rule of an interface without rows.
 
 ### Enforce the argument rules
 
@@ -68,7 +76,7 @@ Omnia enforces each rule in the layer this table names, so a backend owes only t
 | ---- | ----------- |
 | A zero TTL is `invalid` | The `omnia:keyvalue` host, for every backend. |
 | A TTL rounds up | The SDK, to milliseconds, then each backend, to its store's resolution. |
-| An undeclared name is `not-found` | Each backend, when it opens a bucket, a database, an identity, or a locker. |
+| An undeclared name is `not-found` | Each backend, when it opens a bucket, a database, an identity, or a locker, and when it opens or first uses a collection. |
 | A filter past its limits is `invalid` | The SDK, before the query reaches the host. The host traps a guest that passes the raw `filter` constructors past the same limits. |
 | An uncreated container is `not-found` | Each blob backend. |
 | An unserved request is `unsupported` | Each backend. |

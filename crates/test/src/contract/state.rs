@@ -30,6 +30,11 @@ const TTL: Duration = Duration::from_secs(1);
 const EXPIRED: Duration = Duration::from_secs(2);
 const LONG: Duration = Duration::from_hours(1);
 
+// 1.4s: rounding down, or to the nearest second, both land on one second
+const FRACTIONAL: Duration = Duration::from_millis(1_400);
+// just past that second, inside the 1.4
+const PAST_SECOND: Duration = Duration::from_millis(1_100);
+
 // every kind of character a portable key may hold
 const PORTABLE: &str = "Portable-key_09.end";
 
@@ -97,6 +102,21 @@ pub async fn zero_ttl(bucket: &Bucket) {
     assert_eq!(stored, Some(b"old".to_vec()), "a zero TTL wrote the value");
     assert_eq!(value(bucket, "zero_ttl.json").await, None, "a zero TTL wrote the JSON");
     assert_eq!(counter_at(bucket, "zero_ttl.counter").await, 0, "a zero TTL wrote the counter");
+}
+
+/// A value whose TTL is not a whole number of seconds is still there once
+/// those whole seconds have passed.
+///
+/// # Panics
+///
+/// Panics if the value is gone after the wait.
+pub async fn ttl_rounds_up(bucket: &Bucket, wait: impl AsyncFn(Duration)) {
+    write(bucket, "ttl_rounds_up", b"kept", FRACTIONAL.into()).await;
+
+    wait(PAST_SECOND).await;
+
+    let stored = value(bucket, "ttl_rounds_up").await;
+    assert_eq!(stored, Some(b"kept".to_vec()), "a TTL expired early");
 }
 
 /// A conditional [`set`](Bucket::set) under
