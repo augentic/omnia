@@ -19,6 +19,7 @@ mod support;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
 use omnia::futures::future::BoxFuture;
@@ -29,7 +30,7 @@ use omnia::{
     AcquireError, ChainCtx, CompileOptions, DeploymentBuilder, Digest, ExitStatus, Grants,
     GuestEntry, GuestId, LoadConflict, LoadError, Location, Manifest, Mode, Mount, NoStore, Plugin,
     PluginLoader as _, Plugins, PluginsConfig, RegistryClient, RegistryConfig, RegistrySource,
-    Runtime, SourceSpec,
+    Runtime, RuntimeOptions, SourceSpec,
 };
 use omnia_test::host::{Backends, Scratch, precompiled, scratch};
 use omnia_wasi_otel::WasiOtel;
@@ -1498,21 +1499,48 @@ async fn custom_registry_trait() {
 // Each case a registry source reports reaches an SDK requester under its
 // own name, and a release that misses the load's pin as the conflict naming
 // the bytes found.
+// The faulting source also never answers one package. Run as a command, the
+// guest receives `unavailable` within the package timeout, which is set low
+// here. Without the cap the run never ends, so the test bounds its own wait.
 #[tokio::test]
 async fn plugins_error_codes() {
+    const LIMIT: Duration = Duration::from_millis(200);
+
     let echoer = digest_of(test_programs::LINK_ECHOER).to_string();
-    let asked = faulted(test_programs::PLUGINS_ERROR_CODES, &[&echoer]).await;
+    let source = Faulting::default();
+    let mut deployment = DeploymentBuilder::new()
+        .manifest(requester(test_programs::PLUGINS_ERROR_CODES))
+        .mode(Mode::Command)
+        .args(vec![echoer])
+        .options(RuntimeOptions {
+            package_timeout: LIMIT,
+            ..RuntimeOptions::default()
+        })
+        .build::<Backends>()
+        .await
+        .expect("building deployment");
+    deployment.host::<WasiOtel>().expect("linking otel");
+    deployment.registry_source(source.clone());
+    let runtime =
+        deployment.assemble(Backends::defaults().await).await.expect("assembling runtime");
+    let status = tokio::time::timeout(Duration::from_secs(15), runtime.run_command())
+        .await
+        .expect("the load ended within its own wait")
+        .expect("deployment runs");
+    assert_eq!(status, ExitStatus::SUCCESS, "the requester's assertions all held");
     assert_eq!(
-        asked,
+        source.asked(),
         [
             "fault:not-found@1.0.0",
             "fault:denied@1.0.0",
             "fault:invalid@1.0.0",
             "fault:unsupported@1.0.0",
             "fault:unavailable@1.0.0",
+            "fault:hang@1.0.0",
             ECHOER_PACKAGE,
         ]
     );
+    runtime.shutdown();
 }
 
 // runs `wasm` as the requester over a `Faulting` registry source, and
@@ -1531,10 +1559,10 @@ async fn faulted(wasm: &str, args: &[&str]) -> Vec<String> {
 }
 
 // A registry source scripted per package: `fault:<case>@1.0.0` fails with
-// that case, whose detail is the case's name, `fault:panic@1.0.0` panics,
-// and the echoer package serves the echoer. It records every package it is
-// asked for, then yields before it answers, so a load racing another arrives
-// while the first acquires.
+// that case, whose detail is the case's name, `fault:hang@1.0.0` never
+// answers, `fault:panic@1.0.0` panics, and the echoer package serves the
+// echoer. It records every package it is asked for, then yields before it
+// answers, so a load racing another arrives while the first acquires.
 #[derive(Clone, Default)]
 struct Faulting {
     asked: Arc<Mutex<Vec<String>>>,
@@ -1562,6 +1590,7 @@ impl RegistrySource for Faulting {
                 Some("invalid") => Err(AcquireError::Invalid(detail)),
                 Some("unsupported") => Err(AcquireError::Unsupported(detail)),
                 Some("unavailable") => Err(AcquireError::Unavailable(detail)),
+                Some("hang") => std::future::pending().await,
                 Some("panic") => panic!("the source panicked"),
                 _ if package == ECHOER_PACKAGE => {
                     Ok(std::fs::read(test_programs::LINK_ECHOER).expect("reading the echoer"))
