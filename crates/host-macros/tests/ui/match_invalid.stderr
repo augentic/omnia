@@ -1,0 +1,23 @@
+error: a match arm names a backend: `Backend` or `Backend(options)`
+ --> tests/ui/match_invalid.rs:5:25
+  |
+5 |                 true => 1 + 2,
+  |                         ^
+
+error: empty connect options; drop the `()` to connect from the environment
+  --> tests/ui/match_invalid.rs:15:32
+   |
+15 |                 true => Backend(),
+   |                                ^^
+
+error: expected a single connect-options expression
+  --> tests/ui/match_invalid.rs:25:32
+   |
+25 |                 true => Backend(one, two),
+   |                                ^^^^^^^^^^
+
+error: a `match` row needs an arm; every arm names a backend
+  --> tests/ui/match_invalid.rs:34:37
+   |
+34 |             WasiHttp: match ready() {},
+   |                                     ^^

@@ -51,6 +51,55 @@ omnia-redis = "0.29"
 
 For development against unreleased omnia changes, the `omnia-backends` workspace patches all `omnia`/`omnia-wasi-*` crates via `[patch.crates-io]` — to the omnia git repository by default, or to a sibling checkout by switching those entries to `path = "../omnia/crates/<name>"`. Mirror whichever pattern fits if your host lives in a third workspace.
 
+## Choosing a backend at startup
+
+Cargo features decide which backends a binary links. The row decides which of them connects, at startup. Two shapes cover it.
+
+**A profile** is a second `runtime!` in a sibling module, and a `main` that calls one of them. It repeats the whole runtime. Reach for it when the deployments differ by more than the backend.
+
+**A `match` row** keeps one runtime and chooses in the row. The scrutinee is any expression over a type the product owns, and each arm names a backend, with options or without. Only the arm taken connects, so the other backend's environment need not be set. The product's enum is the completeness check: Rust refuses a `match` that misses a variant.
+
+```rust
+pub enum ModelBackend {
+    Cursor,
+    #[cfg(feature = "genai")]
+    Genai,
+}
+
+impl ModelBackend {
+    pub fn from_env() -> anyhow::Result<Self> {
+        match std::env::var("MODEL_BACKEND").as_deref() {
+            Ok("cursor") | Err(std::env::VarError::NotPresent) => Ok(Self::Cursor),
+            #[cfg(feature = "genai")]
+            Ok("genai") => Ok(Self::Genai),
+            other => anyhow::bail!("MODEL_BACKEND: no linked model backend for {other:?}"),
+        }
+    }
+}
+
+omnia::runtime!({
+    mode: command,
+    hosts: {
+        WasiOtel: OtelDefault,
+        WasiModel: match ModelBackend::from_env()? {
+            ModelBackend::Cursor => Cursor(CursorOptions {
+                shell_roots: roots(),
+                ..CursorOptions::load_env()?
+            }),
+            #[cfg(feature = "genai")]
+            ModelBackend::Genai => Genai(GenaiOptions {
+                shell_roots: roots(),
+                ..GenaiOptions::load_env()?
+            }),
+        },
+    },
+});
+```
+
+An arm takes a `#[cfg]`. The feature decides what is linked, and the scrutinee decides what connects. Each row has its own scrutinee, so rows choose independently. The variable and its values are the product's; omnia never sees the enum.
+
+A `match` row does not make a host optional. Every arm names a backend. A value the scrutinee rejects fails startup at `connecting backends`, as a failing options expression does. The grammar is in the [`runtime!` reference](../reference/runtime-macro.md#choosing-a-backend-at-boot).
+
 ## Configuration
 
 Every backend reads its connection settings from environment variables at startup (the `FromEnv` pattern). The most common ones:

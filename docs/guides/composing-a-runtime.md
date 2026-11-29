@@ -99,7 +99,7 @@ WasiKeyValue: KeyValueDefault,   // in-memory cache
 WasiKeyValue: Redis,             // omnia_redis::Client from the omnia-backends repo
 ```
 
-See [WASI Interfaces](../reference/wasi-interfaces.md) for the full default/production matrix and [Production Backends](production-backends.md) for wiring instructions.
+See [WASI Interfaces](../reference/wasi-interfaces.md) for the full default/production matrix and [Production Backends](production-backends.md) for wiring instructions. A binary that links two backends for one host chooses between them at startup with a profile or a `match` row — see [Choosing a backend at startup](production-backends.md#choosing-a-backend-at-startup).
 
 ## Backend configuration
 

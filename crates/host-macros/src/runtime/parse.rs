@@ -7,7 +7,7 @@ use quote::ToTokens;
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
-use syn::{Expr, Ident, Path, Result, Token};
+use syn::{Attribute, Expr, Ident, Path, Result, Token};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mode {
@@ -43,15 +43,19 @@ impl Config {
             ));
         }
 
-        // rows sharing a backend share one connection, so their options must agree
+        // rows sharing a backend share one connection, so their options must agree.
+        // a `match` row is not one of them: it shares only with a row whose match
+        // is written identically, which the bundle dedups by the match itself
         let mut options_seen: std::collections::HashMap<String, Option<String>> =
             std::collections::HashMap::new();
         for entry in &self.host_entries {
-            let backend = entry.backend.to_token_stream().to_string();
-            let options = entry.options.as_ref().map(|expr| expr.to_token_stream().to_string());
-            if *options_seen.entry(backend).or_insert_with(|| options.clone()) != options {
-                let span =
-                    entry.options.as_ref().map_or_else(|| entry.backend.span(), Spanned::span);
+            let BackendSpec::Fixed { backend, options } = &entry.backend else {
+                continue;
+            };
+            let key = backend.to_token_stream().to_string();
+            let rendered = options.as_ref().map(|expr| expr.to_token_stream().to_string());
+            if *options_seen.entry(key).or_insert_with(|| rendered.clone()) != rendered {
+                let span = options.as_ref().map_or_else(|| backend.span(), Spanned::span);
                 return Err(syn::Error::new(
                     span,
                     "hosts rows sharing a backend share one connection; their connect \
@@ -248,41 +252,181 @@ fn parse_bracketed_list<T: Parse>(input: ParseStream) -> Result<Vec<T>> {
 }
 
 // `Host: Backend(options)` lowers to `Connect::connect_with(options)` in place of
-// the env-sourced `Connect::connect()`.
+// the env-sourced `Connect::connect()`. `Host: match scrutinee { arm => Backend }`
+// connects the one arm the scrutinee selects.
 pub struct HostEntry {
     pub host: Path,
+    pub backend: BackendSpec,
+}
+
+pub enum BackendSpec {
+    Fixed { backend: Path, options: Option<Expr> },
+    Match { attrs: Vec<Attribute>, scrutinee: Expr, arms: Vec<MatchArm> },
+}
+
+pub struct MatchArm {
+    pub attrs: Vec<Attribute>,
+    pub pat: syn::Pat,
+    // `if` guard, split out of `Pat::Guard` so the generated match and the
+    // share key both keep it. The pattern's names stay in scope for `options`.
+    pub guard: Option<Expr>,
     pub backend: Path,
     pub options: Option<Expr>,
+}
+
+impl BackendSpec {
+    // fixed rows share by backend path; match rows share when the match is the
+    // same, guards, options and `#[cfg]` included
+    pub fn share_key(&self) -> String {
+        match self {
+            Self::Fixed { backend, .. } => format!("fixed {}", backend.to_token_stream()),
+            Self::Match {
+                attrs,
+                scrutinee,
+                arms,
+            } => {
+                let mut key = format!("match {}", scrutinee.to_token_stream());
+                for attr in attrs {
+                    key.push(' ');
+                    key.push_str(&attr.to_token_stream().to_string());
+                }
+                for arm in arms {
+                    for attr in &arm.attrs {
+                        key.push(' ');
+                        key.push_str(&attr.to_token_stream().to_string());
+                    }
+                    key.push(' ');
+                    key.push_str(&arm.pat.to_token_stream().to_string());
+                    if let Some(guard) = &arm.guard {
+                        key.push_str(" if ");
+                        key.push_str(&guard.to_token_stream().to_string());
+                    }
+                    key.push(' ');
+                    key.push_str(&arm.backend.to_token_stream().to_string());
+                    if let Some(options) = &arm.options {
+                        key.push(' ');
+                        key.push_str(&options.to_token_stream().to_string());
+                    }
+                }
+                key
+            }
+        }
+    }
 }
 
 impl Parse for HostEntry {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let host = input.parse::<Path>()?;
         input.parse::<Token![:]>()?;
+        let backend = parse_backend(input)?;
+        Ok(Self { host, backend })
+    }
+}
+
+fn parse_backend(input: ParseStream) -> Result<BackendSpec> {
+    if !input.peek(Token![match]) {
         let backend = input.parse::<Path>()?;
-        let options = if input.peek(syn::token::Paren) {
-            let args;
-            let paren = syn::parenthesized!(args in input);
-            if args.is_empty() {
-                return Err(syn::Error::new(
-                    paren.span.join(),
-                    "empty connect options; drop the `()` to connect from the environment",
-                ));
-            }
-            let expr = args.parse::<Expr>()?;
-            if !args.is_empty() {
-                return Err(args.error("expected a single connect-options expression"));
-            }
-            Some(expr)
-        } else {
-            None
-        };
-        Ok(Self {
-            host,
+        let options = parse_options(input)?;
+        return Ok(BackendSpec::Fixed { backend, options });
+    }
+
+    let Expr::Match(matched) = input.parse::<Expr>()? else {
+        return Err(input.error("expected a `match`"));
+    };
+    if matched.arms.is_empty() {
+        return Err(syn::Error::new(
+            matched.brace_token.span.join(),
+            "a `match` row needs an arm; every arm names a backend",
+        ));
+    }
+    let mut arms = Vec::with_capacity(matched.arms.len());
+    for arm in matched.arms {
+        let (backend, options) = arm_backend(&arm.body)?;
+        // syn 3 stores an arm's `if` guard inside its pattern
+        let (pat, guard) = split_guard(arm.pat);
+        arms.push(MatchArm {
+            attrs: arm.attrs,
+            pat,
+            guard,
             backend,
             options,
-        })
+        });
     }
+    Ok(BackendSpec::Match {
+        attrs: matched.attrs,
+        scrutinee: *matched.expr,
+        arms,
+    })
+}
+
+// `Backend(options)` after a backend path. Empty parentheses are refused:
+// dropping them is how a row connects from the environment.
+fn parse_options(input: ParseStream) -> Result<Option<Expr>> {
+    if !input.peek(syn::token::Paren) {
+        return Ok(None);
+    }
+    let args;
+    let paren = syn::parenthesized!(args in input);
+    if args.is_empty() {
+        return Err(syn::Error::new(
+            paren.span.join(),
+            "empty connect options; drop the `()` to connect from the environment",
+        ));
+    }
+    let expr = args.parse::<Expr>()?;
+    if !args.is_empty() {
+        return Err(args.error("expected a single connect-options expression"));
+    }
+    Ok(Some(expr))
+}
+
+// `Pat::Guard` is the arm's `if`. The pattern underneath is what the arm matches.
+fn split_guard(pat: syn::Pat) -> (syn::Pat, Option<Expr>) {
+    match pat {
+        syn::Pat::Guard(guard) => (*guard.pat, Some(*guard.guard)),
+        other => (other, None),
+    }
+}
+
+// an arm body is `Backend` or `Backend(options)`, the same two shapes a row has
+fn arm_backend(body: &Expr) -> Result<(Path, Option<Expr>)> {
+    match body {
+        Expr::Path(path) if path.qself.is_none() => Ok((path.path.clone(), None)),
+        Expr::Call(call) => call_backend(call),
+        other => Err(syn::Error::new(
+            other.span(),
+            "a match arm names a backend: `Backend` or `Backend(options)`",
+        )),
+    }
+}
+
+fn call_backend(call: &syn::ExprCall) -> Result<(Path, Option<Expr>)> {
+    let Expr::Path(path) = &*call.func else {
+        return Err(syn::Error::new(
+            call.func.span(),
+            "a match arm names a backend: `Backend` or `Backend(options)`",
+        ));
+    };
+    if path.qself.is_some() {
+        return Err(syn::Error::new(
+            path.span(),
+            "a match arm names a backend: `Backend` or `Backend(options)`",
+        ));
+    }
+    let mut args = call.args.iter();
+    let Some(options) = args.next() else {
+        return Err(syn::Error::new(
+            call.paren_token.span.join(),
+            "empty connect options; drop the `()` to connect from the environment",
+        ));
+    };
+    if args.next().is_some() {
+        return Err(syn::Error::new(
+            call.paren_token.span.join(),
+            "expected a single connect-options expression",
+        ));
+    }
+    Ok((path.path.clone(), Some(options.clone())))
 }
 
 // Mirrors the `omnia::Manifest` schema.
