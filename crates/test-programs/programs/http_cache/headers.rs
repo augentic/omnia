@@ -8,7 +8,9 @@
 #![cfg(target_arch = "wasm32")]
 
 use bytes::Bytes;
-use http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
+use http::header::{
+    AUTHORIZATION, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, ETAG, IF_NONE_MATCH,
+};
 use http::{HeaderName, HeaderValue, Request, Response, StatusCode};
 use omnia_sdk::http::cache::{HttpCache, store_key};
 use omnia_sdk::keyvalue::{self, Bucket};
@@ -17,6 +19,7 @@ use serde_json::{Value, json};
 const ORIGIN_ETAG: &str = "\"origin\"";
 const PAYLOAD: &[u8] = b"payload";
 const DISPOSITION: &[u8] = b"attachment; filename=\"r\xE9sum\xE9.pdf\"";
+const CREDENTIALS: &str = "Bearer guest";
 
 omnia_sdk::command::export!(scenario);
 
@@ -37,6 +40,8 @@ async fn scenario() {
     unknown_directives(&client).await;
     bad_directives(&client).await;
     json_body(&client).await;
+    authorization(&client).await;
+    restricted_responses(&client).await;
 }
 
 async fn miss_then_hit(client: &Client) {
@@ -57,7 +62,7 @@ async fn no_cache_max_age(client: &Client) {
 
     // a stale entry is bypassed and then replaced, every round
     for _ in 1..=2 {
-        client.plant(etag, b"stale").await;
+        client.plant("refresh", &headers, b"stale").await;
         let response = client.fetch("refresh", &headers).await;
         assert_served(&response, StatusCode::OK, etag);
     }
@@ -65,12 +70,12 @@ async fn no_cache_max_age(client: &Client) {
 
 async fn multiline_cache_control(client: &Client) {
     let etag = "\"multiline\"";
-    client.plant(etag, b"stale").await;
 
     // two lines are one list (RFC 9110 §5.3): a `no-cache, max-age=60`
     // refresh, not a bare `no-cache` bypass
     let headers =
         [(CACHE_CONTROL, "no-cache"), (CACHE_CONTROL, "max-age=60"), (IF_NONE_MATCH, etag)];
+    client.plant("multiline", &headers, b"stale").await;
     let response = client.fetch("multiline", &headers).await;
     assert_served(&response, StatusCode::OK, etag);
 
@@ -82,22 +87,22 @@ async fn multiline_cache_control(client: &Client) {
 
 async fn no_cache(client: &Client) {
     let etag = "\"bypass\"";
-    client.plant(etag, b"existing").await;
 
     // RFC 9111 §5.2.1.4: the stored copy is not served unvalidated, and with
     // no `max-age` there is no lifetime to store the response under
     let headers = [(CACHE_CONTROL, "no-cache"), (IF_NONE_MATCH, etag)];
+    client.plant("bypass", &headers, b"existing").await;
     let response = client.fetch("bypass", &headers).await;
     assert_served(&response, StatusCode::OK, etag);
 }
 
 async fn zero_max_age(client: &Client) {
     let etag = "\"revalidate\"";
-    client.plant(etag, b"stale").await;
 
     // RFC 9111 §5.2.1.1: `max-age=0` accepts no stored response, and gives
     // the fresh copy no lifetime to be stored under
     let headers = [(CACHE_CONTROL, "max-age=0"), (IF_NONE_MATCH, etag)];
+    client.plant("revalidate", &headers, b"stale").await;
     let response = client.fetch("revalidate", &headers).await;
     assert_served(&response, StatusCode::OK, etag);
 }
@@ -126,10 +131,10 @@ async fn partial_content(client: &Client) {
 
 async fn corrupt_entry(client: &Client) {
     let etag = "\"corrupt\"";
-    client.plant(etag, b"not an envelope").await;
 
     // the corrupt entry is a miss, and the origin's response replaces it
     let headers = [(CACHE_CONTROL, "max-age=60"), (IF_NONE_MATCH, etag)];
+    client.plant("corrupt", &headers, b"not an envelope").await;
     for _ in 1..=2 {
         let response = client.fetch("corrupt", &headers).await;
         assert_served(&response, StatusCode::OK, etag);
@@ -191,17 +196,46 @@ async fn json_body(client: &Client) {
     }
 }
 
-// the cache under test, and a second handle on its bucket to plant entries
+async fn authorization(client: &Client) {
+    // RFC 9111 §3.5: a shared cache keeps no response to a request with
+    // credentials, unless the origin marks it `public`, `s-maxage`, or
+    // `must-revalidate`
+    client.refused_then_kept("authorized", Some(CREDENTIALS)).await;
+    for path in ["public", "s-maxage", "must-revalidate"] {
+        let etag = format!("\"{path}\"");
+        let headers = [
+            (CACHE_CONTROL, "max-age=60"),
+            (IF_NONE_MATCH, etag.as_str()),
+            (AUTHORIZATION, CREDENTIALS),
+        ];
+        for _ in 1..=2 {
+            let response = client.fetch(path, &headers).await;
+            assert_served(&response, StatusCode::OK, &etag);
+        }
+    }
+}
+
+async fn restricted_responses(client: &Client) {
+    // RFC 9111 §3 and §4.1: the origin's `private`, `no-store`, `no-cache`,
+    // or `Vary: *` keeps its response out of a shared cache
+    for path in ["private", "no-store-response", "no-cache-response", "vary-star"] {
+        client.refused_then_kept(path, None).await;
+    }
+}
+
+// the cache under test, the same over `keep_restricted`, and a second handle
+// on their bucket to plant entries
 struct Client {
     cache: HttpCache,
+    keeping: HttpCache,
     bucket: Bucket,
 }
 
 impl Client {
     async fn open() -> Self {
-        let cache = HttpCache::new(Self::bucket().await);
         Self {
-            cache,
+            cache: HttpCache::new(Self::bucket().await),
+            keeping: HttpCache::new(Self::bucket().await).keep_restricted(),
             bucket: Self::bucket().await,
         }
     }
@@ -211,8 +245,22 @@ impl Client {
     }
 
     async fn fetch(&self, path: &str, headers: &[(HeaderName, &str)]) -> Response<Bytes> {
-        let response = self.cache.fetch(request(path, headers)).await;
-        response.unwrap_or_else(|err| panic!("fetching `{path}` with {headers:?}: {err}"))
+        fetch(&self.cache, path, headers).await
+    }
+
+    // both fetches through the cache reach the origin, and through
+    // `keep_restricted`, under an etag of its own, only the first does
+    async fn refused_then_kept(&self, path: &str, credentials: Option<&str>) {
+        let caches =
+            [(&self.cache, format!("\"{path}\"")), (&self.keeping, format!("\"{path}-kept\""))];
+        for (cache, etag) in caches {
+            let mut headers = vec![(CACHE_CONTROL, "max-age=60"), (IF_NONE_MATCH, etag.as_str())];
+            headers.extend(credentials.map(|credentials| (AUTHORIZATION, credentials)));
+            for _ in 1..=2 {
+                let response = fetch(cache, path, &headers).await;
+                assert_served(&response, StatusCode::OK, &etag);
+            }
+        }
     }
 
     async fn refuse(&self, path: &str, headers: &[(HeaderName, &str)]) {
@@ -222,9 +270,15 @@ impl Client {
         assert_eq!(err.code(), "invalid", "fetching `{path}` with {headers:?}: {err}");
     }
 
-    async fn plant(&self, etag: &str, value: &[u8]) {
-        self.bucket.write(&store_key(etag), value, None).await.expect("plant an entry");
+    async fn plant(&self, path: &str, headers: &[(HeaderName, &str)], value: &[u8]) {
+        let key = store_key(&request(path, headers));
+        self.bucket.write(&key, value, None).await.expect("plant an entry");
     }
+}
+
+async fn fetch(cache: &HttpCache, path: &str, headers: &[(HeaderName, &str)]) -> Response<Bytes> {
+    let response = cache.fetch(request(path, headers)).await;
+    response.unwrap_or_else(|err| panic!("fetching `{path}` with {headers:?}: {err}"))
 }
 
 fn request(path: &str, headers: &[(HeaderName, &str)]) -> Request<Bytes> {

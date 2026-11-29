@@ -37,7 +37,7 @@ cargo run --example http-cache -- run ./target/wasm32-wasip3/debug/examples/http
 ## Test
 
 ```bash
-# first call: origin hit, response stored under the etag's store_key
+# first call: origin hit, response stored under the request's store_key
 curl -i http://localhost:8080/cached
 
 # second call: served from the bucket; no upstream request is logged

@@ -11,8 +11,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use http::header::{CONTENT_DISPOSITION, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
-use http::{HeaderValue, Method, Response, StatusCode};
+use http::header::{
+    ACCEPT_LANGUAGE, AUTHORIZATION, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, ETAG,
+    IF_NONE_MATCH, VARY,
+};
+use http::{HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use omnia::{ExitStatus, Provides};
 use omnia_sdk::http::cache::store_key;
 use omnia_test::host::{Backends, Deployment, MatchedHttp};
@@ -26,21 +29,32 @@ use serde_json::{Value, json};
 
 test_programs::foreach_http_cache!();
 
+// the `Authorization` the `headers` guest sends
+const CREDENTIALS: &str = "Bearer guest";
+
 #[tokio::test]
 async fn http_cache_headers() {
     let origin = origin(&[
-        ("hit", StatusCode::OK),
-        ("refresh", StatusCode::OK),
-        ("multiline", StatusCode::OK),
-        ("bypass", StatusCode::OK),
-        ("revalidate", StatusCode::OK),
-        ("no-store", StatusCode::OK),
-        ("error", StatusCode::INTERNAL_SERVER_ERROR),
-        ("partial", StatusCode::PARTIAL_CONTENT),
-        ("corrupt", StatusCode::OK),
-        ("namespaced", StatusCode::OK),
-        ("plain", StatusCode::OK),
-        ("unknown", StatusCode::OK),
+        ("hit", StatusCode::OK, &[]),
+        ("refresh", StatusCode::OK, &[]),
+        ("multiline", StatusCode::OK, &[]),
+        ("bypass", StatusCode::OK, &[]),
+        ("revalidate", StatusCode::OK, &[]),
+        ("no-store", StatusCode::OK, &[]),
+        ("error", StatusCode::INTERNAL_SERVER_ERROR, &[]),
+        ("partial", StatusCode::PARTIAL_CONTENT, &[]),
+        ("corrupt", StatusCode::OK, &[]),
+        ("namespaced", StatusCode::OK, &[]),
+        ("plain", StatusCode::OK, &[]),
+        ("unknown", StatusCode::OK, &[]),
+        ("authorized", StatusCode::OK, &[]),
+        ("public", StatusCode::OK, &[(CACHE_CONTROL, "public, max-age=60")]),
+        ("s-maxage", StatusCode::OK, &[(CACHE_CONTROL, "s-maxage=60")]),
+        ("must-revalidate", StatusCode::OK, &[(CACHE_CONTROL, "max-age=60, must-revalidate")]),
+        ("private", StatusCode::OK, &[(CACHE_CONTROL, "max-age=60, Private")]),
+        ("no-store-response", StatusCode::OK, &[(CACHE_CONTROL, "no-store")]),
+        ("no-cache-response", StatusCode::OK, &[(CACHE_CONTROL, "no-cache=\"set-cookie\"")]),
+        ("vary-star", StatusCode::OK, &[(VARY, "accept, *")]),
     ])
     .on(
         Method::GET,
@@ -74,6 +88,24 @@ async fn http_cache_headers() {
             "/unknown",
             "/unknown",
             "/json",
+            "/authorized",
+            "/authorized",
+            "/authorized",
+            "/public",
+            "/s-maxage",
+            "/must-revalidate",
+            "/private",
+            "/private",
+            "/private",
+            "/no-store-response",
+            "/no-store-response",
+            "/no-store-response",
+            "/no-cache-response",
+            "/no-cache-response",
+            "/no-cache-response",
+            "/vary-star",
+            "/vary-star",
+            "/vary-star",
         ]
     );
 
@@ -91,19 +123,20 @@ async fn http_cache_headers() {
         [("/plain", b"\"plain\"".as_slice()), ("/unknown", b"\"unknown\"".as_slice())]
     );
 
-    // what the bucket holds under an etag's key, and the envelope the crate
-    // writes there as JSON
-    let stored = async |etag: &str| {
-        let stored = backends.state(&store_key(etag)).await;
+    // what the bucket holds for a request, and the envelope the crate writes
+    // there as JSON
+    let stored = async |request: &Request<Bytes>| {
+        let stored = backends.state(&store_key(request)).await;
         stored.map(|bytes| String::from_utf8(bytes).expect("a UTF-8 entry"))
     };
-    let envelope = async |etag: &str| -> Value {
-        let stored = stored(etag).await.unwrap_or_else(|| panic!("no entry for {etag}"));
+    let envelope = async |request: &Request<Bytes>| -> Value {
+        let stored = stored(request).await;
+        let stored = stored.unwrap_or_else(|| panic!("no entry for {}", request.uri()));
         serde_json::from_str(&stored).expect("an envelope is JSON")
     };
 
     // the miss stored the stamped response, every header value as bytes
-    let miss = envelope("\"v1\"").await;
+    let miss = envelope(&tagged("hit", "\"v1\"")).await;
     assert_eq!(miss["status"], 200);
     assert_eq!(miss["body"], json!(b"payload"));
     let headers = miss["headers"].as_array().expect("an envelope's headers");
@@ -111,23 +144,89 @@ async fn http_cache_headers() {
 
     // a refresh over one line or two and a corrupt entry hold the origin's
     // response, and a namespaced etag is stored under its portable key
-    for etag in ["\"refresh\"", "\"multiline\"", "\"corrupt\"", "\"fleet:route=1&stop=2\""] {
-        assert_eq!(envelope(etag).await["status"], 200, "{etag}");
+    for (path, etag) in [
+        ("refresh", "\"refresh\""),
+        ("multiline", "\"multiline\""),
+        ("corrupt", "\"corrupt\""),
+        ("namespaced", "\"fleet:route=1&stop=2\""),
+    ] {
+        assert_eq!(envelope(&tagged(path, etag)).await["status"], 200, "{path}");
     }
 
     // a bypass and a revalidation leave the entry they found
-    assert_eq!(stored("\"bypass\"").await.as_deref(), Some("existing"));
-    assert_eq!(stored("\"revalidate\"").await.as_deref(), Some("stale"));
+    assert_eq!(stored(&tagged("bypass", "\"bypass\"")).await.as_deref(), Some("existing"));
+    assert_eq!(stored(&tagged("revalidate", "\"revalidate\"")).await.as_deref(), Some("stale"));
 
-    for etag in ["\"no-store\"", "\"error\"", "\"partial\"", "\"plain\"", "\"unknown\"", "\"bad\""]
-    {
-        assert_eq!(stored(etag).await, None, "{etag}");
+    for path in ["no-store", "error", "partial", "plain", "unknown", "bad"] {
+        assert_eq!(stored(&tagged(path, &format!("\"{path}\""))).await, None, "{path}");
+    }
+
+    // a restricted response is stored only through `keep_restricted`, and an
+    // authorised one the origin marks shareable without it
+    assert_eq!(stored(&authorized("authorized", "\"authorized\"")).await, None);
+    assert!(stored(&authorized("authorized", "\"authorized-kept\"")).await.is_some());
+    for path in ["private", "no-store-response", "no-cache-response", "vary-star"] {
+        assert_eq!(stored(&tagged(path, &format!("\"{path}\""))).await, None, "{path}");
+        assert!(stored(&tagged(path, &format!("\"{path}-kept\""))).await.is_some(), "{path}");
+    }
+    for path in ["public", "s-maxage", "must-revalidate"] {
+        assert!(stored(&authorized(path, &format!("\"{path}\""))).await.is_some(), "{path}");
     }
 }
 
 #[tokio::test]
+async fn http_cache_shared_tag() {
+    let answer = |body: &'static [u8]| Response::new(Bytes::from_static(body));
+    let origin = MatchedHttp::default()
+        .on(Method::GET, "https://origin.test/shared", answer(b"shared"))
+        .on(Method::GET, "https://origin.test/other", answer(b"other"))
+        .on_matching(
+            Method::POST,
+            "https://origin.test/shared",
+            <[u8]>::is_empty,
+            answer(b"posted"),
+        )
+        .on_matching(
+            Method::POST,
+            "https://origin.test/shared",
+            |body: &[u8]| body == b"second",
+            answer(b"posted second"),
+        );
+    let backends = Backends::defaults().await;
+    let store = Strict(backends.keyvalue.clone());
+    let backends = backends.keyvalue(store).http(origin.clone());
+
+    run_guest(test_programs::HTTP_CACHE_SHARED_TAG, backends).await;
+
+    // every request but the first one sent again reached the origin as sent
+    let requests = origin.requests();
+    let sent: Vec<_> = requests
+        .iter()
+        .map(|request| {
+            let header = |name: HeaderName| {
+                request.headers.get(name).map(|value| value.to_str().expect("an ASCII header"))
+            };
+            let body = std::str::from_utf8(&request.body).expect("a UTF-8 body");
+            let path = request.uri.path();
+            (request.method.as_str(), path, header(AUTHORIZATION), header(ACCEPT_LANGUAGE), body)
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            ("GET", "/shared", None, None, ""),
+            ("GET", "/other", None, None, ""),
+            ("GET", "/shared", Some("Bearer second"), None, ""),
+            ("GET", "/shared", None, Some("mi"), ""),
+            ("POST", "/shared", None, None, ""),
+            ("POST", "/shared", None, None, "second"),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn http_cache_outage() {
-    let origin = origin(&[("outage", StatusCode::OK)]);
+    let origin = origin(&[("outage", StatusCode::OK, &[])]);
     let backends = Backends::defaults().await;
     let store = Strict(backends.keyvalue.clone());
     let backends = backends.keyvalue(store).http(origin.clone());
@@ -156,10 +255,10 @@ where
     assert_eq!(status, ExitStatus::SUCCESS, "guest `{wasm}` failed");
 }
 
-// an origin answering `GET https://origin.test/<path>` with its status, its
-// own `ETag` so stamping shows, and a header value outside ASCII
-fn origin(paths: &[(&str, StatusCode)]) -> MatchedHttp {
-    paths.iter().fold(MatchedHttp::default(), |origin, (path, status)| {
+// an origin answering `GET https://origin.test/<path>` with its status and
+// headers, its own `ETag` so stamping shows, and a header value outside ASCII
+fn origin(paths: &[(&str, StatusCode, &[(HeaderName, &str)])]) -> MatchedHttp {
+    paths.iter().fold(MatchedHttp::default(), |origin, (path, status, extra)| {
         let mut response = Response::new(Bytes::from_static(b"payload"));
         *response.status_mut() = *status;
         let headers = response.headers_mut();
@@ -167,8 +266,27 @@ fn origin(paths: &[(&str, StatusCode)]) -> MatchedHttp {
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/plain"));
         let disposition = HeaderValue::from_bytes(b"attachment; filename=\"r\xE9sum\xE9.pdf\"");
         headers.insert(CONTENT_DISPOSITION, disposition.expect("an obs-text header value"));
+        for (name, value) in *extra {
+            headers.insert(name, HeaderValue::from_str(value).expect("a header value"));
+        }
         origin.on(Method::GET, format!("https://origin.test/{path}"), response)
     })
+}
+
+// the request a `headers` scenario sends to `path` under `etag`, less the
+// `Cache-Control` no key holds
+fn tagged(path: &str, etag: &str) -> Request<Bytes> {
+    Request::get(format!("https://origin.test/{path}"))
+        .header(IF_NONE_MATCH, etag)
+        .body(Bytes::new())
+        .expect("a valid request")
+}
+
+// the same, sent with the guest's credentials
+fn authorized(path: &str, etag: &str) -> Request<Bytes> {
+    let mut request = tagged(path, etag);
+    request.headers_mut().insert(AUTHORIZATION, HeaderValue::from_static(CREDENTIALS));
+    request
 }
 
 // a keyvalue store that refuses a key that is not portable, and whose
