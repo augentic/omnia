@@ -34,33 +34,7 @@ const CREDENTIALS: &str = "Bearer guest";
 
 #[tokio::test]
 async fn http_cache_headers() {
-    let origin = origin(&[
-        ("hit", StatusCode::OK, &[]),
-        ("refresh", StatusCode::OK, &[]),
-        ("multiline", StatusCode::OK, &[]),
-        ("bypass", StatusCode::OK, &[]),
-        ("revalidate", StatusCode::OK, &[]),
-        ("no-store", StatusCode::OK, &[]),
-        ("error", StatusCode::INTERNAL_SERVER_ERROR, &[]),
-        ("partial", StatusCode::PARTIAL_CONTENT, &[]),
-        ("corrupt", StatusCode::OK, &[]),
-        ("namespaced", StatusCode::OK, &[]),
-        ("plain", StatusCode::OK, &[]),
-        ("unknown", StatusCode::OK, &[]),
-        ("authorized", StatusCode::OK, &[]),
-        ("public", StatusCode::OK, &[(CACHE_CONTROL, "public, max-age=60")]),
-        ("s-maxage", StatusCode::OK, &[(CACHE_CONTROL, "s-maxage=60")]),
-        ("must-revalidate", StatusCode::OK, &[(CACHE_CONTROL, "max-age=60, must-revalidate")]),
-        ("private", StatusCode::OK, &[(CACHE_CONTROL, "max-age=60, Private")]),
-        ("no-store-response", StatusCode::OK, &[(CACHE_CONTROL, "no-store")]),
-        ("no-cache-response", StatusCode::OK, &[(CACHE_CONTROL, "no-cache=\"set-cookie\"")]),
-        ("vary-star", StatusCode::OK, &[(VARY, "accept, *")]),
-    ])
-    .on(
-        Method::GET,
-        "https://origin.test/json",
-        Response::new(Bytes::from_static(br#"{"payload":true}"#)),
-    );
+    let origin = headers_origin();
     let backends = Backends::defaults().await;
     let store = Strict(backends.keyvalue.clone());
     let backends = backends.keyvalue(store).http(origin.clone());
@@ -255,10 +229,44 @@ where
     assert_eq!(status, ExitStatus::SUCCESS, "guest `{wasm}` failed");
 }
 
+// the origin of the `headers` guest, one path per scenario
+fn headers_origin() -> MatchedHttp {
+    origin(&[
+        ("hit", StatusCode::OK, &[]),
+        ("refresh", StatusCode::OK, &[]),
+        ("multiline", StatusCode::OK, &[]),
+        ("bypass", StatusCode::OK, &[]),
+        ("revalidate", StatusCode::OK, &[]),
+        ("no-store", StatusCode::OK, &[]),
+        ("error", StatusCode::INTERNAL_SERVER_ERROR, &[]),
+        ("partial", StatusCode::PARTIAL_CONTENT, &[]),
+        ("corrupt", StatusCode::OK, &[]),
+        ("namespaced", StatusCode::OK, &[]),
+        ("plain", StatusCode::OK, &[]),
+        ("unknown", StatusCode::OK, &[]),
+        ("authorized", StatusCode::OK, &[]),
+        ("public", StatusCode::OK, &[(CACHE_CONTROL, "public, max-age=60")]),
+        ("s-maxage", StatusCode::OK, &[(CACHE_CONTROL, "s-maxage=60")]),
+        ("must-revalidate", StatusCode::OK, &[(CACHE_CONTROL, "max-age=60, must-revalidate")]),
+        ("private", StatusCode::OK, &[(CACHE_CONTROL, "max-age=60, Private")]),
+        ("no-store-response", StatusCode::OK, &[(CACHE_CONTROL, "no-store")]),
+        ("no-cache-response", StatusCode::OK, &[(CACHE_CONTROL, "no-cache=\"set-cookie\"")]),
+        ("vary-star", StatusCode::OK, &[(VARY, "accept, *")]),
+    ])
+    .on(
+        Method::GET,
+        "https://origin.test/json",
+        Response::new(Bytes::from_static(br#"{"payload":true}"#)),
+    )
+}
+
+// a path the origin answers, with its status and any headers of its own
+type Route<'a> = (&'a str, StatusCode, &'a [(HeaderName, &'a str)]);
+
 // an origin answering `GET https://origin.test/<path>` with its status and
 // headers, its own `ETag` so stamping shows, and a header value outside ASCII
-fn origin(paths: &[(&str, StatusCode, &[(HeaderName, &str)])]) -> MatchedHttp {
-    paths.iter().fold(MatchedHttp::default(), |origin, (path, status, extra)| {
+fn origin(routes: &[Route]) -> MatchedHttp {
+    routes.iter().fold(MatchedHttp::default(), |origin, (path, status, extra)| {
         let mut response = Response::new(Bytes::from_static(b"payload"));
         *response.status_mut() = *status;
         let headers = response.headers_mut();
