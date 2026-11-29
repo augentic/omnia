@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::fmt::{self, Display};
 use std::io;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, Weak};
 use std::task::{self, Poll, ready};
@@ -30,9 +30,9 @@ pub type FutureResult<T> = Box<dyn Future<Output = Result<T, HttpError>> + Send>
 /// Options for the default `wasi:http` backend.
 #[derive(Debug, Clone, FromEnv)]
 pub struct ConnectOptions {
-    /// Connect timeout in seconds (`HTTP_CONNECT_TIMEOUT`, default 10).
+    /// Connect timeout in seconds (`HTTP_CONNECT_TIMEOUT`, default 10; `0` is refused).
     #[env(from = "HTTP_CONNECT_TIMEOUT", default = "10")]
-    pub connect_timeout: u64,
+    pub connect_timeout: NonZeroU64,
     /// Body writes a guest may buffer ahead of the network, for the responses it serves and the requests it sends (`HTTP_BODY_BUFFER_CHUNKS`, default 1).
     #[env(from = "HTTP_BODY_BUFFER_CHUNKS", default = "1")]
     pub body_buffer_chunks: NonZeroUsize,
@@ -64,7 +64,7 @@ impl Connect for HttpDefault {
     #[instrument]
     async fn connect_with(options: Self::ConnectOptions) -> Result<Self> {
         ensure_crypto_provider();
-        let clients = Clients::new(Duration::from_secs(options.connect_timeout), None)
+        let clients = Clients::new(Duration::from_secs(options.connect_timeout.get()), None)
             .context("building HTTP client")?;
         Ok(Self {
             hooks: HttpHooks {
