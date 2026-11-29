@@ -9,8 +9,9 @@
 mod support;
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use hyper::StatusCode;
+use hyper::{Response, StatusCode};
 use omnia::wasmtime::Engine;
 use omnia::{AcquireError, CompileOptions, Digest, Grants};
 use omnia_plugin::{
@@ -22,7 +23,8 @@ use tokio::task::JoinSet;
 use wasm_pkg_client::{Config, Registry};
 
 use self::support::{
-    ADDRESS, Exchange, Loopback, METADATA, NAME, Reply, manifest, not_found, redirect, reply,
+    ADDRESS, Exchange, Loopback, METADATA, NAME, Reply, framed, manifest, not_found, redirect,
+    reply,
 };
 
 const PACKAGE: &str = "test:adapter@1.0.0";
@@ -558,6 +560,44 @@ fn content() -> Reply {
     reply(StatusCode::OK, &[], CONTENT)
 }
 
+fn endless() -> Reply {
+    Response::builder().status(StatusCode::OK).body(framed("", true)).expect("a well-formed reply")
+}
+
+// the wasm config oci-wasm parses while resolving a routed release
+fn wasm_config() -> String {
+    format!(
+        r#"{{"created":"2020-01-01T00:00:00Z","author":null,"architecture":"wasm","os":"wasip1","layerDigests":["{}"],"component":null}}"#,
+        Digest::of(CONTENT)
+    )
+}
+
+fn config_blob(config: &str) -> String {
+    format!("/v2/test/adapter/blobs/{}", Digest::of(config.as_bytes()))
+}
+
+fn routed_manifest(config: &str) -> Reply {
+    let manifest = serde_json::json!({
+        "schemaVersion": 2,
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "config": {
+            "mediaType": "application/vnd.wasm.config.v0+json",
+            "digest": Digest::of(config.as_bytes()).to_string(),
+            "size": config.len(),
+        },
+        "layers": [{
+            "mediaType": "application/wasm",
+            "digest": Digest::of(CONTENT).to_string(),
+            "size": CONTENT.len(),
+        }],
+    });
+    reply(
+        StatusCode::OK,
+        &[("content-type", "application/vnd.oci.image.manifest.v1+json")],
+        manifest.to_string(),
+    )
+}
+
 fn metadata(document: &serde_json::Value) -> Reply {
     reply(StatusCode::OK, &[("content-type", "application/json")], document.to_string())
 }
@@ -577,6 +617,78 @@ fn bearer(exchange: Exchange) -> Exchange {
         authorization: Some("Bearer t0ken".to_owned()),
         ..exchange
     }
+}
+
+// An endless response is refused at the size limit, before anything is
+// stored: the package from a routed registry, the package from a registry
+// the load names, and that registry's metadata. Without the cap the body
+// never ends, so the test bounds its own wait.
+#[tokio::test]
+async fn endless_response() {
+    // above the manifest and the wasm config, so only the endless body crosses it
+    const LIMIT: usize = 2048;
+    const WAIT: Duration = Duration::from_secs(5);
+
+    let store = TempDir::new().expect("store dir");
+    let loopback = Loopback::serve().await;
+    let named = loopback.name();
+
+    let routed =
+        Config::from_toml(&format!("default_registry = \"{named}\"\n\n{}", loopback.toml()))
+            .expect("the loopback's settings parse");
+    let acquirer = RegistryClient::new(routed, FsStore::open(store.path())).max_bytes(LIMIT);
+    let config = wasm_config();
+    // wasm-pkg-client probes `/v2/` before each request when the registry
+    // sends no authentication challenge, and reads the config blob itself
+    loopback.script([
+        Exchange::new(NAME, METADATA, not_found()),
+        Exchange::new(NAME, "/v2/", reply(StatusCode::OK, &[], "")),
+        Exchange::new(NAME, "/v2/", reply(StatusCode::OK, &[], "")),
+        Exchange::new(NAME, MANIFEST, routed_manifest(&config)),
+        Exchange::new(NAME, "/v2/", reply(StatusCode::OK, &[], "")),
+        Exchange::new(NAME, config_blob(&config), reply(StatusCode::OK, &[], config)),
+        Exchange::new(NAME, "/v2/", reply(StatusCode::OK, &[], "")),
+        Exchange::new(NAME, layer(""), endless()),
+    ]);
+    let error = tokio::time::timeout(WAIT, acquirer.acquire(PACKAGE, None, &Grants::all()))
+        .await
+        .expect("the routed fetch ends")
+        .expect_err("an endless package is refused");
+    assert!(
+        matches!(&error, AcquireError::Invalid(detail) if detail.contains("byte limit")),
+        "routed package: {error:?}"
+    );
+    loopback.finish();
+
+    let config = Config::from_toml(&loopback.toml()).expect("the loopback's settings parse");
+    let acquirer = RegistryClient::new(config, FsStore::open(store.path())).max_bytes(LIMIT);
+    loopback.script([
+        Exchange::new(NAME, METADATA, not_found()),
+        Exchange::new(NAME, MANIFEST, manifest(CONTENT)),
+        Exchange::new(NAME, layer(""), endless()),
+    ]);
+    let error = tokio::time::timeout(WAIT, acquirer.acquire(PACKAGE, Some(&named), &Grants::all()))
+        .await
+        .expect("the named fetch ends")
+        .expect_err("an endless package is refused");
+    assert!(
+        matches!(&error, AcquireError::Invalid(detail) if detail.contains("byte limit")),
+        "named package: {error:?}"
+    );
+    loopback.finish();
+
+    loopback.script([Exchange::new(NAME, METADATA, endless())]);
+    let error = tokio::time::timeout(WAIT, acquirer.acquire(PACKAGE, Some(&named), &Grants::all()))
+        .await
+        .expect("the metadata fetch ends")
+        .expect_err("endless metadata is refused");
+    assert!(
+        matches!(&error, AcquireError::Invalid(detail) if detail.contains("byte limit")),
+        "named metadata: {error:?}"
+    );
+    loopback.finish();
+
+    assert!(!store.path().join(STORED).exists(), "nothing was written");
 }
 
 #[tokio::test]

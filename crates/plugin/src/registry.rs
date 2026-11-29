@@ -10,7 +10,7 @@ use std::io;
 use anyhow::{Context as _, Result};
 use futures::future::BoxFuture;
 use futures::{FutureExt as _, TryStreamExt as _};
-use omnia_core::{AcquireError, Digest, Grants};
+use omnia_core::{AcquireError, Digest, Grants, PACKAGE_MAX_BYTES};
 use wasm_pkg_client::{Client, Config, ContentStream, PackageRef, Registry, RegistryMapping};
 use wasmtime::Engine;
 
@@ -51,10 +51,16 @@ use crate::store::{NoStore, PackageStore, Reference};
 /// nowhere, so nothing a caller names becomes what a later acquisition of
 /// the reference is served.
 ///
+/// A response larger than [`max_bytes`](Self::max_bytes) fails the fetch as
+/// [`AcquireError::Invalid`] while it is read. The default is 256 `MiB`. A
+/// registry the deployment routes to is capped on the package. One a load
+/// names is capped on every response.
+///
 /// [wasm-pkg-client]: https://github.com/bytecodealliance/wasm-pkg-tools
 pub struct RegistryClient<S = NoStore> {
     config: Config,
     store: S,
+    max_bytes: usize,
 }
 
 impl<S: PackageStore> RegistryClient<S> {
@@ -66,7 +72,22 @@ impl<S: PackageStore> RegistryClient<S> {
     /// are consulted.
     #[must_use]
     pub const fn new(config: Config, store: S) -> Self {
-        Self { config, store }
+        Self {
+            config,
+            store,
+            max_bytes: PACKAGE_MAX_BYTES,
+        }
+    }
+
+    /// Cap each response this client reads at `max_bytes`.
+    ///
+    /// [`new`](Self::new) and [`from_toml`](Self::from_toml) start at 256 `MiB`.
+    /// A response past the cap fails as [`AcquireError::Invalid`] while it
+    /// streams, and nothing is written to the store.
+    #[must_use]
+    pub const fn max_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_bytes = max_bytes;
+        self
     }
 
     /// An acquirer routing through a deployment's `registries` TOML; `None`
@@ -185,7 +206,7 @@ impl<S: PackageStore> RegistryClient<S> {
     ) -> Result<Vec<u8>, AcquireError> {
         let (bytes, expected) = match origin {
             Origin::Named(registry) if !self.serves_locally(registry) => {
-                Named::new(&self.config, registry, grants)?.fetch(reference).await?
+                Named::new(&self.config, registry, grants, self.max_bytes)?.fetch(reference).await?
             }
             Origin::Routed(registry) | Origin::Named(registry) => {
                 self.pull(reference, registry).await?
@@ -227,9 +248,18 @@ impl<S: PackageStore> RegistryClient<S> {
         let content = client.stream_content(package, &release).await.map_err(|error| {
             AcquireError::Unavailable(format!("fetching `{reference}`: {error}"))
         })?;
-        let bytes = collect(content).await.map_err(|error| {
-            AcquireError::Unavailable(format!("reading `{reference}`: {error}"))
-        })?;
+        let bytes = match collect(content, self.max_bytes).await {
+            Ok(bytes) => bytes,
+            Err(StreamError::TooLarge) => {
+                return Err(AcquireError::Invalid(over_limit(
+                    &format!("package `{reference}`"),
+                    self.max_bytes,
+                )));
+            }
+            Err(StreamError::Read(error)) => {
+                return Err(AcquireError::Unavailable(format!("reading `{reference}`: {error}")));
+            }
+        };
         Ok((bytes, expected))
     }
 
@@ -305,10 +335,22 @@ fn is_not_found(error: &anyhow::Error) -> bool {
     })
 }
 
-async fn collect(mut stream: ContentStream) -> Result<Vec<u8>, wasm_pkg_client::Error> {
+enum StreamError {
+    Read(wasm_pkg_client::Error),
+    TooLarge,
+}
+
+async fn collect(mut stream: ContentStream, max_bytes: usize) -> Result<Vec<u8>, StreamError> {
     let mut bytes = Vec::new();
-    while let Some(chunk) = stream.try_next().await? {
+    while let Some(chunk) = stream.try_next().await.map_err(StreamError::Read)? {
+        if bytes.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(StreamError::TooLarge);
+        }
         bytes.extend_from_slice(&chunk);
     }
     Ok(bytes)
+}
+
+fn over_limit(what: &str, max_bytes: usize) -> String {
+    format!("{what} exceeds the {max_bytes} byte limit on a package response")
 }

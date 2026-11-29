@@ -7,11 +7,13 @@
 
 use std::collections::VecDeque;
 use std::convert::Infallible;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 
 use bytes::Bytes;
-use http_body_util::Full;
-use hyper::body::Incoming;
+use http_body_util::{Either, Full};
+use hyper::body::{Body, Frame, Incoming};
 use hyper::header::{AUTHORIZATION, HOST, HeaderName};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -30,7 +32,21 @@ pub const ADDRESS: &str = "127.0.0.1";
 const MANIFEST_MEDIA_TYPE: &str = "application/vnd.oci.image.manifest.v1+json";
 
 /// A reply the registry gives.
-pub type Reply = Response<Full<Bytes>>;
+pub type Reply = Response<Either<Full<Bytes>, Endless>>;
+
+/// A response body that never ends.
+pub struct Endless;
+
+impl Body for Endless {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        self: Pin<&mut Self>, _cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+        Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(&[b'x'; 32])))))
+    }
+}
 
 /// A loopback registry, reached by [`NAME`] or [`ADDRESS`] on one port.
 #[derive(Clone)]
@@ -169,7 +185,13 @@ pub fn reply(status: StatusCode, headers: &[(&str, &str)], body: impl Into<Bytes
     for (name, value) in headers {
         reply = reply.header(*name, *value);
     }
-    reply.body(Full::new(body.into())).expect("a well-formed reply")
+    reply.body(framed(body, false)).expect("a well-formed reply")
+}
+
+// both bodies: this module is compiled into every suite, and a body only one
+// suite constructed would be dead in the others
+pub fn framed(body: impl Into<Bytes>, endless: bool) -> Either<Full<Bytes>, Endless> {
+    if endless { Either::Right(Endless) } else { Either::Left(Full::new(body.into())) }
 }
 
 /// A `404`, as from a registry that serves no wasm-pkg metadata.

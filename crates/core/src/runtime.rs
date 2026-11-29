@@ -235,6 +235,12 @@ impl<B: Backends> Runtime<B> {
     /// [`admit_bytes`](Self::admit_bytes) does that under the caller's
     /// [`Policy`].
     ///
+    /// Getting a package is capped at
+    /// [`package_timeout`](crate::RuntimeOptions::package_timeout). Past the
+    /// cap the load fails as [`GuestError::Unavailable`]. The cap covers the
+    /// package store and the registry, including a [`RegistrySource`] an
+    /// embedder supplies, and not the compile that follows.
+    ///
     /// # Errors
     ///
     /// - [`GuestError::NotFound`] when no file is at the path, or nothing
@@ -245,25 +251,29 @@ impl<B: Backends> Runtime<B> {
     /// - [`GuestError::Unsupported`] when the runtime has no registry client
     ///   to fetch a package, or its client cannot serve the request.
     /// - [`GuestError::Unavailable`] when the file, the store, or the
-    ///   registry did not produce the bytes.
+    ///   registry did not produce the bytes, or getting the package outlasted
+    ///   its [`package_timeout`](crate::RuntimeOptions::package_timeout).
     pub async fn acquire(
         &self, spec: &SourceSpec, endpoint: Option<&str>, grants: &Grants,
     ) -> Result<Vec<u8>, GuestError> {
         match spec {
             SourceSpec::Package(package) => {
+                let limit = self.options().package_timeout;
                 let Some(packages) = &self.inner.packages else {
                     return Err(GuestError::Unsupported(format!(
                         "package `{package}` cannot be fetched: this runtime has no registry \
                          client; build omnia with the `loader` feature"
                     )));
                 };
-                packages.acquire(package, endpoint, grants).await.map_err(|error| match error {
-                    AcquireError::NotFound(reason) => GuestError::NotFound(reason),
-                    AcquireError::Denied(reason) => GuestError::Denied(reason),
-                    AcquireError::Invalid(reason) => GuestError::Invalid(reason),
-                    AcquireError::Unsupported(reason) => GuestError::Unsupported(reason),
-                    AcquireError::Unavailable(reason) => GuestError::Unavailable(reason),
-                })
+                match tokio::time::timeout(limit, packages.acquire(package, endpoint, grants)).await
+                {
+                    Ok(Ok(bytes)) => Ok(bytes),
+                    Ok(Err(error)) => Err(guest_error(error)),
+                    Err(_elapsed) => Err(GuestError::Unavailable(format!(
+                        "fetching package `{package}` timed out after {}ms",
+                        limit.as_millis()
+                    ))),
+                }
             }
             SourceSpec::Path(path) => tokio::fs::read(path).await.map_err(|error| {
                 let reason = format!("reading `{}`: {error}", path.display());
@@ -830,6 +840,16 @@ pub enum Policy<'a> {
         /// What of the deployment the admitted guest reaches.
         grants: &'a Grants,
     },
+}
+
+fn guest_error(error: AcquireError) -> GuestError {
+    match error {
+        AcquireError::NotFound(reason) => GuestError::NotFound(reason),
+        AcquireError::Denied(reason) => GuestError::Denied(reason),
+        AcquireError::Invalid(reason) => GuestError::Invalid(reason),
+        AcquireError::Unsupported(reason) => GuestError::Unsupported(reason),
+        AcquireError::Unavailable(reason) => GuestError::Unavailable(reason),
+    }
 }
 
 /// Why the runtime could not produce the guest an identity names, from
