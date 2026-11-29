@@ -21,16 +21,5 @@ async fn scenario() {
     let host = admin::create_container(HOST.to_owned()).await.expect("create the host's container");
     host.write("raw", b"raw").await.expect("write the host's object");
 
-    futures::join!(
-        blob::objects(SCOPE),
-        blob::absent(SCOPE),
-        blob::attributes(SCOPE),
-        blob::delete_absent(SCOPE),
-        blob::uncreated(SCOPE),
-        blob::containers(SCOPE),
-        blob::range(SCOPE),
-        blob::listing(SCOPE),
-        blob::copy_rename(SCOPE),
-        blob::clear(SCOPE),
-    );
+    blob::all(SCOPE).await;
 }

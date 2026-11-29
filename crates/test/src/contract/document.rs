@@ -27,6 +27,23 @@ const OPTIONAL: &str = "optionalquery";
 // a cursor still running after this many pages never ends
 const MAX_PAGES: usize = 32;
 
+/// Runs every row of this module at once.
+///
+/// [This module](crate::contract::document) says what a deployment must provide.
+///
+/// # Panics
+///
+/// Panics when the backend breaks a row's rule.
+pub async fn all() {
+    futures::join!(
+        insert_exists(),
+        portable_query(),
+        filter_limits(),
+        optional_query(),
+        undeclared()
+    );
+}
+
 /// [`insert`](Collection::insert) on an id already stored returns [`Exists`]
 /// and leaves the stored document unchanged.
 ///

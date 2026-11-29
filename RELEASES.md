@@ -4,6 +4,7 @@ Unreleased
 
 ### Added
 
+- `omnia_test::contract::state::all`, `sql::all`, `document::all`, `blob::all`, `vault::all`, and `identity::all`, each of which runs every row of its module at once. A guest program calls its module's runner, so a row added to the module runs without an edit to the program ([#499](https://github.com/augentic/omnia/issues/499)).
 - `omnia_test::contract::vault` and `omnia_test::contract::identity`, the secrets and access-token rows. `state::ttl_rounds_up`, `sql::undeclared`, and `document::undeclared` check a TTL that rounds up, an undeclared database, and an undeclared collection ([#500](https://github.com/augentic/omnia/issues/500)).
 - A `hosts:` row of `runtime!` may be a `match`, so a runtime that compiles in several backends for one interface connects the one its own code chooses when it starts. Only the arm taken connects. An arm may carry `#[cfg]` and an `if` guard. Rows whose `match` is written identically share one connection ([#436](https://github.com/augentic/omnia/issues/436)).
 - `PACKAGE_TIMEOUT_MS` and `RuntimeOptions::package_timeout`, the wall-clock cap on getting a package from the store or a registry. It defaults to 30 seconds, as `GUEST_TIMEOUT_MS` does. Past it, the load fails as `unavailable`. `PACKAGE_MAX_BYTES` and `RuntimeOptions::package_max_bytes`, the largest response a fetch reads. It defaults to 256 MiB, as `MAX_MEMORY_BYTES` does. A larger response fails the load as `invalid` while it streams ([#495](https://github.com/augentic/omnia/issues/495)).

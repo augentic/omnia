@@ -20,26 +20,7 @@ async fn scenario() {
     leave(&bucket, "host.persist", b"kept", Lifetime::Forever).await;
     leave(&bucket, "host.expiring", b"gone", Duration::from_millis(100).into()).await;
 
-    futures::join!(
-        state::persist(&bucket, wait),
-        state::set_ttl(&bucket, wait),
-        state::zero_ttl(&bucket),
-        state::ttl_rounds_up(&bucket, wait),
-        state::create_ttl(&bucket, wait),
-        state::update_ttl(&bucket, wait),
-        state::swap_expiring(&bucket),
-        state::conflict(&bucket),
-        state::revision(&bucket),
-        state::counter(&bucket),
-        state::named(&bucket),
-        state::undeclared(),
-        state::delete_absent(&bucket),
-        state::portable_key(&bucket),
-        state::json(&bucket),
-        state::json_revision(&bucket),
-        state::update_json(&bucket),
-        state::malformed_json(&bucket),
-    );
+    state::all(&bucket, wait).await;
 }
 
 async fn leave(bucket: &Bucket, key: &str, value: &[u8], lifetime: Lifetime) {

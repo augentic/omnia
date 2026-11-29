@@ -38,6 +38,37 @@ const PAST_SECOND: Duration = Duration::from_millis(1_100);
 // every kind of character a portable key may hold
 const PORTABLE: &str = "Portable-key_09.end";
 
+/// Runs every row of this module at once.
+///
+/// The rows share one bucket and one `wait`.
+/// [This module](crate::contract::state) says what a deployment must provide.
+///
+/// # Panics
+///
+/// Panics when the backend breaks a row's rule.
+pub async fn all(bucket: &Bucket, wait: impl AsyncFn(Duration) + Copy) {
+    futures::join!(
+        persist(bucket, wait),
+        set_ttl(bucket, wait),
+        zero_ttl(bucket),
+        ttl_rounds_up(bucket, wait),
+        create_ttl(bucket, wait),
+        update_ttl(bucket, wait),
+        swap_expiring(bucket),
+        conflict(bucket),
+        revision(bucket),
+        counter(bucket),
+        named(bucket),
+        undeclared(),
+        delete_absent(bucket),
+        portable_key(bucket),
+        json(bucket),
+        json_revision(bucket),
+        update_json(bucket),
+        malformed_json(bucket),
+    );
+}
+
 /// A value written [`Forever`](Lifetime::Forever) outlasts every TTL the
 /// rows use.
 ///

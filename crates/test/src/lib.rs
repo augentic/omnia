@@ -31,5 +31,11 @@ cfg_select! {
 
         pub use script::{Exchange, Script, Seen, SeenFormat, SeenWorker};
     }
-    _ => {}
+    _ => {
+        // Name `futures` so a wasm build of `host` alone does not report it
+        // unused. The native host is what enables it, and on wasm only the
+        // contract rows call it.
+        #[cfg(all(feature = "host", not(feature = "contract")))]
+        use futures as _;
+    }
 }
