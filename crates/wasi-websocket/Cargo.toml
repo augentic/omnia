@@ -37,3 +37,4 @@ omnia-test = { path = "../test", default-features = false, features = ["host"] }
 omnia-wasi-otel = { path = "../wasi-otel" }
 test-programs.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
+tracing-subscriber.workspace = true

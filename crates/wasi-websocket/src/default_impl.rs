@@ -2,14 +2,16 @@
 //!
 //! This implementation runs a real tungstenite WebSocket server that external
 //! clients can connect to. Each connection gets a random id, and each message
-//! a client sends reaches the guest handler as an event in its frame type. The
-//! guest sends to one connection or to every open one, closes a connection,
-//! and checks whether one is open.
+//! a client sends reaches the guest handler as an event in its frame type.
+//! The event's route is the path the client connected on, its segments joined
+//! by dots, or none when the client connected at `/`. The guest sends to one
+//! connection or to every open one, closes a connection, and checks whether
+//! one is open.
 //!
 //! For production use, use a backend with proper WebSocket connection
 //! management and authentication.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context as _, Result, anyhow};
 use dashmap::DashMap;
@@ -21,10 +23,13 @@ use omnia_core::{Connect, FutureResult};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast::{self, Sender};
 use tokio_stream::wrappers::BroadcastStream;
+use tokio_tungstenite::tungstenite::handshake::server::{
+    Callback, ErrorResponse, Request, Response,
+};
 use tokio_tungstenite::tungstenite::protocol::CloseFrame as WsCloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
-use tokio_tungstenite::{WebSocketStream, accept_async};
+use tokio_tungstenite::{WebSocketStream, accept_hdr_async};
 use tracing::instrument;
 
 use crate::resource::{CloseFrame, Endpoint, Event, Events, Frame};
@@ -102,16 +107,24 @@ impl WebSocketDefault {
             tracing::info!("new connection from: {sender_addr}");
 
             let server = self.clone();
+            let route = Arc::new(Mutex::new(None));
+            let callback = HandshakeRoute(Arc::clone(&route));
             tokio::spawn(async move {
-                match accept_async(stream).await {
-                    Ok(ws_stream) => server.handle_socket(ws_stream, sender_addr.to_string()).await,
+                let accepted = accept_hdr_async(stream, callback).await;
+                match accepted {
+                    Ok(ws_stream) => {
+                        let route = route.lock().expect("handshake route").take();
+                        server.handle_socket(ws_stream, sender_addr.to_string(), route).await;
+                    }
                     Err(e) => tracing::error!("handshake failed for {sender_addr}: {e}"),
                 }
             });
         }
     }
 
-    async fn handle_socket(&self, ws_stream: WebSocketStream<TcpStream>, peer: String) {
+    async fn handle_socket(
+        &self, ws_stream: WebSocketStream<TcpStream>, peer: String, route: Option<String>,
+    ) {
         let connection = match connection_id() {
             Ok(connection) => connection,
             Err(e) => {
@@ -132,10 +145,15 @@ impl WebSocketDefault {
         let inbound = incoming.try_for_each(|msg| {
             match msg {
                 Message::Text(text) => {
-                    self.send_to_guest(&connection, Frame::Text, text.as_bytes().to_vec());
+                    self.send_to_guest(
+                        &connection,
+                        Frame::Text,
+                        text.as_bytes().to_vec(),
+                        route.as_deref(),
+                    );
                 }
                 Message::Binary(data) => {
-                    self.send_to_guest(&connection, Frame::Binary, data.to_vec());
+                    self.send_to_guest(&connection, Frame::Binary, data.to_vec(), route.as_deref());
                 }
                 Message::Close(_) => {
                     tracing::info!("connection {connection} sent a close frame");
@@ -163,12 +181,12 @@ impl WebSocketDefault {
         Ok(())
     }
 
-    fn send_to_guest(&self, connection: &str, frame: Frame, data: Vec<u8>) {
+    fn send_to_guest(&self, connection: &str, frame: Frame, data: Vec<u8>, route: Option<&str>) {
         let event = Event {
             socket_addr: Some(connection.to_owned()),
             data,
             frame,
-            route: None,
+            route: route.map(str::to_owned),
         };
         if let Err(e) = self.event_tx.send(event) {
             tracing::warn!("issue sending WebSocket event: {e}");
@@ -303,6 +321,30 @@ fn ws_message(event: Event) -> Result<Message> {
             Ok(Message::text(text))
         }
     }
+}
+
+// the handshake consumes its callback, so the route is shared out of it
+struct HandshakeRoute(Arc<Mutex<Option<String>>>);
+
+impl Callback for HandshakeRoute {
+    fn on_request(
+        self, request: &Request, response: Response,
+    ) -> std::result::Result<Response, ErrorResponse> {
+        *self.0.lock().expect("handshake route") = route_of(request.uri().path());
+        Ok(response)
+    }
+}
+
+// segments as the client sent them: no query string, no empty segment, no decoding
+fn route_of(path: &str) -> Option<String> {
+    let mut route = String::new();
+    for segment in path.split('/').filter(|segment| !segment.is_empty()) {
+        if !route.is_empty() {
+            route.push('.');
+        }
+        route.push_str(segment);
+    }
+    (!route.is_empty()).then_some(route)
 }
 
 // 128 random bits, so no two connections share an id, even across restarts

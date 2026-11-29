@@ -30,7 +30,7 @@ over one `Endpoint` per backend.
 
 ## Backend
 
-- **Default**: A `tokio-tungstenite` server that external clients connect to. It serves every call, and mints each connection a random id.
+- **Default**: A `tokio-tungstenite` server that external clients connect to. It serves every call, and mints each connection a random id. Each message's route is the path its client connected on: the path's segments joined by dots, leaving out the query string and any empty segment, with each segment as the client sent it. A client at `/` reaches only a deployment without routes.
 
 ## Usage
 

@@ -32,6 +32,11 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
+use tracing::field::{Field, Visit};
+use tracing::subscriber::DefaultGuard;
+use tracing::{Event as TracingEvent, Level, Subscriber};
+use tracing_subscriber::Registry;
+use tracing_subscriber::layer::{Context as LayerContext, Layer, SubscriberExt as _};
 
 // Every guest program in `crates/test-programs` must have a matching test
 // here; a new program without one fails to compile.
@@ -79,8 +84,9 @@ async fn serve() -> (WebSocketDefault, SocketAddr, Events) {
     (server, addr, events)
 }
 
-async fn connect(addr: SocketAddr) -> Peer {
-    let (peer, _response) = connect_async(format!("ws://{addr}")).await.expect("peer connects");
+async fn connect(addr: SocketAddr, path: &str) -> Peer {
+    let (peer, _response) =
+        connect_async(format!("ws://{addr}{path}")).await.expect("peer connects");
     peer
 }
 
@@ -132,7 +138,7 @@ async fn websocket_handler_echo() {
     assert_eq!(metrics.count("processing_errors"), 1);
 
     // the guest's own refusal comes back as the handler's error
-    let mut first = connect(addr).await;
+    let mut first = connect(addr, "/").await;
     first.send(Message::text("")).await.expect("first sends");
     let refused = handler.handle(next(&mut events).await).await.expect_err("refused");
     assert!(format!("{refused:#}").contains("an empty message"), "{refused:#}");
@@ -145,7 +151,7 @@ async fn websocket_handler_echo() {
     assert_eq!(receive(&mut first).await, Message::text("ping"));
 
     // bytes reach their sender, and every other open connection, as bytes
-    let mut second = connect(addr).await;
+    let mut second = connect(addr, "/").await;
     second.send(Message::binary(vec![1, 2])).await.expect("second sends");
     let bytes = next(&mut events).await;
     assert_ne!(bytes.socket_addr, ping.socket_addr, "each connection has its own id");
@@ -182,7 +188,7 @@ async fn full_gate() {
         .expect("websocket routes consistent")
         .expect("the guest exports the websocket handler");
 
-    let mut peer = connect(addr).await;
+    let mut peer = connect(addr, "/").await;
     peer.send(Message::text("ping")).await.expect("the peer sends");
     let ping = next(&mut events).await;
 
@@ -225,7 +231,7 @@ async fn stop_in_flight() {
         .await
         .expect("runtime boots");
     let built = runtime.stores_built();
-    let mut peer = connect(addr).await;
+    let mut peer = connect(addr, "/").await;
 
     let stop = async {
         peer.send(Message::text("slow")).await.expect("the peer sends");
@@ -311,7 +317,7 @@ async fn events_end() {
         .await
         .expect("runtime boots");
     let built = runtime.stores_built();
-    let mut peer = connect(addr).await;
+    let mut peer = connect(addr, "/").await;
 
     let cut = async {
         peer.send(Message::text("slow")).await.expect("the peer sends");
@@ -382,11 +388,9 @@ async fn websocket_deadline_echo() {
         .expect("websocket routes consistent")
         .expect("a guest takes the websocket route");
 
-    // the default backend sets no route, so the test names the guest's
-    let mut peer = connect(addr).await;
+    let mut peer = connect(addr, "/deadline").await;
     peer.send(Message::text("deadline")).await.expect("the peer sends");
-    let mut event = next(&mut events).await;
-    event.route = Some("deadline".to_owned());
+    let event = next(&mut events).await;
 
     let earliest = epoch_millis(SystemTime::now() + LOAD + GUEST_TIMEOUT);
     handler.handle(event).await.expect("handled");
@@ -402,6 +406,122 @@ async fn websocket_deadline_echo() {
     runtime.shutdown();
 }
 
+// records the `route` of each warning `omnia_wasi_websocket::server` logs on
+// the test's thread, for as long as the guard lives
+#[derive(Clone, Default)]
+struct Warnings(Arc<Mutex<Vec<Option<String>>>>);
+
+impl Warnings {
+    fn install() -> (Self, DefaultGuard) {
+        let warnings = Self::default();
+        let guard = tracing::subscriber::set_default(Registry::default().with(warnings.clone()));
+        (warnings, guard)
+    }
+
+    fn routes(&self) -> Vec<Option<String>> {
+        self.0.lock().expect("warnings recorded").clone()
+    }
+}
+
+impl<S: Subscriber> Layer<S> for Warnings {
+    fn on_event(&self, event: &TracingEvent<'_>, _: LayerContext<'_, S>) {
+        struct Route(Option<String>);
+
+        impl Visit for Route {
+            fn record_str(&mut self, field: &Field, value: &str) {
+                if field.name() == "route" {
+                    self.0 = Some(value.to_owned());
+                }
+            }
+
+            fn record_debug(&mut self, _: &Field, _: &dyn std::fmt::Debug) {}
+        }
+
+        let metadata = event.metadata();
+        if *metadata.level() != Level::WARN
+            || !metadata.target().starts_with("omnia_wasi_websocket::server")
+        {
+            return;
+        }
+        let mut route = Route(None);
+        event.record(&mut route);
+        self.0.lock().expect("warnings recorded").push(route.0);
+    }
+}
+
+#[tokio::test]
+async fn websocket_route_echo() {
+    let rooms = std::fs::read(test_programs::WEBSOCKET_ROUTE_ECHO).expect("route echo bytes");
+    let clock = std::fs::read(test_programs::WEBSOCKET_DEADLINE_ECHO).expect("deadline echo bytes");
+    let (server, addr, mut events) = serve().await;
+    let runtime = Deployment::new()
+        .entry(GuestEntry::new("rooms", rooms).route_websocket("rooms.*"))
+        .entry(GuestEntry::new("clock", clock).route_websocket("clock"))
+        .boot(Backends::new(server), |deployment| {
+            deployment.host::<WasiWebSocket>()?;
+            deployment.host::<WasiOtel>()?;
+            Ok(())
+        })
+        .await
+        .expect("runtime boots");
+    let handler = WebSocketHandler::new(&runtime)
+        .expect("websocket routes consistent")
+        .expect("a guest takes a websocket route");
+
+    let mut general = connect(addr, "/rooms/general").await;
+    general.send(Message::text("ping")).await.expect("the peer sends");
+    let general_event = next(&mut events).await;
+    assert_eq!(general_event.route.as_deref(), Some("rooms.general"));
+    handler.handle(general_event).await.expect("handled");
+    assert_eq!(receive(&mut general).await, Message::text("rooms.general"));
+
+    let mut lobby = connect(addr, "/rooms/lobby/?since=1").await;
+    lobby.send(Message::text("ping")).await.expect("the peer sends");
+    let lobby_event = next(&mut events).await;
+    assert_eq!(lobby_event.route.as_deref(), Some("rooms.lobby"));
+    handler.handle(lobby_event).await.expect("handled");
+    assert_eq!(receive(&mut lobby).await, Message::text("rooms.lobby"));
+
+    let mut clock = connect(addr, "/clock").await;
+    clock.send(Message::text("ping")).await.expect("the peer sends");
+    handler.handle(next(&mut events).await).await.expect("handled");
+    let Message::Text(deadline) = receive(&mut clock).await else {
+        panic!("the deadline reaches the peer as text");
+    };
+    let deadline: u64 = deadline.parse().expect("milliseconds since the epoch");
+    assert!(deadline > 1_000_000_000_000, "{deadline}");
+
+    let mut elsewhere = connect(addr, "/elsewhere").await;
+    elsewhere.send(Message::text("ping")).await.expect("the peer sends");
+    let missed = next(&mut events).await;
+    assert_eq!(missed.route.as_deref(), Some("elsewhere"));
+    let mut root = connect(addr, "/").await;
+    root.send(Message::text("ping")).await.expect("the peer sends");
+    let bare = next(&mut events).await;
+    assert_eq!(bare.route, None);
+
+    // both misses are decided before they wait, on the thread that records
+    let (warnings, _guard) = Warnings::install();
+    handler
+        .handle(missed)
+        .now_or_never()
+        .expect("a miss is decided before it waits")
+        .expect("dropped");
+    handler
+        .handle(bare)
+        .now_or_never()
+        .expect("a miss is decided before it waits")
+        .expect("dropped");
+    assert_eq!(warnings.routes(), [Some("elsewhere".to_owned())]);
+
+    quiet(&mut general).await;
+    quiet(&mut lobby).await;
+    quiet(&mut clock).await;
+    quiet(&mut elsewhere).await;
+    quiet(&mut root).await;
+    runtime.shutdown();
+}
+
 fn epoch_millis(instant: SystemTime) -> u64 {
     let since_epoch = instant.duration_since(UNIX_EPOCH).expect("after the epoch");
     u64::try_from(since_epoch.as_millis()).expect("fits in u64 milliseconds")
@@ -412,10 +532,10 @@ async fn websocket_close() {
     let (server, addr, mut events) = serve().await;
 
     // each peer speaks first, so the test learns its connection's id
-    let mut first = connect(addr).await;
+    let mut first = connect(addr, "/").await;
     first.send(Message::text("hello")).await.expect("the first peer sends");
     let one = next(&mut events).await.socket_addr.expect("the event names its connection");
-    let mut second = connect(addr).await;
+    let mut second = connect(addr, "/").await;
     second.send(Message::text("hello")).await.expect("the second peer sends");
     let two = next(&mut events).await.socket_addr.expect("the event names its connection");
 

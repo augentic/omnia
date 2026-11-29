@@ -83,8 +83,7 @@ pub struct Event {
     pub frame: Frame,
     /// The route key used to select a guest, when the event carries one.
     ///
-    /// `None` fans the event into the trigger's catch-all guest (the sole
-    /// websocket exporter), preserving single-guest behaviour.
+    /// An event without a route reaches only a catch-all guest.
     pub route: Option<String>,
 }
 
