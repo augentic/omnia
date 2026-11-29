@@ -42,10 +42,18 @@ enum Command {
         #[arg(value_parser = |guest: &str| path::absolute(guest))]
         guest: PathBuf,
     },
-    /// Fail if a release the registry holds differs from the tree.
-    Verify,
+    /// Fail if a published release differs from the tree, or a new version is not additive over its series.
+    Verify {
+        /// Wasm-pkg config that routes each namespace. Relative to the workspace root.
+        #[arg(long, default_value = ".wkg-config.toml")]
+        config: PathBuf,
+    },
     /// Verify, then publish every release the registry lacks.
-    Publish,
+    Publish {
+        /// Wasm-pkg config that routes each namespace. Relative to the workspace root.
+        #[arg(long, default_value = ".wkg-config.toml")]
+        config: PathBuf,
+    },
 }
 
 #[expect(clippy::print_stderr, reason = "the failure a maintainer acts on")]
@@ -70,8 +78,8 @@ fn run(command: Command) -> Result<()> {
         Command::Sync => sync(&workspace),
         Command::Bindgen => Sdk::new(&workspace, &workspace.packages()?, true)?.bindings()?.write(),
         Command::Check { guest } => check(&workspace, &guest),
-        Command::Verify => verify(&workspace, &Registry::open()?).map(drop),
-        Command::Publish => publish(&workspace, &Registry::open()?),
+        Command::Verify { config } => verify(&workspace, &Registry::open(&config)?).map(drop),
+        Command::Publish { config } => publish(&workspace, &Registry::open(&config)?),
     }
 }
 
@@ -135,11 +143,33 @@ fn verify(workspace: &Workspace, registry: &Registry) -> Result<Vec<Release>> {
     for release in &releases {
         println!("{release}");
     }
+    let problems = refusals(&releases);
     ensure!(
-        !releases.iter().any(|release| matches!(release.state, State::Differs { .. })),
-        "a published release differs from the tree: give each package that differs a new version"
+        problems.is_empty(),
+        "a published release differs from the tree, or a new version is not additive over its \
+         series:\n{}",
+        problems.join("\n")
     );
     Ok(releases)
+}
+
+// each release `verify` refuses, one line, naming the package
+fn refusals(releases: &[Release]) -> Vec<String> {
+    let mut problems = Vec::new();
+    for release in releases {
+        match &release.state {
+            State::Differs { .. } => {
+                problems.push(format!("{release}: give the package a new version"));
+            }
+            State::Breaks { published, .. } => problems.push(format!(
+                "{} is not additive over {}",
+                release.package,
+                published.join(", ")
+            )),
+            State::Absent | State::Same => {}
+        }
+    }
+    problems
 }
 
 #[expect(clippy::print_stdout, reason = "each release it publishes")]
