@@ -15,6 +15,7 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -424,6 +425,91 @@ async fn slow_load() {
     let deadline = std::str::from_utf8(&reply.payload).expect("the deadline is text");
     let deadline: u64 = deadline.parse().expect("milliseconds since the epoch");
     assert!((earliest..=latest).contains(&deadline), "{deadline}");
+
+    runtime.shutdown();
+}
+
+const STALLED_PACKAGE: &str = "test:stalled@1.0.0";
+
+// a registry that records the one package it is asked for and never answers
+struct SilentRegistry {
+    asked: tokio::sync::mpsc::Sender<()>,
+}
+
+impl RegistrySource for SilentRegistry {
+    fn acquire<'a>(
+        &'a self, package: &'a str, endpoint: Option<&'a str>, grants: &'a Grants,
+    ) -> BoxFuture<'a, Result<Vec<u8>, AcquireError>> {
+        Box::pin(async move {
+            assert_eq!(package, STALLED_PACKAGE);
+            assert_eq!(endpoint, None, "a declared package names no registry of its own");
+            assert_eq!(*grants, Grants::all());
+            let _ = self.asked.try_send(());
+            std::future::pending().await
+        })
+    }
+}
+
+// One place, and a registry that never answers. The delivery fails as
+// unavailable within the package timeout, which is set low here, and a
+// delivery on another topic — sent once the stall holds the place, to a guest
+// already loaded — runs after it. Without the cap the first delivery never
+// ends, so the test bounds its own wait.
+#[tokio::test]
+async fn stalled_load() {
+    const LIMIT: Duration = Duration::from_millis(200);
+
+    let (asked_tx, mut asked_rx) = tokio::sync::mpsc::channel(1);
+    let done = Arc::new(AtomicBool::new(false));
+    let ready = precompiled(test_programs::MESSAGING_HANDLE_ERR).expect("the guest precompiles");
+    let runtime = Deployment::new()
+        .entry(GuestEntry::package(STALLED_PACKAGE).route_messaging("stalled"))
+        .entry(GuestEntry::new("ready", ready).route_messaging("ready"))
+        .options(RuntimeOptions {
+            messaging_max_in_flight: Some(1),
+            package_timeout: LIMIT,
+            ..RuntimeOptions::default()
+        })
+        .boot(Backends::defaults().await, |deployment| {
+            deployment.registry_source(SilentRegistry { asked: asked_tx });
+            deployment.host::<WasiMessaging>()?;
+            deployment.host::<WasiOtel>()?;
+            Ok(())
+        })
+        .await
+        .expect("runtime boots");
+    let handler = handler(&runtime);
+    assert_eq!(handler.max_in_flight().get(), 1);
+
+    let finished = Arc::clone(&done);
+    let started = Instant::now();
+    let stalled = async {
+        let outcome = handler.handle(order("stalled")).await;
+        finished.store(true, Ordering::SeqCst);
+        (outcome, started.elapsed())
+    };
+    let ready = async {
+        asked_rx.recv().await.expect("the stall was asked");
+        let outcome = handler.handle(order("ready")).await;
+        assert!(done.load(Ordering::SeqCst), "the loaded guest runs after the stall ends");
+        outcome
+    };
+    let (stalled, ready) = Box::pin(tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(stalled, ready)
+    }))
+    .await
+    .expect("the stall ends and the other topic runs");
+
+    let (outcome, elapsed) = stalled;
+    assert!(
+        matches!(&outcome, Err(HandleError::Unavailable(reason)) if reason.contains("timed out")),
+        "unexpected outcome: {outcome:?}"
+    );
+    assert!(elapsed < LIMIT + Duration::from_secs(1), "ended after {elapsed:?}");
+    assert!(
+        matches!(&ready, Err(HandleError::Released { reason, .. }) if reason.contains("ready")),
+        "the loaded guest handles the other topic: {ready:?}"
+    );
 
     runtime.shutdown();
 }
