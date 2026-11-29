@@ -2,9 +2,10 @@
 //! reaches the host's loopback origin, and the status, marker header, and
 //! body the origin answered arrive intact, with no `ETag` minted when caching
 //! is not requested. A JSON `POST` from the builder, under a bearer token and
-//! an API key set by hand, reaches the origin whole, and the origin's echo
-//! decodes back to what was sent. A reply that is not JSON fails as a bad
-//! gateway, and a timeout bounds a request whose head never comes.
+//! an API key set by hand, to a URL whose query carries a token, reaches the
+//! origin whole, and the origin's echo decodes back to what was sent. A reply
+//! that is not JSON fails as a bad gateway, and a timeout bounds a request
+//! whose head never comes.
 
 #![cfg(target_arch = "wasm32")]
 
@@ -34,7 +35,7 @@ async fn scenario() {
     assert_eq!(response.body().as_ref(), b"hello from origin");
 
     let order = json!({ "sku": "a-1", "quantity": 2, "coupon": "coupon-secret-marker" });
-    let echoed: Value = http::post(format!("{origin}/orders"))
+    let echoed: Value = http::post(format!("{origin}/orders?token=query-secret-marker"))
         .bearer("t0ken")
         .header("x-api-key", "key-secret-marker")
         .json(&order)

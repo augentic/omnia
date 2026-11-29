@@ -416,10 +416,10 @@ async fn http_builder() {
     assert_eq!(stalling.accepted(), 1);
 
     // both sides' logs were captured, the guest's at trace, and neither holds a
-    // credential or the echoed body
+    // credential, the token in the query, or the echoed body
     assert!(run.stderr.contains("sending request"), "the guest's logs: {}", run.stderr);
     assert!(run.logs.contains("wasi:cli/run exited"), "the host's logs: {}", run.logs);
-    for marker in ["t0ken", "key-secret-marker", "coupon-secret-marker"] {
+    for marker in ["t0ken", "key-secret-marker", "query-secret-marker", "coupon-secret-marker"] {
         assert!(!run.stderr.contains(marker), "`{marker}` reached the guest's logs");
         assert!(!run.logs.contains(marker), "`{marker}` reached the host's logs");
     }
