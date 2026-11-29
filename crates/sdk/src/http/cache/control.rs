@@ -1,7 +1,8 @@
-//! `Cache-Control` and `If-None-Match` request header parsing.
+//! `Cache-Control` and `If-None-Match` request header parsing, and what a
+//! response's `Cache-Control` and `Vary` let a shared cache keep.
 
 use anyhow::{Result, bail};
-use http::header::{CACHE_CONTROL, IF_NONE_MATCH};
+use http::header::{AUTHORIZATION, CACHE_CONTROL, IF_NONE_MATCH, VARY};
 use http::{HeaderMap, HeaderValue};
 
 use crate::Error;
@@ -12,6 +13,7 @@ use crate::Error;
 pub struct Control {
     no_cache: bool,
     no_store: bool,
+    authorized: bool,
     // zero when the directive is absent, and zero neither serves nor stores
     max_age: u64,
     // empty under `no-store`, the one directive that needs no entity-tag
@@ -50,8 +52,9 @@ impl Control {
 
     /// The strong entity-tag from `If-None-Match`, empty under `no-store`.
     ///
-    /// The cache stores its entry at [`store_key`](super::store_key) of the
-    /// tag.
+    /// The cache stamps it on the response as its `ETag`. Like every header
+    /// but `Cache-Control`, it is part of what
+    /// [`store_key`](super::store_key) names the entry after.
     #[must_use]
     pub fn etag(&self) -> &str {
         &self.etag
@@ -65,9 +68,42 @@ impl Control {
 }
 
 impl Control {
+    // RFC 9111 §3, §3.5, and §4.1 rules for a shared cache, which the bucket
+    // is. The cache drops an entry when its lifetime ends and never validates
+    // one, which meets `must-revalidate` but not `no-cache`.
+    pub(super) fn shareable(&self, response: &HeaderMap) -> Result<()> {
+        let mut directives = Vec::new();
+        for line in response.get_all(CACHE_CONTROL) {
+            for directive in field_value(line)?.split(',') {
+                let name = directive.split_once('=').map_or(directive, |(name, _)| name);
+                directives.push(name.trim_matches([' ', '\t']).to_ascii_lowercase());
+            }
+        }
+        let holds = |name: &str| directives.iter().any(|directive| directive == name);
+
+        if let Some(name) = ["private", "no-store", "no-cache"].into_iter().find(|name| holds(name))
+        {
+            bail!("the response is `{name}`");
+        }
+        for line in response.get_all(VARY) {
+            if field_value(line)?.split(',').any(|name| name.trim_matches([' ', '\t']) == "*") {
+                bail!("the response varies on `*`");
+            }
+        }
+        if self.authorized && !["public", "s-maxage", "must-revalidate"].into_iter().any(holds) {
+            bail!(
+                "the request carries `Authorization`, and the response is not `public`, `s-maxage`, or `must-revalidate`"
+            );
+        }
+        Ok(())
+    }
+
     fn parse(headers: &HeaderMap) -> Result<Option<Self>> {
         // read the directives of every line as one set
-        let mut control = Self::default();
+        let mut control = Self {
+            authorized: headers.contains_key(AUTHORIZATION),
+            ..Self::default()
+        };
         let mut max_age = None;
         for line in headers.get_all(CACHE_CONTROL) {
             for directive in field_value(line)?.split(',') {
