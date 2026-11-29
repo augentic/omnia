@@ -42,14 +42,14 @@ omnia::runtime!({
 });
 ```
 
-Add the backend crate to your host's `Cargo.toml`. Each `omnia-backends` release line is paired with a specific omnia line — currently backends **0.29.x** pairs with omnia **0.35.x**; check the [omnia-backends release notes](https://github.com/augentic/omnia-backends/blob/main/RELEASES.md) for the pairing that matches your omnia version:
+Add the backend crate to your host's `Cargo.toml`. Each `omnia-backends` release line pairs with one omnia line, and the [omnia-backends release notes](https://github.com/augentic/omnia-backends/blob/main/RELEASES.md) say which. Use the line that pairs with your omnia version:
 
 ```toml
 [dependencies]
-omnia-redis = "0.29"
+omnia-redis = "0.32"
 ```
 
-For development against unreleased omnia changes, the `omnia-backends` workspace patches all `omnia`/`omnia-wasi-*` crates via `[patch.crates-io]` — to the omnia git repository by default, or to a sibling checkout by switching those entries to `path = "../omnia/crates/<name>"`. Mirror whichever pattern fits if your host lives in a third workspace.
+While the `omnia-backends` `main` branch needs omnia changes that are not yet on crates.io, its Cargo workspace patches every omnia crate it uses to omnia's git repository via `[patch.crates-io]`, following omnia's `main` branch. Its `Cargo.lock` fixes the omnia commit a build uses, and `cargo update` moves it to the latest. The patch is removed before each release, so each release is built and tested against the published omnia it pairs with. To build against a sibling checkout instead, those entries switch to `path = "../omnia/crates/<dir>"`, where `<dir>` is the crate's name without its `omnia-` prefix (`core` for `omnia-core`), or `omnia` for `omnia` itself. A host in a Cargo workspace of its own that needs unreleased omnia takes the backend crates from the `omnia-backends` git repository and patches the omnia crates to omnia's git repository itself, since Cargo ignores a dependency's patches.
 
 ## Choosing a backend at startup
 
