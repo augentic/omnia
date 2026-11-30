@@ -26,10 +26,6 @@ http-body-util.workspace = true
 hyper.workspace = true
 hyper-util = { workspace = true, features = ["server-auto", "tokio"] }
 omnia-core.workspace = true
-# `rustls-no-provider` keeps TLS (and `Identity::from_pem`) without reqwest's
-# default `aws-lc-sys` provider — `ring` comes from the explicit rustls
-# dependency below. The default backend installs ring as the process provider
-# before building a client (see `default_impl.rs`).
 reqwest = { workspace = true, features = ["http2", "rustls-no-provider", "stream", "system-proxy"] }
 rustls.workspace = true
 thiserror.workspace = true
@@ -41,16 +37,15 @@ wasmtime-wasi-http.workspace = true
 # validity) before it becomes a TLS identity.
 x509-cert.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
 [dev-dependencies]
-# The loopback origin the outgoing suite serves; `hyper` itself is a
-# dependency above, only its server side is test-only.
-hyper = { workspace = true, features = ["http1", "server"] }
+hyper = { workspace = true, features = ["client", "http1", "http2", "server"] }
 omnia = { path = "../omnia" }
 omnia-test = { path = "../test", default-features = false, features = ["host"] }
 omnia-wasi-config = { path = "../wasi-config" }
 omnia-wasi-otel = { path = "../wasi-otel" }
-# Mints the throwaway `Client-Cert` bundles the tests feed the validator, so
-# no private key is ever checked in.
 rcgen.workspace = true
 serde_json.workspace = true
 test-programs.workspace = true
