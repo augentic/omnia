@@ -8,11 +8,11 @@ use wasmtime::component::{Access, Accessor, FutureReader, Resource, StreamReader
 use crate::generated::omnia::blobstore::container::{
     self as wit, ByteRange, Content, Host, HostContainer, HostContainerWithStore, Listing,
 };
-use crate::generated::omnia::blobstore::types::{self, Attributes, Conflict, ObjectEntry, Stored};
-use crate::transfer::StagedPut;
-use crate::{
-    BlobStoreClient, Container, Error, Etag, ObjectMetadata, Precondition, Result, WasiBlobStore,
+use crate::generated::omnia::blobstore::types::{
+    self, Attributes, Conflict, ObjectEntry, Precondition, Stored,
 };
+use crate::transfer::StagedPut;
+use crate::{BlobStoreClient, Container, Error, ObjectMetadata, Result, WasiBlobStore};
 
 const PAGE_LIMIT: u32 = 1_000;
 
@@ -48,20 +48,20 @@ impl ContainerHandle {
         })
     }
 
-    pub async fn write(
-        &self, name: String, data: Bytes, when: Option<Precondition>,
-    ) -> Result<std::result::Result<Stored, Conflict>> {
-        let written = self.inner.write_data(name, data, when).await?;
-        Ok(written.map(Stored::from).map_err(Conflict::from))
+    // A backend reports nothing on write, so the object is read back for its etag.
+    pub async fn write(&self, name: String, data: Bytes) -> Result<Stored> {
+        self.inner.write_data(name.clone(), data).await?;
+        let object = self.inner.object_info(name.clone()).await?;
+        object
+            .map(|object| Stored::from(&object))
+            .ok_or_else(|| Error::Other(format!("`{name}` was deleted as it was written")))
     }
 
-    async fn duplicate(
-        &self, name: String, dest: &Self, dest_name: String, when: Option<Precondition>,
-    ) -> Result<std::result::Result<Stored, Conflict>> {
+    async fn duplicate(&self, name: String, dest: &Self, dest_name: String) -> Result<Stored> {
         let Some(data) = self.inner.get_data(name.clone(), 0..u64::MAX).await? else {
             return Err(self.missing(&name));
         };
-        dest.write(dest_name, data, when).await
+        dest.write(dest_name, data).await
     }
 
     fn missing(&self, name: &str) -> Error {
@@ -175,20 +175,20 @@ impl<T> HostContainerWithStore<T> for WasiBlobStore {
     fn put(
         mut host: Access<'_, T, Self>, self_: Resource<ContainerHandle>, name: String,
         size: Option<u64>, mut data: StreamReader<u8>, mut finished: FutureReader<Result<()>>,
-        attributes: Attributes, when: Option<types::Precondition>,
+        attributes: Attributes, when: Option<Precondition>,
     ) -> wasmtime::Result<FutureReader<Result<std::result::Result<Stored, Conflict>>>> {
         let container = host.get().table.get(&self_)?.clone();
 
         // refuse what no backend stores
-        if let Err(refusal) = no_attributes(&attributes) {
+        let plain = no_attributes(&attributes).and_then(|()| unconditional(when.as_ref()));
+        if let Err(refusal) = plain {
             data.close(&mut host)?;
             finished.close(&mut host)?;
             let reply = std::future::ready(Ok::<_, wasmtime::Error>(Err(refusal)));
             return FutureReader::new(&mut host, reply);
         }
 
-        let when = when.map(Precondition::from);
-        StagedPut::new(container, name, size, when).pipe(&mut host, data, finished)
+        StagedPut::new(container, name, size).pipe(&mut host, data, finished)
     }
 
     async fn stat(
@@ -209,9 +209,10 @@ impl<T> HostContainerWithStore<T> for WasiBlobStore {
         accessor: &Accessor<T, Self>, self_: Resource<ContainerHandle>, name: String,
         when: Option<String>,
     ) -> Result<std::result::Result<(), Conflict>> {
+        unconditional(when.as_ref())?;
         let container = ContainerHandle::lookup(accessor, &self_)?.inner;
-        let deleted = container.delete_object(name, when.map(Etag::from)).await?;
-        Ok(deleted.map_err(Conflict::from))
+        container.delete_object(name).await?;
+        Ok(Ok(()))
     }
 
     async fn delete_many(
@@ -219,7 +220,7 @@ impl<T> HostContainerWithStore<T> for WasiBlobStore {
     ) -> Result<()> {
         let container = ContainerHandle::lookup(accessor, &self_)?.inner;
         for name in names {
-            container.remove(name).await?;
+            container.delete_object(name).await?;
         }
         Ok(())
     }
@@ -227,7 +228,7 @@ impl<T> HostContainerWithStore<T> for WasiBlobStore {
     async fn clear(accessor: &Accessor<T, Self>, self_: Resource<ContainerHandle>) -> Result<()> {
         let container = ContainerHandle::lookup(accessor, &self_)?.inner;
         for name in container.names().await? {
-            container.remove(name).await?;
+            container.delete_object(name).await?;
         }
         Ok(())
     }
@@ -241,39 +242,33 @@ impl<T> HostContainerWithStore<T> for WasiBlobStore {
 
     async fn copy(
         accessor: &Accessor<T, Self>, self_: Resource<ContainerHandle>, name: String,
-        dest: Resource<ContainerHandle>, dest_name: String, when: Option<types::Precondition>,
+        dest: Resource<ContainerHandle>, dest_name: String, when: Option<Precondition>,
     ) -> Result<std::result::Result<Stored, Conflict>> {
+        unconditional(when.as_ref())?;
         let source = ContainerHandle::lookup(accessor, &self_)?;
         let dest = ContainerHandle::lookup(accessor, &dest)?;
-        source.duplicate(name, &dest, dest_name, when.map(Precondition::from)).await
+        Ok(Ok(source.duplicate(name, &dest, dest_name).await?))
     }
 
     async fn rename(
         accessor: &Accessor<T, Self>, self_: Resource<ContainerHandle>, name: String,
-        dest: Resource<ContainerHandle>, dest_name: String, when: Option<types::Precondition>,
+        dest: Resource<ContainerHandle>, dest_name: String, when: Option<Precondition>,
     ) -> Result<std::result::Result<Stored, Conflict>> {
+        unconditional(when.as_ref())?;
         let source = ContainerHandle::lookup(accessor, &self_)?;
         let dest = ContainerHandle::lookup(accessor, &dest)?;
-        let when = when.map(Precondition::from);
 
         // deleting the source would destroy the destination
         if source.name == dest.name && name == dest_name {
             let Some(object) = source.inner.object_info(name.clone()).await? else {
                 return Err(source.missing(&name));
             };
-            if let Some(when) = when
-                && !when.holds(Some(&object.etag))
-            {
-                return Ok(Err(Conflict::from(Some(object.etag))));
-            }
-            return Ok(Ok(Stored::from(object.etag)));
+            return Ok(Ok(Stored::from(&object)));
         }
 
-        let stored = source.duplicate(name.clone(), &dest, dest_name, when).await?;
-        if stored.is_ok() {
-            source.inner.remove(name).await?;
-        }
-        Ok(stored)
+        let stored = source.duplicate(name.clone(), &dest, dest_name).await?;
+        source.inner.delete_object(name).await?;
+        Ok(Ok(stored))
     }
 
     fn drop(mut host: Access<'_, T, Self>, rep: Resource<ContainerHandle>) -> wasmtime::Result<()> {
@@ -309,27 +304,31 @@ fn no_attributes(attributes: &Attributes) -> Result<()> {
     Err(Error::Unsupported("this backend stores no object attributes".to_owned()))
 }
 
+fn unconditional<W>(when: Option<&W>) -> Result<()> {
+    match when {
+        None => Ok(()),
+        Some(_) => Err(Error::Unsupported("this backend checks no write precondition".to_owned())),
+    }
+}
+
+// A weak stand-in until a backend reports one: two writes of one size within a
+// second share it.
+fn etag(object: &ObjectMetadata) -> String {
+    format!("{:x}-{:x}", object.created_at, object.size)
+}
+
 // a `Container` reports seconds, and the WIT carries milliseconds
 const fn millis(seconds: u64) -> u64 {
     seconds.saturating_mul(1000)
 }
 
-impl From<types::Precondition> for Precondition {
-    fn from(when: types::Precondition) -> Self {
-        match when {
-            types::Precondition::Absent => Self::Absent,
-            types::Precondition::Matches(etag) => Self::Matches(etag.into()),
-        }
-    }
-}
-
 impl From<ObjectMetadata> for types::ObjectMetadata {
     fn from(object: ObjectMetadata) -> Self {
         Self {
-            etag: object.etag.into(),
+            etag: etag(&object),
             name: object.name,
             size: object.size,
-            modified_at: millis(object.modified_at),
+            modified_at: millis(object.created_at),
             version: None,
             attributes: Attributes {
                 content_type: None,
@@ -346,27 +345,19 @@ impl From<ObjectMetadata> for types::ObjectMetadata {
 impl From<ObjectMetadata> for ObjectEntry {
     fn from(object: ObjectMetadata) -> Self {
         Self {
-            etag: object.etag.into(),
+            etag: etag(&object),
             name: object.name,
             size: object.size,
-            modified_at: millis(object.modified_at),
+            modified_at: millis(object.created_at),
         }
     }
 }
 
-impl From<Etag> for Stored {
-    fn from(etag: Etag) -> Self {
+impl From<&ObjectMetadata> for Stored {
+    fn from(object: &ObjectMetadata) -> Self {
         Self {
-            etag: etag.into(),
+            etag: etag(object),
             version: None,
-        }
-    }
-}
-
-impl From<Option<Etag>> for Conflict {
-    fn from(current: Option<Etag>) -> Self {
-        Self {
-            current: current.map(Into::into),
         }
     }
 }

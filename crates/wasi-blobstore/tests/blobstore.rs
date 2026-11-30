@@ -12,8 +12,8 @@ use std::sync::Arc;
 use omnia::ExitStatus;
 use omnia_test::host::{Backends, Deployment};
 use omnia_wasi_blobstore::{
-    BlobStoreClient, BlobStoreDefault, Bytes, Container, ContainerMetadata, Etag, FutureResult,
-    ObjectMetadata, Page, Precondition, WasiBlobStore,
+    BlobStoreClient, BlobStoreDefault, Bytes, Container, ContainerMetadata, FutureResult,
+    ObjectMetadata, Page, WasiBlobStore,
 };
 
 // Every guest program in `crates/test-programs` must have a matching test
@@ -33,8 +33,7 @@ async fn run_guest(wasm: &str, backends: Backends) {
 async fn blobstore_blob_store() {
     let backends = Backends::defaults().await;
     let seeded = backends.blobstore.create_container("seeded".to_owned()).await.expect("seeded");
-    let seed = seeded.write_data("from-host".to_owned(), b"hello".to_vec().into(), None);
-    seed.await.expect("seed").expect("no precondition");
+    seeded.write_data("from-host".to_owned(), b"hello".to_vec().into()).await.expect("seed");
 
     run_guest(test_programs::BLOBSTORE_BLOB_STORE, backends.clone()).await;
 
@@ -53,10 +52,6 @@ async fn blobstore_container() {
     assert_eq!(backends.object("objects", "digits").await, Some(b"0123456789".to_vec()));
     assert_eq!(backends.object("objects", "abandoned").await, None);
     assert_eq!(backends.object("objects", "short").await, None);
-
-    // every call whose precondition failed left its objects as they were
-    assert_eq!(backends.object("objects", "guarded").await, Some(b"kept".to_vec()));
-    assert_eq!(backends.object("objects", "source").await, Some(b"source".to_vec()));
 }
 
 #[tokio::test]
@@ -133,13 +128,11 @@ impl Container for DeferredContainer {
         self.0.get_data(name, range)
     }
 
-    fn write_data(
-        &self, name: String, data: Bytes, when: Option<Precondition>,
-    ) -> FutureResult<Result<Etag, Option<Etag>>> {
+    fn write_data(&self, name: String, data: Bytes) -> FutureResult<()> {
         let inner = Arc::clone(&self.0);
         Box::pin(async move {
             tokio::task::yield_now().await;
-            inner.write_data(name, data, when).await
+            inner.write_data(name, data).await
         })
     }
 
@@ -147,10 +140,8 @@ impl Container for DeferredContainer {
         self.0.list_objects(prefix, after)
     }
 
-    fn delete_object(
-        &self, name: String, when: Option<Etag>,
-    ) -> FutureResult<Result<(), Option<Etag>>> {
-        self.0.delete_object(name, when)
+    fn delete_object(&self, name: String) -> FutureResult<()> {
+        self.0.delete_object(name)
     }
 
     fn has_object(&self, name: String) -> FutureResult<bool> {

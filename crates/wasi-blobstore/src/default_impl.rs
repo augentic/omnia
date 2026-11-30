@@ -14,7 +14,7 @@ use omnia_core::Connect;
 use parking_lot::RwLock;
 use tracing::instrument;
 
-use crate::resource::{Container, Etag, FutureResult, Precondition};
+use crate::resource::{Container, FutureResult};
 use crate::{BlobStoreClient, ContainerMetadata, ObjectMetadata, Page, missing_container};
 
 /// Default implementation for `omnia:blobstore`.
@@ -152,32 +152,23 @@ impl Container for InMemContainer {
         .boxed()
     }
 
-    fn write_data(
-        &self, name: String, data: Bytes, when: Option<Precondition>,
-    ) -> FutureResult<Result<Etag, Option<Etag>>> {
+    fn write_data(&self, name: String, data: Bytes) -> FutureResult<()> {
         tracing::trace!("writing object: {name} to container: {}", self.name);
         let container = self.clone();
 
         async move {
             let objects = container.resolve()?.objects;
-            let etag = Etag::of(&data);
-            let mut objects = objects.write();
-
-            let current = objects.get(&name).map(|object| &object.etag);
-            if let Some(when) = when
-                && !when.holds(current)
             {
-                return Ok(Err(current.cloned()));
-            }
-
-            let object = Object {
-                data,
-                modified_at: SystemTime::now(),
-                etag: etag.clone(),
+                let mut objects = objects.write();
+                objects.insert(
+                    name,
+                    Object {
+                        data,
+                        created_at: SystemTime::now(),
+                    },
+                )
             };
-            objects.insert(name, object);
-            drop(objects);
-            Ok(Ok(etag))
+            Ok(())
         }
         .boxed()
     }
@@ -208,26 +199,17 @@ impl Container for InMemContainer {
         .boxed()
     }
 
-    fn delete_object(
-        &self, name: String, when: Option<Etag>,
-    ) -> FutureResult<Result<(), Option<Etag>>> {
+    fn delete_object(&self, name: String) -> FutureResult<()> {
         tracing::trace!("deleting object: {name} from container: {}", self.name);
         let container = self.clone();
 
         async move {
             let objects = container.resolve()?.objects;
-            let mut objects = objects.write();
-
-            let current = objects.get(&name).map(|object| &object.etag);
-            if let Some(when) = when
-                && current != Some(&when)
             {
-                return Ok(Err(current.cloned()));
-            }
-
-            objects.remove(&name);
-            drop(objects);
-            Ok(Ok(()))
+                let mut objects = objects.write();
+                objects.remove(&name)
+            };
+            Ok(())
         }
         .boxed()
     }
@@ -260,17 +242,15 @@ impl Container for InMemContainer {
 #[derive(Debug, Clone)]
 struct Object {
     data: Bytes,
-    modified_at: SystemTime,
-    etag: Etag,
+    created_at: SystemTime,
 }
 
 impl Object {
     fn metadata(&self, name: String) -> ObjectMetadata {
-        ObjectMetadata::new(
+        ObjectMetadata {
             name,
-            self.data.len() as u64,
-            self.modified_at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),
-            self.etag.clone(),
-        )
+            created_at: self.created_at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),
+            size: self.data.len() as u64,
+        }
     }
 }

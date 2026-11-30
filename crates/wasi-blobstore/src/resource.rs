@@ -2,17 +2,10 @@ use std::fmt::Debug;
 use std::ops::Range;
 
 use bytes::Bytes;
-use omnia_core::Digest;
 pub use omnia_core::FutureResult;
 
 /// Providers implement the [`Container`] trait to allow the host to
 /// interact with different backend containers.
-///
-/// An [`Etag`] changes whenever an object's bytes change, and a backend that
-/// keeps none of its own reports [`Etag::of`] the stored bytes. A
-/// precondition is checked in the same step as the write or delete it
-/// guards. A backend that cannot check one that way fails the call with
-/// [`Error::Unsupported`](crate::Error::Unsupported).
 pub trait Container: Debug + Send + Sync + 'static {
     /// Returns the metadata for the container.
     ///
@@ -27,14 +20,8 @@ pub trait Container: Debug + Send + Sync + 'static {
     /// past the end, or one that ends before it starts, reads as empty.
     fn get_data(&self, name: String, range: Range<u64>) -> FutureResult<Option<Bytes>>;
 
-    /// Store `data` as the object `name`, and with `when` only while it
-    /// holds, returning the etag written.
-    ///
-    /// A precondition that does not hold changes nothing and returns the
-    /// object's current etag, or `None` when the object is absent.
-    fn write_data(
-        &self, name: String, data: Bytes, when: Option<Precondition>,
-    ) -> FutureResult<Result<Etag, Option<Etag>>>;
+    /// Set the value associated with the key.
+    fn write_data(&self, name: String, data: Bytes) -> FutureResult<()>;
 
     /// One page of the objects whose names start with `prefix`, in name order.
     ///
@@ -43,14 +30,8 @@ pub trait Container: Debug + Send + Sync + 'static {
     /// page.
     fn list_objects(&self, prefix: String, after: Option<String>) -> FutureResult<Page>;
 
-    /// Delete the object `name`, and with `when` only while it has that etag.
-    ///
-    /// Without `when`, deleting an absent object succeeds. An etag that does
-    /// not match changes nothing and returns the object's current etag, or
-    /// `None` when the object is absent.
-    fn delete_object(
-        &self, name: String, when: Option<Etag>,
-    ) -> FutureResult<Result<(), Option<Etag>>>;
+    /// Delete the value associated with the key, succeeding when the object is already absent.
+    fn delete_object(&self, name: String) -> FutureResult<()>;
 
     /// Check if the object exists.
     fn has_object(&self, name: String) -> FutureResult<bool>;
@@ -73,12 +54,6 @@ impl dyn Container {
             }
         }
     }
-
-    pub(crate) async fn remove(&self, name: String) -> anyhow::Result<()> {
-        self.delete_object(name, None).await?.map_err(|current| {
-            anyhow::anyhow!("a delete with no precondition conflicted with {current:?}")
-        })
-    }
 }
 
 /// A container's metadata, as [`Container::info`] reports it.
@@ -91,88 +66,13 @@ pub struct ContainerMetadata {
 
 /// An object's metadata, as [`Container::object_info`] reports it.
 #[derive(Clone, Debug)]
-#[non_exhaustive]
 pub struct ObjectMetadata {
     /// The object's name.
     pub name: String,
+    /// When the object was written, in seconds since the Unix epoch.
+    pub created_at: u64,
     /// The object's size in bytes.
     pub size: u64,
-    /// When the object's bytes were last written, in seconds since the Unix
-    /// epoch.
-    pub modified_at: u64,
-    /// The etag of the object's stored bytes.
-    pub etag: Etag,
-}
-
-impl ObjectMetadata {
-    /// The metadata of the object `name`, holding `size` bytes written at
-    /// `modified_at` with `etag`.
-    #[must_use]
-    pub const fn new(name: String, size: u64, modified_at: u64, etag: Etag) -> Self {
-        Self {
-            name,
-            size,
-            modified_at,
-            etag,
-        }
-    }
-}
-
-/// A token for one stored state of an object, compared only for equality.
-///
-/// It changes whenever the object's bytes change. Two states that hold the
-/// same bytes may share one.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Etag(String);
-
-impl Etag {
-    /// The etag of a state that holds `data`, for a backend that keeps no
-    /// etag of its own.
-    ///
-    /// Two states that hold the same bytes share it.
-    #[must_use]
-    pub fn of(data: &[u8]) -> Self {
-        Self(Digest::of(data).to_string())
-    }
-
-    /// The token as the guest sees it.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl From<String> for Etag {
-    fn from(token: String) -> Self {
-        Self(token)
-    }
-}
-
-impl From<Etag> for String {
-    fn from(etag: Etag) -> Self {
-        etag.0
-    }
-}
-
-/// What must hold for a write to take effect.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Precondition {
-    /// No object is stored under the name.
-    Absent,
-    /// The object stored under the name has this etag.
-    Matches(Etag),
-}
-
-impl Precondition {
-    /// Whether the precondition holds over `current`, the etag stored under
-    /// the name, or `None` when the object is absent.
-    #[must_use]
-    pub fn holds(&self, current: Option<&Etag>) -> bool {
-        match self {
-            Self::Absent => current.is_none(),
-            Self::Matches(etag) => current == Some(etag),
-        }
-    }
 }
 
 /// One page of the objects [`Container::list_objects`] lists.

@@ -59,7 +59,7 @@ Rows cover `omnia:keyvalue`, `omnia:blobstore`, `omnia:docstore`, `omnia:sql`, `
 No row covers:
 
 - a call past its time limit, which fails with the code `unavailable`;
-- a request a backend does not serve, which fails with the code `unsupported`, beyond blob attributes and preconditions, optional document query features, and token scopes;
+- a request a backend does not serve, which fails with the code `unsupported`, beyond blob attributes, optional document query features, and token scopes;
 - every rule of an interface without rows.
 
 ### Enforce the argument rules

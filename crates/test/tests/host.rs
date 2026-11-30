@@ -341,8 +341,7 @@ async fn host_handles() {
     assert_eq!(backends.state("missing").await, None);
 
     let container = backends.blobstore.create_container("c".to_owned()).await.expect("container");
-    let write = container.write_data("o".to_owned(), b"bytes".to_vec().into(), None);
-    write.await.expect("write").expect("no precondition");
+    container.write_data("o".to_owned(), b"bytes".to_vec().into()).await.expect("write");
     assert_eq!(backends.object("c", "o").await, Some(b"bytes".to_vec()));
     assert_eq!(backends.object("absent", "o").await, None);
 }

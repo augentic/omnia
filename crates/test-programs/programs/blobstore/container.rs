@@ -8,16 +8,12 @@
 //! - Instants are milliseconds since the Unix epoch.
 //! - A `put` whose `finished` is dropped answers the guest's own error, and
 //!   one whose stream is shorter than its `size` is `invalid`.
-//! - A precondition is checked, not refused. One that fails changes nothing
-//!   and answers the current etag, and one that holds stores a new etag.
 
 #![cfg(target_arch = "wasm32")]
 
 use omnia_sdk::blobstore::container::{ByteRange, Container, Content, Listing};
 use omnia_sdk::blobstore::store;
-use omnia_sdk::blobstore::types::{
-    Attributes, Conflict, Error, Etag, ObjectEntry, Precondition, Stored,
-};
+use omnia_sdk::blobstore::types::{Attributes, Conflict, Error, ObjectEntry, Stored};
 use omnia_sdk::{wit_future, wit_stream};
 
 omnia_sdk::command::export!(scenario);
@@ -42,7 +38,7 @@ async fn scenario() {
         ("digits", b"0123456789"),
     ] {
         let size = Some(data.len() as u64);
-        let written = put(&objects, name, size, data.to_vec(), Some(Ok(())), None).await;
+        let written = put(&objects, name, size, data.to_vec(), Some(Ok(()))).await;
         written.unwrap_or_else(|err| panic!("put `{name}`: {err:?}")).expect("unconditional");
     }
 
@@ -86,67 +82,24 @@ async fn scenario() {
     assert!((YEAR_2020_MS..YEAR_2100_MS).contains(&created), "{created}");
 
     // writes the guest abandons or cuts short
-    let abandoned = put(&objects, "abandoned", None, b"abc".to_vec(), None, None).await;
+    let abandoned = put(&objects, "abandoned", None, b"abc".to_vec(), None).await;
     assert!(
         matches!(&abandoned, Err(Error::Other(detail)) if detail == "abandoned"),
         "{abandoned:?}"
     );
-    let short = put(&objects, "short", Some(10), b"abc".to_vec(), Some(Ok(())), None).await;
+    let short = put(&objects, "short", Some(10), b"abc".to_vec(), Some(Ok(()))).await;
     assert!(matches!(short, Err(Error::Invalid(_))), "{short:?}");
-
-    // a precondition that fails changes nothing and answers the current etag
-    let stale = stored(&objects, "guarded", b"old").await;
-    let current = stored(&objects, "guarded", b"kept").await;
-    stored(&objects, "source", b"source").await;
-    let unmatched = Precondition::Matches(stale.clone());
-    let absent = Precondition::Absent;
-    let lost = || b"lost".to_vec();
-    let put_absent = put(&objects, "guarded", None, lost(), Some(Ok(())), Some(&absent)).await;
-    assert_eq!(found(put_absent), current, "a put that needs `guarded` absent");
-    let put_stale = put(&objects, "guarded", None, lost(), Some(Ok(())), Some(&unmatched)).await;
-    assert_eq!(found(put_stale), current, "a put that needs a stale etag");
-    let delete_stale = objects.delete("guarded".to_owned(), Some(stale)).await;
-    assert_eq!(found(delete_stale), current, "a delete that needs a stale etag");
-    let copy_stale = objects
-        .copy("source".to_owned(), &objects, "guarded".to_owned(), Some(unmatched.clone()))
-        .await;
-    assert_eq!(found(copy_stale), current, "a copy that needs a stale etag");
-    let rename_stale =
-        objects.rename("source".to_owned(), &objects, "guarded".to_owned(), Some(unmatched)).await;
-    assert_eq!(found(rename_stale), current, "a rename that needs a stale etag");
-
-    // a precondition that holds stores a new etag
-    let created =
-        put(&objects, "swapped", None, b"one".to_vec(), Some(Ok(())), Some(&absent)).await;
-    let one = created.expect("put").expect("a put onto an absent name conflicted").etag;
-    let matching = Precondition::Matches(one.clone());
-    let updated = put(&objects, "swapped", None, b"two".to_vec(), Some(Ok(())), Some(&matching));
-    let two = renewed(updated.await, &one, "a put that needs the current etag");
-    stored(&objects, "copied", b"three").await;
-    let matching = Some(Precondition::Matches(two.clone()));
-    let copied = objects.copy("copied".to_owned(), &objects, "swapped".to_owned(), matching).await;
-    let three = renewed(copied, &two, "a copy that needs the current etag");
-    stored(&objects, "mover", b"four").await;
-    let matching = Some(Precondition::Matches(three.clone()));
-    let renamed = objects.rename("mover".to_owned(), &objects, "swapped".to_owned(), matching);
-    let four = renewed(renamed.await, &three, "a rename that needs the current etag");
-    let deleted = objects.delete("swapped".to_owned(), Some(four)).await;
-    assert!(matches!(deleted, Ok(Ok(()))), "a delete that needs the current etag: {deleted:?}");
-    for name in ["swapped", "mover"] {
-        let exists = objects.exists(name.to_owned()).await.expect("exists");
-        assert!(!exists, "`{name}` outlived a matching delete or rename");
-    }
 }
 
-// Write `data` as the object `name`, guarded by `when`, then resolve
-// `finished` with `verdict`, or drop it unresolved when there is none.
+// Write `data` as the object `name`, then resolve `finished` with `verdict`,
+// or drop it unresolved when there is none.
 async fn put(
     container: &Container, name: &str, size: Option<u64>, data: Vec<u8>,
-    verdict: Option<Result<(), Error>>, when: Option<&Precondition>,
+    verdict: Option<Result<(), Error>>,
 ) -> Result<Result<Stored, Conflict>, Error> {
     let (mut writer, reader) = wit_stream::new();
     let (finish, finished) = wit_future::new(|| Err(Error::Other("abandoned".to_owned())));
-    let reply = container.put(name, size, reader, finished, &plain(), when);
+    let reply = container.put(name, size, reader, finished, &plain(), None);
     writer.write_all(data).await;
     drop(writer);
     match verdict {
@@ -154,31 +107,6 @@ async fn put(
         None => drop(finish),
     }
     reply.await
-}
-
-async fn stored(container: &Container, name: &str, data: &[u8]) -> Etag {
-    let written = put(container, name, None, data.to_vec(), Some(Ok(())), None).await;
-    written.unwrap_or_else(|err| panic!("put `{name}`: {err:?}")).expect("unconditional").etag
-}
-
-// the current etag a call whose precondition failed answers
-#[track_caller]
-fn found<T: std::fmt::Debug>(outcome: Result<Result<T, Conflict>, Error>) -> Etag {
-    match outcome {
-        Ok(Err(Conflict {
-            current: Some(current),
-        })) => current,
-        other => panic!("a failed precondition answered {other:?}"),
-    }
-}
-
-// the etag a call whose precondition held stored, which replaced `previous`
-#[track_caller]
-fn renewed(outcome: Result<Result<Stored, Conflict>, Error>, previous: &str, call: &str) -> Etag {
-    let stored = outcome.unwrap_or_else(|err| panic!("{call}: {err:?}"));
-    let stored = stored.unwrap_or_else(|conflict| panic!("{call} conflicted: {conflict:?}"));
-    assert_ne!(stored.etag, previous, "{call} kept the etag");
-    stored.etag
 }
 
 // the names and prefixes pages of one hold, in the order they hold them
