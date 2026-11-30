@@ -109,12 +109,13 @@ State that must persist lives behind a WASI interface (keyvalue, sql, blobstore,
 
 ## Resource containment
 
-Sandboxing without resource limits is denial-of-service waiting to happen. Each invocation is bounded by:
+Sandboxing without resource limits is denial-of-service waiting to happen. Each invocation, and each connection to the HTTP trigger, is bounded by:
 
 | Limit | Variable | Default |
 | ----- | -------- | ------- |
 | Wall-clock time | `GUEST_TIMEOUT_MS` | 30 s (server invocations and server-rooted link hops; a command-mode chain, link hops included, is uncapped) |
 | Response streaming | `HTTP_STREAM_TIMEOUT_MS` | off (an HTTP response body streams on after its head, which `GUEST_TIMEOUT_MS` stops at) |
+| HTTP connections | `HTTP_HEADER_TIMEOUT_MS`, `HTTP_IDLE_TIMEOUT_MS`, `HTTP_SEND_TIMEOUT_MS`, `HTTP_MAX_CONNECTIONS` | 30 s to send a first request's head, 75 s idle, 30 s waiting on a client that stopped reading, and at most twice the gate's slots |
 | Linear memory | `MAX_MEMORY_BYTES` | 256 MiB |
 | Instruction budget | `MAX_FUEL` | off (`0`) |
 | Preemption granularity | `EPOCH_TICK_MS` | 10 ms |
@@ -161,7 +162,7 @@ Honest limits, so you can layer the right controls on top:
 - **Within one interface, granularity is the backend's.** No grant lists the buckets, topics, or config keys one guest may name. `omnia:keyvalue` does not partition buckets per guest: a deployment declares its buckets once, and every guest sharing the backend can open each of them. So every guest with key-value storage can read and replace what another stores there, the responses `omnia_sdk::http::cache` keeps included. A response one guest plants then answers another guest's identical request. `interfaces` decides whether a guest has the package at all.
 - **Writable mounts are real writes.** A writable workspace lent to a model backend can be modified by the model. A read-only lend stays read-only to the model's processes too, since a backend lets them write the lend only beneath a writable mount. Review flows should mount read-only and route writes through validated tools.
 - **Mount overlap is judged along each mount's own ancestry.** Startup and the loader identify a mount's directory and every directory above it by `(device, inode)`, which catches a second mount point of a mount's directory or of a directory above it. A mount that is a second view of a *subdirectory* beneath another mount — a bind mount of `code/out` at `/scratch`, say — presents as an unrelated directory and is not refused. What is written through the one shows through the other, so keep such views out of a deployment's mounts.
-- **Denial of service via legitimate traffic** is bounded per invocation, but request admission (rate limiting, auth) is upstream of the runtime.
+- **Denial of service via legitimate traffic** is bounded per invocation, but request admission (rate limiting, auth) is upstream of the runtime. The HTTP trigger's connection limits and cap hold all clients together. One client can still open connections up to the cap, so limits for each client, such as connections or requests per address, belong in a proxy in front of the runtime.
 - **Side channels** (timing, cache) are out of scope, as for most wasm runtimes.
 
 Beyond these limits, known vulnerabilities that are not yet fixed are the open issues labelled `security` in [omnia](https://github.com/augentic/omnia/issues?q=is%3Aissue%20is%3Aopen%20label%3Asecurity) and [omnia-backends](https://github.com/augentic/omnia-backends/issues?q=is%3Aissue%20is%3Aopen%20label%3Asecurity).

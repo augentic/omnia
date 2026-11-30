@@ -1,10 +1,12 @@
 //! #HTTP Server
 
+mod connection;
+
 use std::clone::Clone;
 use std::convert::Infallible;
-use std::fmt::Debug;
-use std::future::Future;
-use std::pin::{Pin, pin};
+use std::io::ErrorKind;
+use std::num::NonZeroUsize;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context as TaskContext, Poll};
 use std::time::Duration;
@@ -21,11 +23,10 @@ use hyper::service::service_fn;
 use hyper_util::rt::TokioExecutor;
 use hyper_util::server::conn::auto;
 use omnia_core::{
-    Backends, FromEnv, HttpRoutes, Lease, LeaseError, Provides, Runtime, StoreCtx, TriggerRouter,
-    telemetry,
+    FromEnv, HttpRoutes, Lease, LeaseError, Provides, Runtime, StoreCtx, TriggerRouter, telemetry,
 };
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::sync::{Semaphore, oneshot};
 use tokio::task::JoinSet;
 use tracing::{Instrument, info_span, instrument};
 use wasmtime::AsContextMut as _;
@@ -33,6 +34,7 @@ use wasmtime_wasi_http::io::TokioIo;
 use wasmtime_wasi_http::p3::bindings::ServiceIndices;
 use wasmtime_wasi_http::p3::bindings::http::types as wasi;
 
+use self::connection::Connection;
 use super::{WasiHttp, WasiHttpCtxView};
 
 /// The streaming body of a response produced by [`HttpHandler::handle`].
@@ -64,6 +66,34 @@ pub struct ServerOptions {
     /// below it goes to the guest as usual.
     #[env(from = "HTTP_HEALTH_PATH")]
     pub health_path: Option<String>,
+    /// How long a new connection has to send its first request's head (`HTTP_HEADER_TIMEOUT_MS`, default 30s, min 1ms).
+    ///
+    /// It counts from when the server starts serving the connection, over
+    /// HTTP/1.1 and HTTP/2 alike. A connection still without a whole head at
+    /// the limit is closed.
+    #[env(from = "HTTP_HEADER_TIMEOUT_MS", default = "30000", with = omnia_core::env::millis)]
+    pub header_timeout: Duration,
+    /// How long a connection may go with no request in flight, after its first (`HTTP_IDLE_TIMEOUT_MS`, default 75s, min 1ms).
+    ///
+    /// A connection quiet for that long is closed. Keep it above the idle
+    /// timeout of any proxy or load balancer in front of the server.
+    #[env(from = "HTTP_IDLE_TIMEOUT_MS", default = "75000", with = omnia_core::env::millis)]
+    pub idle_timeout: Duration,
+    /// How long a response may wait on a client that has stopped reading (`HTTP_SEND_TIMEOUT_MS`, default 30s, min 1ms).
+    ///
+    /// Past it, the server closes the connection and logs a warning, which
+    /// ends the guest and frees its slot. Time the guest takes to write is
+    /// not counted. Over HTTP/2, the connection's other requests end too.
+    #[env(from = "HTTP_SEND_TIMEOUT_MS", default = "30000", with = omnia_core::env::millis)]
+    pub send_timeout: Duration,
+    /// The most connections the server holds at once (`HTTP_MAX_CONNECTIONS`, unset: twice the concurrency gate's slots).
+    ///
+    /// At the cap, a new connection waits to be accepted until an open one
+    /// closes, for instance at the [idle limit](Self::idle_timeout). Keep it
+    /// below the descriptors the process may hold, which guests' outgoing
+    /// connections and files share.
+    #[env(from = "HTTP_MAX_CONNECTIONS")]
+    pub max_connections: Option<NonZeroUsize>,
 }
 
 impl ServerOptions {
@@ -75,9 +105,11 @@ impl ServerOptions {
     ///
     /// # Errors
     ///
-    /// Returns an error when the [health path](Self::health_path) is not a
-    /// request path, one that starts with `/` and holds no `?`, `#`, or
-    /// whitespace.
+    /// Returns an error when:
+    /// - the [health path](Self::health_path) is not a request path, one that
+    ///   starts with `/` and holds no `?`, `#`, or whitespace;
+    /// - the [header](Self::header_timeout), [idle](Self::idle_timeout), or
+    ///   [send](Self::send_timeout) timeout is zero.
     pub fn validate(&self) -> Result<()> {
         if let Some(path) = &self.health_path {
             let plain = !path.contains(|c: char| c == '?' || c == '#' || c.is_whitespace());
@@ -86,7 +118,22 @@ impl ServerOptions {
                 "HTTP_HEALTH_PATH must start with `/` and hold no `?`, `#`, or whitespace"
             );
         }
+        for (limit, name) in [
+            (self.header_timeout, "HTTP_HEADER_TIMEOUT_MS"),
+            (self.idle_timeout, "HTTP_IDLE_TIMEOUT_MS"),
+            (self.send_timeout, "HTTP_SEND_TIMEOUT_MS"),
+        ] {
+            ensure!(!limit.is_zero(), "{name} must be at least 1");
+        }
         Ok(())
+    }
+
+    // twice the slots lets a kept-alive connection wait beside each busy one
+    fn connection_cap(&self, slots: u32) -> usize {
+        self.max_connections.map_or_else(
+            || usize::try_from(slots).unwrap_or(usize::MAX).saturating_mul(2),
+            usize::from,
+        )
     }
 }
 
@@ -103,27 +150,6 @@ where
     let addr = &handler.options.addr;
     let listener = TcpListener::bind(addr).await.with_context(|| format!("binding {addr}"))?;
     handler.serve(listener).await
-}
-
-async fn drive_connection<B, F, G, E>(conn: F, state: &Runtime<B>, graceful: G)
-where
-    B: Backends,
-    F: Future<Output = std::result::Result<(), E>>,
-    E: Debug,
-    G: FnOnce(Pin<&mut F>),
-{
-    let mut conn = pin!(conn);
-    let result = tokio::select! {
-        biased;
-        () = state.stopped() => {
-            graceful(conn.as_mut());
-            conn.await
-        }
-        result = conn.as_mut() => result,
-    };
-    if let Err(e) = result {
-        tracing::error!("connection error: {e:?}");
-    }
 }
 
 /// In-process `wasi:http/handler` dispatcher: routes a request to a
@@ -202,34 +228,61 @@ where
     /// answered `500`. The [address](ServerOptions::addr) in the handler's
     /// options is not read, since the caller has bound `listener` already.
     ///
+    /// Each connection is held to the [header](ServerOptions::header_timeout),
+    /// [idle](ServerOptions::idle_timeout), and
+    /// [send](ServerOptions::send_timeout) limits, and the server holds at
+    /// most [`max_connections`](ServerOptions::max_connections) at once.
+    /// After an accept error other than a refused, aborted, or reset
+    /// connection, it waits a second before accepting again.
+    ///
     /// Once [`Runtime::stop`] is called, it accepts no more connections and
     /// drops `listener`, so a new connection is refused. It shuts each open
     /// connection down gracefully, answering the requests it has read, and
-    /// returns once every connection has closed.
+    /// returns once every connection has closed. The limits still apply
+    /// while it drains.
     ///
     /// # Errors
     ///
     /// Returns an error if the listener's address cannot be read.
     pub async fn serve(&self, listener: TcpListener) -> Result<()> {
         let addr = listener.local_addr().context("reading http listener address")?;
-        tracing::info!("{} http server listening on: {addr}", self.component);
+        let max_connections =
+            self.options.connection_cap(self.state.options().concurrent_invocations());
+        tracing::info!(max_connections, "{} http server listening on: {addr}", self.component);
 
-        // built once, cloned per connection
-        let builder = auto::Builder::new(TokioExecutor::new());
+        // built once, cloned per connection; hyper's own head timer stays off
+        // because the connection limits cover it
+        let mut builder = auto::Builder::new(TokioExecutor::new());
+        builder.http1().header_read_timeout(None);
+        let permits = Arc::new(Semaphore::new(max_connections.min(Semaphore::MAX_PERMITS)));
         let mut connections = JoinSet::new();
 
         // listen for requests until terminated
         loop {
-            let (stream, _) = tokio::select! {
+            let admit = async {
+                let permit =
+                    Arc::clone(&permits).acquire_owned().await.map_err(std::io::Error::other)?;
+                listener.accept().await.map(|(stream, _)| (permit, stream))
+            };
+            let (permit, stream) = tokio::select! {
                 biased;
                 () = self.state.stopped() => break,
                 Some(_) = connections.join_next(), if !connections.is_empty() => continue,
-                accepted = listener.accept() => match accepted {
-                    Ok(conn) => conn,
-                    Err(error) => {
-                        // a transient accept error must not tear down the server
-                        tracing::error!(%error, "accept error");
+                accepted = admit => match accepted {
+                    Ok(admitted) => admitted,
+                    Err(error) if is_connection_error(&error) => {
+                        tracing::debug!(%error, "accept error");
                         continue;
+                    }
+                    Err(error) => {
+                        // an error such as running out of descriptors would
+                        // otherwise repeat at once
+                        tracing::error!(%error, "accept error");
+                        tokio::select! {
+                            biased;
+                            () = self.state.stopped() => break,
+                            () = tokio::time::sleep(Duration::from_secs(1)) => continue,
+                        }
                     }
                 },
             };
@@ -237,22 +290,27 @@ where
                 tracing::warn!(%error, "failed to set TCP_NODELAY");
             }
             let stream = TokioIo::new(stream);
+            let connection = Connection::new(&self.options);
             let handler = self.clone();
             let builder = builder.clone();
             let state = self.state.clone();
 
             connections.spawn(async move {
+                let tracker = Arc::clone(&connection);
                 let service = service_fn(move |request| {
                     let handler = handler.clone();
+                    let request_guard = tracker.begin();
                     async move {
                         let response =
                             handler.handle(request).await.unwrap_or_else(|_| internal_error());
-                        Ok::<_, Infallible>(response)
+                        Ok::<_, Infallible>(response.map(|body| request_guard.track(body)))
                     }
                 });
                 let conn = builder.serve_connection_with_upgrades(stream, service);
-                drive_connection(conn, &state, auto::UpgradeableConnection::graceful_shutdown)
+                connection
+                    .drive(conn, state.stopped(), auto::UpgradeableConnection::graceful_shutdown)
                     .await;
+                drop(permit);
             });
         }
 
@@ -761,6 +819,14 @@ fn internal_error() -> hyper::Response<OutgoingBody> {
         .header("Content-Type", "text/html; charset=UTF-8")
         .body(body)
         .expect("should build internal error response")
+}
+
+// a client gave up on its own connection, which leaves the listener sound
+fn is_connection_error(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::ConnectionRefused | ErrorKind::ConnectionAborted | ErrorKind::ConnectionReset
+    )
 }
 
 fn view<B: Provides<WasiHttp>>(store: &mut StoreCtx<B>) -> WasiHttpCtxView<'_> {
