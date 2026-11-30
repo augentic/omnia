@@ -25,13 +25,27 @@ where
 {
     tracing::info!("starting websocket server for: {}", state.name());
 
-    let Some(handler) = WebSocketHandler::new(state)? else {
+    // subscribe once, before listening: a broadcast receiver only sees what
+    // arrives after it subscribes
+    let handler = WebSocketHandler::new(state)?;
+    let events = match &handler {
+        Some(handler) => Some(handler.events().await?),
+        None => None,
+    };
+
+    // listen whether or not a guest takes events, so a failed listen fails
+    // the trigger
+    let stop = {
+        let state = state.clone();
+        async move { state.stopped().await }.boxed()
+    };
+    let mut backends = state.backends().clone();
+    Provides::<WasiWebSocket>::borrow(&mut backends).listen(stop).await?;
+
+    let (Some(handler), Some(mut events)) = (handler, events) else {
         tracing::info!("no guest exports the websocket handler; websocket trigger inert");
         return Ok(());
     };
-
-    // subscribe once: a broadcast receiver only sees what arrives after it subscribes
-    let mut events = handler.events().await?;
     let mut handling = JoinSet::new();
 
     // take events until the runtime stops or the stream ends

@@ -40,6 +40,8 @@ mod generated {
 use std::fmt::Debug;
 use std::sync::Arc;
 
+use futures::FutureExt as _;
+use futures::future::BoxFuture;
 pub use omnia_core::FutureResult;
 use omnia_core::{Host, HostCtx, Provides, Runtime, StoreCtx};
 use wasmtime::component::Linker;
@@ -85,4 +87,20 @@ pub trait WebSocketClient: Debug + Send + Sync + 'static {
     ///
     /// Returns an error if the connection fails.
     fn endpoint(&self) -> FutureResult<Arc<dyn Endpoint>>;
+
+    /// Start serving the clients the backend accepts itself, until `stop` resolves.
+    ///
+    /// The trigger calls it once as it starts, whether or not a guest takes
+    /// events, and the returned future resolves once the backend serves.
+    /// `stop` resolves when the runtime stops. The default ignores it and
+    /// succeeds, for a backend that accepts no clients of its own.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the backend cannot serve, such as when its address
+    /// is taken.
+    fn listen(&self, stop: BoxFuture<'static, ()>) -> FutureResult<()> {
+        drop(stop);
+        async { Ok(()) }.boxed()
+    }
 }
