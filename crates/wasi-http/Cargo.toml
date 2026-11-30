@@ -37,9 +37,6 @@ wasmtime-wasi-http.workspace = true
 # validity) before it becomes a TLS identity.
 x509-cert.workspace = true
 
-[target.'cfg(unix)'.dependencies]
-rustix.workspace = true
-
 [dev-dependencies]
 hyper = { workspace = true, features = ["client", "http1", "http2", "server"] }
 omnia = { path = "../omnia" }

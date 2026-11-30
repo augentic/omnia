@@ -27,7 +27,7 @@ Unreleased
   - The header limit, 30 seconds by default, is how long a new connection has to send its first request's head.
   - The idle limit, 75 seconds by default, is how long a connection may go with no request in flight after its first.
   - The send limit, 30 seconds by default, is how long a response may wait on a client that has stopped reading. Time the guest takes to write is not counted.
-  - The cap is unset by default, which is the smaller of half the descriptors the process may hold and twice the concurrency gate's slots.
+  - The cap is unset by default, which is twice the concurrency gate's slots.
 
 ### Changed
 
@@ -92,7 +92,7 @@ Unreleased
   - `delete_object` takes `when: Option<Etag>` and returns `Result<(), Option<Etag>>`.
   - A backend that keeps no etag of its own reports `Etag::of` the stored bytes. One that cannot check `when` in the same step as the write fails with `Error::Unsupported`.
 - **A blob write past its size or limit is refused:** a `put` whose stream passes its declared size, or its backend's limit when it declares none, fails as `invalid` once it does, and the host reads no further. One that declares more than the limit fails at once. Nothing is stored. A guest that wrote an object over 256 MiB, by raising `MAX_MEMORY_BYTES` or by streaming without the SDK, now needs a backend whose `BlobStoreClient::limits` states a higher limit. No setting raises it ([#497](https://github.com/augentic/omnia/issues/497)).
-- **The HTTP trigger holds connections to limits, and caps them:** a connection that sends no request head within `HTTP_HEADER_TIMEOUT_MS`, or sits idle for `HTTP_IDLE_TIMEOUT_MS`, is closed. So is one whose response waits `HTTP_SEND_TIMEOUT_MS` on a client that has stopped reading, which logs a warning and frees the guest's slot of the concurrency gate. Over HTTP/2, that connection's other requests end too. The server holds at most `HTTP_MAX_CONNECTIONS` connections, by default the smaller of half the descriptors the process may hold and twice the gate's slots. At the cap, the connection quiet the longest is closed to admit a new one, and a new connection waits while every connection is serving a request. Set a proxy's idle timeout below `HTTP_IDLE_TIMEOUT_MS` ([#496](https://github.com/augentic/omnia/issues/496)).
+- **The HTTP trigger holds connections to limits, and caps them:** a connection that sends no request head within `HTTP_HEADER_TIMEOUT_MS`, or sits idle for `HTTP_IDLE_TIMEOUT_MS`, is closed. So is one whose response waits `HTTP_SEND_TIMEOUT_MS` on a client that has stopped reading, which logs a warning and frees the guest's slot of the concurrency gate. Over HTTP/2, that connection's other requests end too. The server holds at most `HTTP_MAX_CONNECTIONS` connections, by default twice the gate's slots. At the cap, a new connection waits to be accepted until an open one closes. Keep the cap below the descriptors the process may hold, and set a proxy's idle timeout below `HTTP_IDLE_TIMEOUT_MS` ([#496](https://github.com/augentic/omnia/issues/496)).
 - **`ServerOptions` has new fields:** `omnia_wasi_http::ServerOptions` gains `header_timeout`, `idle_timeout`, `send_timeout`, and `max_connections`, so a struct literal that names every field adds them or ends in `..ServerOptions::default()` ([#496](https://github.com/augentic/omnia/issues/496)).
 
 ### Fixed

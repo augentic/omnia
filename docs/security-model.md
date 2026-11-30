@@ -115,7 +115,7 @@ Sandboxing without resource limits is denial-of-service waiting to happen. Each 
 | ----- | -------- | ------- |
 | Wall-clock time | `GUEST_TIMEOUT_MS` | 30 s (server invocations and server-rooted link hops; a command-mode chain, link hops included, is uncapped) |
 | Response streaming | `HTTP_STREAM_TIMEOUT_MS` | off (an HTTP response body streams on after its head, which `GUEST_TIMEOUT_MS` stops at) |
-| HTTP connections | `HTTP_HEADER_TIMEOUT_MS`, `HTTP_IDLE_TIMEOUT_MS`, `HTTP_SEND_TIMEOUT_MS`, `HTTP_MAX_CONNECTIONS` | 30 s to send a first request's head, 75 s idle, 30 s waiting on a client that stopped reading, and at most the smaller of half the process's descriptors and twice the gate's slots |
+| HTTP connections | `HTTP_HEADER_TIMEOUT_MS`, `HTTP_IDLE_TIMEOUT_MS`, `HTTP_SEND_TIMEOUT_MS`, `HTTP_MAX_CONNECTIONS` | 30 s to send a first request's head, 75 s idle, 30 s waiting on a client that stopped reading, and at most twice the gate's slots |
 | Linear memory | `MAX_MEMORY_BYTES` | 256 MiB |
 | Instruction budget | `MAX_FUEL` | off (`0`) |
 | Preemption granularity | `EPOCH_TICK_MS` | 10 ms |

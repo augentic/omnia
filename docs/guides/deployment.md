@@ -101,7 +101,7 @@ An HTTP deployment can also answer a probe itself. Set [`HTTP_HEALTH_PATH`](../r
 - wins over a guest route that covers it, while a path below it goes to the guest;
 - exists only where the HTTP trigger runs, and a deployment with no guest serving HTTP logs a warning when the variable is set.
 
-A probe's connection counts toward [`HTTP_MAX_CONNECTIONS`](../reference/configuration.md#http-trigger). At the cap, it takes the place of the connection quiet the longest, and waits while every connection is serving a request. A probe's timeout then fails it.
+A probe's connection counts toward [`HTTP_MAX_CONNECTIONS`](../reference/configuration.md#http-trigger). At the cap, it waits to be accepted until an open connection closes, which an idle one does at `HTTP_IDLE_TIMEOUT_MS`. A probe whose timeout is shorter fails while the server is full of connections.
 
 Not ready is a refused connection. On shutdown the trigger drops its listener before in-flight requests drain, so a probe made after that point is refused rather than answered.
 
@@ -138,6 +138,7 @@ An orchestrator whose grace period ends first kills the process mid-drain, cutti
 - [ ] `RUST_LOG=info` and `OTEL_EXPORTER_OTLP_ENDPOINT` set
 - [ ] Readiness keyed on the `omnia ready` log line, TCP on `HTTP_ADDR`, or an HTTP probe on `HTTP_HEALTH_PATH`
 - [ ] The idle timeout of any proxy or load balancer in front set below `HTTP_IDLE_TIMEOUT_MS`, so the proxy, not the runtime, closes a kept-alive connection ([configuration](../reference/configuration.md#http-trigger))
+- [ ] `HTTP_MAX_CONNECTIONS`, twice the gate's slots by default, below the process's descriptor limit (`ulimit -n`), with room left for guests' outgoing connections and files
 - [ ] Orchestrator grace period (`terminationGracePeriodSeconds` on Kubernetes) longer than `GUEST_TIMEOUT_MS`, plus `HTTP_STREAM_TIMEOUT_MS` where responses stream ([shutdown](#shutdown))
 - [ ] Mounts limited to the directories guests actually need, read-only unless writes are required ([security model](../security-model.md))
 - [ ] `[env] inherit` (or `--env`) names each host variable guests read, since they see no other ([configuration](../reference/configuration.md#deployment-manifest-omniatoml))

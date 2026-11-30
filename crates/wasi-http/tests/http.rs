@@ -1153,46 +1153,41 @@ async fn quiet_stream() {
     runtime.shutdown();
 }
 
-// With a cap of one, a new connection closes the idle one to be admitted. A
-// later connection waits while the only one is reading a stream, and is
-// answered once that one closes.
+// With a cap of one, a second connection waits to be accepted while the first
+// sits idle, and is answered once the idle limit closes the first.
 #[tokio::test]
 async fn connection_cap() {
+    const IDLE_TIMEOUT: Duration = Duration::from_secs(1);
+
     let options = ServerOptions {
+        idle_timeout: IDLE_TIMEOUT,
         max_connections: NonZeroUsize::new(1),
         ..ServerOptions::default()
     };
     let (runtime, addr) = serve_stream(options, None).await;
 
-    // an idle connection gives way to a new one
     let (mut first, first_conn) = http1_client(addr).await;
     assert_eq!(fetch(&mut first, "/stream/slow").await, "slow");
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(!first_conn.is_finished(), "an answered connection stays open");
-    let (mut second, second_conn) = http1_client(addr).await;
-    assert_eq!(fetch(&mut second, "/stream/slow").await, "slow");
-    let _ = tokio::time::timeout(Duration::from_secs(10), first_conn)
-        .await
-        .expect("the idle connection is closed");
-
-    // a busy connection does not, so a new one waits until it closes
-    second.ready().await.expect("the connection is ready");
-    let endless = second.send_request(stream_request("/stream/endless")).await.expect("answered");
-    let mut endless = endless.into_body();
-    endless.frame().await.expect("a chunk").expect("the chunk reads");
-    let (mut third, _third_conn) = http1_client(addr).await;
-    let waiting = tokio::spawn(async move { fetch(&mut third, "/stream/slow").await });
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    let quiet = Instant::now();
+    let (mut second, _second_conn) = http1_client(addr).await;
+    let waiting = tokio::spawn(async move { fetch(&mut second, "/stream/slow").await });
+    tokio::time::sleep(IDLE_TIMEOUT / 2).await;
     assert!(!waiting.is_finished(), "a connection over the cap waits");
 
-    drop(endless);
-    drop(second);
-    second_conn.abort();
     let answered = tokio::time::timeout(Duration::from_secs(10), waiting)
         .await
         .expect("the waiting connection is answered")
         .expect("the request task joins");
     assert_eq!(answered, "slow");
+    assert!(
+        quiet.elapsed() >= IDLE_TIMEOUT,
+        "answered {:?} after the first went quiet",
+        quiet.elapsed()
+    );
+    let _ = tokio::time::timeout(Duration::from_secs(10), first_conn)
+        .await
+        .expect("the idle connection is closed");
+    drop(first);
 
     runtime.shutdown();
 }

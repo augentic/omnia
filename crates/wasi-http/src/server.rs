@@ -26,7 +26,7 @@ use omnia_core::{
     FromEnv, HttpRoutes, Lease, LeaseError, Provides, Runtime, StoreCtx, TriggerRouter, telemetry,
 };
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::sync::{Semaphore, oneshot};
 use tokio::task::JoinSet;
 use tracing::{Instrument, info_span, instrument};
 use wasmtime::AsContextMut as _;
@@ -34,7 +34,7 @@ use wasmtime_wasi_http::io::TokioIo;
 use wasmtime_wasi_http::p3::bindings::ServiceIndices;
 use wasmtime_wasi_http::p3::bindings::http::types as wasi;
 
-use self::connection::Connections;
+use self::connection::Connection;
 use super::{WasiHttp, WasiHttpCtxView};
 
 /// The streaming body of a response produced by [`HttpHandler::handle`].
@@ -86,11 +86,12 @@ pub struct ServerOptions {
     /// not counted. Over HTTP/2, the connection's other requests end too.
     #[env(from = "HTTP_SEND_TIMEOUT_MS", default = "30000", with = omnia_core::env::millis)]
     pub send_timeout: Duration,
-    /// The most connections the server holds at once (`HTTP_MAX_CONNECTIONS`, unset: the smaller of half the descriptors the process may hold and twice the concurrency gate's slots).
+    /// The most connections the server holds at once (`HTTP_MAX_CONNECTIONS`, unset: twice the concurrency gate's slots).
     ///
-    /// At the cap, the connection that has gone longest with no request in
-    /// flight is closed to admit a new one. A new connection waits while
-    /// every connection is serving a request.
+    /// At the cap, a new connection waits to be accepted until an open one
+    /// closes, for instance at the [idle limit](Self::idle_timeout). Keep it
+    /// below the descriptors the process may hold, which guests' outgoing
+    /// connections and files share.
     #[env(from = "HTTP_MAX_CONNECTIONS")]
     pub max_connections: Option<NonZeroUsize>,
 }
@@ -125,6 +126,14 @@ impl ServerOptions {
             ensure!(!limit.is_zero(), "{name} must be at least 1");
         }
         Ok(())
+    }
+
+    // twice the slots lets a kept-alive connection wait beside each busy one
+    fn connection_cap(&self, slots: u32) -> usize {
+        self.max_connections.map_or_else(
+            || usize::try_from(slots).unwrap_or(usize::MAX).saturating_mul(2),
+            usize::from,
+        )
     }
 }
 
@@ -237,27 +246,30 @@ where
     /// Returns an error if the listener's address cannot be read.
     pub async fn serve(&self, listener: TcpListener) -> Result<()> {
         let addr = listener.local_addr().context("reading http listener address")?;
-        let max_connections = connection::max_connections(
-            &self.options,
-            self.state.options().concurrent_invocations(),
-        );
+        let max_connections =
+            self.options.connection_cap(self.state.options().concurrent_invocations());
         tracing::info!(max_connections, "{} http server listening on: {addr}", self.component);
 
         // built once, cloned per connection; hyper's own head timer stays off
         // because the connection limits cover it
         let mut builder = auto::Builder::new(TokioExecutor::new());
         builder.http1().header_read_timeout(None);
-        let admission = Connections::new(max_connections, &self.options);
+        let permits = Arc::new(Semaphore::new(max_connections.min(Semaphore::MAX_PERMITS)));
         let mut connections = JoinSet::new();
 
         // listen for requests until terminated
         loop {
-            let (stream, _) = tokio::select! {
+            let admit = async {
+                let permit =
+                    Arc::clone(&permits).acquire_owned().await.map_err(std::io::Error::other)?;
+                listener.accept().await.map(|(stream, _)| (permit, stream))
+            };
+            let (permit, stream) = tokio::select! {
                 biased;
                 () = self.state.stopped() => break,
                 Some(_) = connections.join_next(), if !connections.is_empty() => continue,
-                accepted = listener.accept() => match accepted {
-                    Ok(conn) => conn,
+                accepted = admit => match accepted {
+                    Ok(admitted) => admitted,
                     Err(error) if is_connection_error(&error) => {
                         tracing::debug!(%error, "accept error");
                         continue;
@@ -274,24 +286,20 @@ where
                     }
                 },
             };
-            let admitted = tokio::select! {
-                biased;
-                () = self.state.stopped() => break,
-                admitted = admission.admit() => admitted,
-            };
             if let Err(error) = stream.set_nodelay(true) {
                 tracing::warn!(%error, "failed to set TCP_NODELAY");
             }
             let stream = TokioIo::new(stream);
+            let connection = Connection::new(&self.options);
             let handler = self.clone();
             let builder = builder.clone();
             let state = self.state.clone();
 
             connections.spawn(async move {
-                let connection = Arc::clone(admitted.connection());
+                let tracker = Arc::clone(&connection);
                 let service = service_fn(move |request| {
                     let handler = handler.clone();
-                    let request_guard = connection.begin();
+                    let request_guard = tracker.begin();
                     async move {
                         let response =
                             handler.handle(request).await.unwrap_or_else(|_| internal_error());
@@ -299,10 +307,10 @@ where
                     }
                 });
                 let conn = builder.serve_connection_with_upgrades(stream, service);
-                admitted
-                    .connection()
+                connection
                     .drive(conn, state.stopped(), auto::UpgradeableConnection::graceful_shutdown)
                     .await;
+                drop(permit);
             });
         }
 
