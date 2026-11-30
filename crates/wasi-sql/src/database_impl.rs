@@ -9,7 +9,7 @@ use crate::generated::omnia::sql::database::{
     self as wit, Host, HostDatabase, HostDatabaseWithStore,
 };
 use crate::generated::omnia::sql::types::{self, Value};
-use crate::{Connection, Error, Result, ResultSet, SqlClient, Statement, WasiSql};
+use crate::{Connection, Error, Limits, Result, ResultSet, SqlClient, Statement, WasiSql};
 
 // The first keywords of a statement that starts or ends a transaction or a
 // savepoint, which only `transactions` may do. `PREPARE` is refused only
@@ -61,9 +61,10 @@ impl<T> HostDatabaseWithStore<T> for WasiSql {
         params: Vec<Option<Value>>,
     ) -> Result<types::ResultSet> {
         let statement = statement(sql, params)?;
+        let limits = accessor.with(|mut store| store.get().client.limits());
         let connection = DatabaseHandle::connection(accessor, &self_).await?;
-        let selected = connection.select(statement.sql, statement.params).await?;
-        Selected::new(selected)?.into_result_set(accessor)
+        let selected = connection.select_within(statement.sql, statement.params, limits).await?;
+        Selected::new(selected, limits)?.into_result_set(accessor)
     }
 
     async fn execute(
@@ -183,13 +184,22 @@ pub struct Selected {
 
 impl Selected {
     // A row that does not hold one value for each column is the backend's
-    // fault, so it is `other`.
-    pub fn new(selected: ResultSet) -> Result<Self> {
+    // fault, so it is `other`. A backend that read past `limits` is held to
+    // them here.
+    pub fn new(selected: ResultSet, limits: Limits) -> Result<Self> {
         let ResultSet { columns, rows } = selected;
+        let mut size = 0_u64;
         let rows = rows
             .into_iter()
             .zip(1..)
             .map(|(row, n)| {
+                size = size.saturating_add(row.byte_size());
+                if size > limits.max_bytes {
+                    return Err(Error::Invalid(format!(
+                        "the result passes its backend's limit of {} bytes",
+                        limits.max_bytes
+                    )));
+                }
                 if row.fields.len() != columns.len() {
                     return Err(Error::Other(format!(
                         "row {n} holds {} values for {} columns",

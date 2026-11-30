@@ -4,24 +4,28 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::env::{self, VarError};
-use std::iter;
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use std::{fmt, iter};
 
 use anyhow::{Context, Result, ensure};
 use futures::FutureExt;
 use omnia_core::Connect;
-use parking_lot::{Condvar, Mutex};
+use parking_lot::Mutex;
 use rusqlite::config::DbConfig;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::limits::Limit;
 use rusqlite::types::{Value as SqliteValue, ValueRef};
-use rusqlite::{Connection as SqliteConnection, ErrorCode, Statement as SqliteStatement, ffi};
+use rusqlite::{
+    Connection as SqliteConnection, ErrorCode, InterruptHandle, Statement as SqliteStatement, ffi,
+};
+use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard};
 use tracing::instrument;
 
 use crate::resource::{Connection, FutureResult};
-use crate::{Error, Field, ResultSet, Row, SqlClient, Statement, Value};
+use crate::{Error, Field, Limits, ResultSet, Row, SqlClient, Statement, Value};
 
 const DEFAULT: &str = "default";
 
@@ -72,9 +76,16 @@ fn var(key: &str) -> Result<Option<String>> {
 /// fails with [`Error::NotFound`]. Names match case-insensitively. Dates,
 /// times, and timestamps are stored as the text they are given.
 ///
-/// Every handle on a database shares its connection. While a transaction is
-/// open, a call on any other handle waits for it to end, and fails with
-/// [`Error::Unavailable`] after five seconds.
+/// Every handle on a database shares its connection, so one statement runs on
+/// it at a time:
+///
+/// - A call waits for another call's statement, and for a transaction another
+///   handle holds. It fails with [`Error::Unavailable`] after five seconds in
+///   all.
+/// - A call dropped while it waits never runs.
+/// - A call dropped while its statement runs interrupts the statement, which
+///   undoes what the statement changed. An interrupted write inside a
+///   transaction rolls the whole transaction back.
 ///
 /// It refuses, with [`Error::Denied`], the statements that reach a file
 /// beyond its database:
@@ -165,16 +176,18 @@ fn authorize(context: AuthContext<'_>) -> Authorization {
     }
 }
 
-// How long a call waits for another handle's transaction to end, which
-// matches rusqlite's busy timeout.
+// How long a call waits for the database, behind another call's statement or
+// another handle's transaction, which matches rusqlite's busy timeout.
 const TRANSACTION_WAIT: Duration = Duration::from_secs(5);
 
 // One declared database, whose connection every handle shares.
-#[derive(Debug)]
 struct Database {
     name: String,
-    session: Mutex<Session>,
-    released: Condvar,
+    session: Arc<AsyncMutex<Session>>,
+    released: Notify,
+    // interrupts whichever statement runs on the connection, so only the
+    // call whose statement runs fires it
+    interrupt: InterruptHandle,
     // a copy of `Session::holder`, 0 for none, so a handle that holds no
     // transaction drops without taking the lock
     holder: AtomicU64,
@@ -188,30 +201,36 @@ struct Session {
 }
 
 impl Database {
-    const fn new(name: String, conn: SqliteConnection) -> Self {
+    fn new(name: String, conn: SqliteConnection) -> Self {
         Self {
             name,
-            session: Mutex::new(Session { conn, holder: None }),
-            released: Condvar::new(),
+            interrupt: conn.get_interrupt_handle(),
+            session: Arc::new(AsyncMutex::new(Session { conn, holder: None })),
+            released: Notify::new(),
             holder: AtomicU64::new(0),
             next_handle: AtomicU64::new(1),
         }
     }
 
-    // Runs `work` once no other handle's transaction holds the database.
-    fn with<T>(&self, handle: u64, work: impl FnOnce(&mut Session) -> Result<T>) -> Result<T> {
-        let mut session = self.session.lock();
-        let held = |session: &mut Session| session.holder.is_some_and(|holder| holder != handle);
-        let deadline = Instant::now() + TRANSACTION_WAIT;
-        if self.released.wait_while_until(&mut session, held, deadline).timed_out() {
+    // Takes the session once no other handle's transaction holds it. Both
+    // waits share one deadline, and neither holds a thread.
+    async fn take(&self, handle: u64) -> Result<OwnedMutexGuard<Session>> {
+        let taken = async {
+            loop {
+                let mut released = pin!(self.released.notified());
+                released.as_mut().enable();
+                let session = Arc::clone(&self.session).lock_owned().await;
+                if session.holder.is_none_or(|holder| holder == handle) {
+                    return session;
+                }
+                drop(session);
+                released.await;
+            }
+        };
+        tokio::time::timeout(TRANSACTION_WAIT, taken).await.map_err(|_elapsed| {
             let name = &self.name;
-            return Err(
-                Error::Unavailable(format!("database `{name}` is held by a transaction")).into()
-            );
-        }
-        let outcome = work(&mut session);
-        drop(session);
-        outcome
+            Error::Unavailable(format!("database `{name}` is busy with another call")).into()
+        })
     }
 
     fn hold(&self, session: &mut Session, handle: u64) {
@@ -222,7 +241,89 @@ impl Database {
     fn release(&self, session: &mut Session) {
         session.holder = None;
         self.holder.store(0, Ordering::Release);
-        self.released.notify_all();
+        self.released.notify_waiters();
+    }
+
+    // A failed `COMMIT` leaves the transaction open, for the rollback that
+    // follows it.
+    fn finish(&self, session: &mut Session, sql: &'static str) -> Result<()> {
+        let finished = session.conn.execute_batch(sql);
+        if session.conn.is_autocommit() {
+            self.release(session);
+        }
+        finished.map_err(|err| failure(err, &format!("failed to run `{sql}`")))
+    }
+}
+
+impl fmt::Debug for Database {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Database").field("name", &self.name).finish_non_exhaustive()
+    }
+}
+
+// Where a call's work stands, shared by the call's future and the blocking
+// work that runs its statement.
+#[derive(Debug, Default)]
+struct Turn(Mutex<Stage>);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Stage {
+    #[default]
+    Waiting,
+    Running,
+    Dropped,
+    Done,
+}
+
+impl Turn {
+    // false once the call was dropped, so its work never starts
+    fn start(&self) -> bool {
+        let mut stage = self.0.lock();
+        if *stage == Stage::Dropped {
+            return false;
+        }
+        *stage = Stage::Running;
+        true
+    }
+
+    // Marks the call's own statements done, before any cleanup the work runs
+    // after them, so an interrupt never reaches the cleanup.
+    fn finish(&self) {
+        let mut stage = self.0.lock();
+        if *stage == Stage::Running {
+            *stage = Stage::Done;
+        }
+    }
+
+    fn dropped(&self) -> bool {
+        *self.0.lock() == Stage::Dropped
+    }
+}
+
+// Held by a call's future. Dropping the call stops its work: before it
+// starts, or by interrupting its statement while it runs. The interrupt fires
+// under the turn's lock, so it cannot reach a statement that runs after the
+// call's own.
+struct Interrupt {
+    turn: Arc<Turn>,
+    database: Arc<Database>,
+}
+
+impl Drop for Interrupt {
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the interrupt fires under the lock, so no later statement can start first"
+    )]
+    fn drop(&mut self) {
+        let mut stage = self.turn.0.lock();
+        match *stage {
+            Stage::Waiting => *stage = Stage::Dropped,
+            Stage::Running => {
+                *stage = Stage::Dropped;
+                self.database.interrupt.interrupt();
+            }
+            Stage::Dropped | Stage::Done => {}
+        }
     }
 }
 
@@ -243,18 +344,41 @@ impl SqliteConn {
         Self(Arc::new(Handle { database, id }))
     }
 
-    // rusqlite blocks, and waits on other handles' transactions, so its work
-    // never pins an executor thread
+    // rusqlite blocks, so its work runs on a blocking thread, which a call
+    // takes only once it holds the database
     fn blocking<T: Send + 'static>(
-        &self, work: impl FnOnce(&Handle) -> Result<T> + Send + 'static,
+        &self, work: impl FnOnce(&Handle, &mut Session, &Turn) -> Result<T> + Send + 'static,
     ) -> FutureResult<T> {
         let handle = Arc::clone(&self.0);
         async move {
-            tokio::task::spawn_blocking(move || work(&handle))
-                .await
-                .context("SQLite task panicked")?
+            let mut session = handle.database.take(handle.id).await?;
+            let turn = Arc::new(Turn::default());
+            let _interrupt = Interrupt {
+                turn: Arc::clone(&turn),
+                database: Arc::clone(&handle.database),
+            };
+            tokio::task::spawn_blocking(move || {
+                if !turn.start() {
+                    anyhow::bail!("the call was dropped before it ran");
+                }
+                let outcome = work(&handle, &mut session, &turn);
+                turn.finish();
+                outcome
+            })
+            .await
+            .context("SQLite task panicked")?
         }
         .boxed()
+    }
+
+    // transaction control runs to its end once it starts
+    fn controlling(
+        &self, work: impl FnOnce(&Handle, &mut Session) -> Result<()> + Send + 'static,
+    ) -> FutureResult<()> {
+        self.blocking(move |handle, session, turn| {
+            turn.finish();
+            work(handle, session)
+        })
     }
 }
 
@@ -266,17 +390,22 @@ impl Connection for SqliteConn {
 
     fn execute(&self, sql: String, params: Vec<Value>) -> FutureResult<u64> {
         tracing::trace!("executing statement: {sql}");
-        self.blocking(move |handle| handle.run(|conn| execute(conn, &sql, &params)))
+        self.blocking(move |handle, session, turn| {
+            handle.run(session, turn, |conn| execute(conn, &sql, &params))
+        })
     }
 
     fn batch(&self, statements: Vec<Statement>) -> FutureResult<Vec<u64>> {
         tracing::trace!("executing a batch of {} statements", statements.len());
-        self.blocking(move |handle| {
-            handle.run(|conn| {
+        self.blocking(move |handle, session, turn| {
+            handle.run(session, turn, |conn| {
                 let tx = conn.transaction().map_err(|err| failure(err, "failed to begin batch"))?;
                 let counts = statements
                     .iter()
-                    .map(|statement| execute(&tx, &statement.sql, &statement.params))
+                    .map(|statement| {
+                        anyhow::ensure!(!turn.dropped(), "the batch was dropped as it ran");
+                        execute(&tx, &statement.sql, &statement.params)
+                    })
                     .collect::<Result<Vec<_>>>()?;
                 tx.commit().map_err(|err| failure(err, "failed to commit batch"))?;
                 Ok(counts)
@@ -285,20 +414,28 @@ impl Connection for SqliteConn {
     }
 
     fn select(&self, sql: String, params: Vec<Value>) -> FutureResult<ResultSet> {
+        self.select_within(sql, params, Limits { max_bytes: u64::MAX })
+    }
+
+    fn select_within(
+        &self, sql: String, params: Vec<Value>, limits: Limits,
+    ) -> FutureResult<ResultSet> {
         tracing::trace!("executing query: {sql}");
-        self.blocking(move |handle| handle.run(|conn| select(conn, &sql, &params)))
+        self.blocking(move |handle, session, turn| {
+            handle.run(session, turn, |conn| select(conn, &sql, &params, limits))
+        })
     }
 
     fn begin(&self) -> FutureResult<()> {
-        self.blocking(Handle::begin)
+        self.controlling(Handle::begin)
     }
 
     fn commit(&self) -> FutureResult<()> {
-        self.blocking(Handle::commit)
+        self.controlling(Handle::commit)
     }
 
     fn rollback(&self) -> FutureResult<()> {
-        self.blocking(Handle::rollback)
+        self.controlling(Handle::rollback)
     }
 }
 
@@ -306,68 +443,69 @@ impl Handle {
     // SQLite can run transaction control the host's check misses, since it
     // skips a leading byte-order mark and does not nest block comments, so a
     // call is refused for what it did to a transaction it does not own.
-    fn run<T>(&self, work: impl FnOnce(&mut SqliteConnection) -> Result<T>) -> Result<T> {
-        self.database.with(self.id, |session| {
-            let held = session.holder == Some(self.id);
-            let outcome = work(&mut session.conn);
+    fn run<T>(
+        &self, session: &mut Session, turn: &Turn,
+        work: impl FnOnce(&mut SqliteConnection) -> Result<T>,
+    ) -> Result<T> {
+        let held = session.holder == Some(self.id);
+        let outcome = work(&mut session.conn);
+        turn.finish();
 
-            match (held, session.conn.is_autocommit()) {
-                (false, false) => {
-                    drop(session.conn.execute_batch("ROLLBACK"));
-                    Err(control("opened"))
-                }
-                // SQLite also ends a transaction itself, on some failures
-                (true, true) => {
-                    self.database.release(session);
-                    outcome?;
-                    Err(control("ended"))
-                }
-                _ => outcome,
+        match (held, session.conn.is_autocommit()) {
+            (false, false) => {
+                drop(session.conn.execute_batch("ROLLBACK"));
+                Err(control("opened"))
             }
-        })
-    }
-
-    fn begin(&self) -> Result<()> {
-        self.database.with(self.id, |session| {
-            session.conn.execute_batch("BEGIN").map_err(|err| failure(err, "failed to begin"))?;
-            self.database.hold(session, self.id);
-            Ok(())
-        })
-    }
-
-    fn commit(&self) -> Result<()> {
-        self.database.with(self.id, |session| {
-            if session.holder != Some(self.id) {
-                return Err(Error::Invalid("no transaction is open to commit".to_owned()).into());
+            // SQLite also ends a transaction itself, on some failures and on
+            // an interrupted write
+            (true, true) => {
+                self.database.release(session);
+                outcome?;
+                Err(control("ended"))
             }
-            self.finish(session, "COMMIT")
-        })
-    }
-
-    fn rollback(&self) -> Result<()> {
-        self.database.with(self.id, |session| {
-            if session.holder != Some(self.id) {
-                return Ok(());
-            }
-            self.finish(session, "ROLLBACK")
-        })
-    }
-
-    // A failed `COMMIT` leaves the transaction open, for the rollback that
-    // follows it.
-    fn finish(&self, session: &mut Session, sql: &'static str) -> Result<()> {
-        let finished = session.conn.execute_batch(sql);
-        if session.conn.is_autocommit() {
-            self.database.release(session);
+            _ => outcome,
         }
-        finished.map_err(|err| failure(err, &format!("failed to run `{sql}`")))
+    }
+
+    fn begin(&self, session: &mut Session) -> Result<()> {
+        session.conn.execute_batch("BEGIN").map_err(|err| failure(err, "failed to begin"))?;
+        self.database.hold(session, self.id);
+        Ok(())
+    }
+
+    fn commit(&self, session: &mut Session) -> Result<()> {
+        if session.holder != Some(self.id) {
+            return Err(Error::Invalid("no transaction is open to commit".to_owned()).into());
+        }
+        self.database.finish(session, "COMMIT")
+    }
+
+    fn rollback(&self, session: &mut Session) -> Result<()> {
+        if session.holder != Some(self.id) {
+            return Ok(());
+        }
+        self.database.finish(session, "ROLLBACK")
     }
 }
 
+// A drop can run on an executor thread, so the rollback goes to a blocking
+// thread whenever a runtime is there to take it.
 impl Drop for Handle {
     fn drop(&mut self) {
-        if self.database.holder.load(Ordering::Acquire) == self.id {
-            drop(self.rollback());
+        if self.database.holder.load(Ordering::Acquire) != self.id {
+            return;
+        }
+        let database = Arc::clone(&self.database);
+        let id = self.id;
+        let rollback = move || {
+            let mut session = database.session.blocking_lock();
+            if session.holder == Some(id) {
+                drop(database.finish(&mut session, "ROLLBACK"));
+            }
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => drop(runtime.spawn_blocking(rollback)),
+            Err(_) => rollback(),
         }
     }
 }
@@ -392,12 +530,15 @@ fn failure(err: rusqlite::Error, context: &str) -> anyhow::Error {
     }
 }
 
-fn select(conn: &SqliteConnection, sql: &str, params: &[Value]) -> Result<ResultSet> {
+fn select(
+    conn: &SqliteConnection, sql: &str, params: &[Value], limits: Limits,
+) -> Result<ResultSet> {
     let mut stmt = prepare(conn, sql, params)?;
     let columns: Vec<String> = stmt.column_names().map(ToString::to_string).collect();
 
     let mut rows = stmt.raw_query();
     let mut selected = Vec::new();
+    let mut size = 0_u64;
     while let Some(row) = rows.next().map_err(|err| failure(err, "failed to fetch row"))? {
         let mut fields = Vec::with_capacity(columns.len());
         for (i, name) in columns.iter().enumerate() {
@@ -407,7 +548,16 @@ fn select(conn: &SqliteConnection, sql: &str, params: &[Value]) -> Result<Result
                 value: from_sqlite(value)?,
             });
         }
-        selected.push(Row { fields });
+        let row = Row { fields };
+        size = size.saturating_add(row.byte_size());
+        if size > limits.max_bytes {
+            let max_bytes = limits.max_bytes;
+            return Err(Error::Invalid(format!(
+                "the result passes its backend's limit of {max_bytes} bytes"
+            ))
+            .into());
+        }
+        selected.push(row);
     }
 
     Ok(ResultSet {

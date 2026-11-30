@@ -123,6 +123,8 @@ Sandboxing without resource limits is denial-of-service waiting to happen. Each 
 
 A blob write is held to its backend's limit, 256 MiB by default, which no variable sets. A write past it fails as `invalid` while it streams, so one guest cannot make the host buffer more.
 
+A SQL query's result is held to its backend's limit the same way, 256 MiB by default. A result past it fails as `invalid` before the guest receives a row.
+
 Epoch interruption preempts CPU-bound guests, so an infinite loop cannot hold an executor thread past the timeout. Pool ceilings (`POOL_MAX_INSTANCES` and friends) cap aggregate resource use across concurrent requests.
 
 ## Filesystem: mounts

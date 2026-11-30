@@ -580,6 +580,16 @@ path = "programs/sql/error_codes.rs"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "sql_oversized"
+path = "programs/sql/oversized.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "sql_runaway"
+path = "programs/sql/runaway.rs"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "sql_sql_db"
 path = "programs/sql/sql_db.rs"
 crate-type = ["cdylib"]

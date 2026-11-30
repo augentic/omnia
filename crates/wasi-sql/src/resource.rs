@@ -3,6 +3,7 @@
 use std::fmt::Debug;
 
 pub use omnia_core::FutureResult;
+use omnia_wasi_types::Limits;
 
 /// A connection to one database, which runs the statements a guest sends.
 ///
@@ -52,6 +53,25 @@ pub trait Connection: Debug + Send + Sync + 'static {
                 .map_or_default(|row| row.fields.iter().map(|field| field.name.clone()).collect());
             Ok(ResultSet { columns, rows })
         })
+    }
+
+    /// Run `sql` with `params` bound and return its columns and the rows it
+    /// selects, within `limits`.
+    ///
+    /// The host runs every guest query through this method, with the limits
+    /// [`SqlClient::limits`](crate::SqlClient::limits) states. A backend that
+    /// overrides it stops reading rows once their [`Row::byte_size`] adds up
+    /// past [`Limits::max_bytes`], and fails with
+    /// [`Error::Invalid`](crate::Error::Invalid).
+    ///
+    /// The default body runs [`select`](Self::select), which reads every row.
+    /// The host checks the limits again, so the guest never receives more,
+    /// but the host holds the whole result first.
+    fn select_within(
+        &self, sql: String, params: Vec<Value>, limits: Limits,
+    ) -> FutureResult<ResultSet> {
+        let _ = limits;
+        self.select(sql, params)
     }
 
     /// Begin a transaction on this connection.
@@ -109,6 +129,34 @@ pub enum Value {
     Binary(Option<Vec<u8>>),
 }
 
+impl Value {
+    // a number counts its width and `NULL` nothing, so text and bytes dominate
+    const fn byte_size(&self) -> u64 {
+        match self {
+            Self::Boolean(Some(_)) => 1,
+            Self::Int32(Some(_)) | Self::Uint32(Some(_)) | Self::Float(Some(_)) => 4,
+            Self::Int64(Some(_)) | Self::Uint64(Some(_)) | Self::Double(Some(_)) => 8,
+            Self::Str(Some(text))
+            | Self::Date(Some(text))
+            | Self::Time(Some(text))
+            | Self::Timestamp(Some(text)) => text.len() as u64,
+            Self::Binary(Some(bytes)) => bytes.len() as u64,
+            Self::Int32(None)
+            | Self::Int64(None)
+            | Self::Uint32(None)
+            | Self::Uint64(None)
+            | Self::Float(None)
+            | Self::Double(None)
+            | Self::Boolean(None)
+            | Self::Str(None)
+            | Self::Date(None)
+            | Self::Time(None)
+            | Self::Timestamp(None)
+            | Self::Binary(None) => 0,
+        }
+    }
+}
+
 /// One column of a row.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Field {
@@ -123,6 +171,25 @@ pub struct Field {
 pub struct Row {
     /// The columns, in select order.
     pub fields: Vec<Field>,
+}
+
+// What a row and each of its fields count beyond their names and values, so
+// many small rows still reach a limit.
+const ROW_BYTES: u64 = size_of::<Row>() as u64;
+const FIELD_BYTES: u64 = size_of::<Field>() as u64;
+
+impl Row {
+    /// The bytes this row counts toward a result's [`Limits`].
+    ///
+    /// Each field counts its name and its value, plus a fixed amount per row
+    /// and per field. A number counts its width, text and bytes their length,
+    /// and `NULL` nothing.
+    #[must_use]
+    pub fn byte_size(&self) -> u64 {
+        self.fields.iter().fold(ROW_BYTES, |size, field| {
+            size.saturating_add(FIELD_BYTES + field.name.len() as u64 + field.value.byte_size())
+        })
+    }
 }
 
 /// One statement of a batch.

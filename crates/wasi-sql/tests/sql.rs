@@ -10,6 +10,10 @@
 //!   only the `Connection` methods without a default, and the suite asserts
 //!   every call that reached it.
 //! - `sql_error_codes` runs against a backend that fails by database name.
+//! - `sql_oversized` runs against the `SQLite` default behind a client that
+//!   states a result limit of 4,096 bytes.
+//! - `sql_runaway` runs on a runtime of its own, so a statement nothing
+//!   interrupts fails the run rather than hanging it.
 
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -20,8 +24,8 @@ use std::time::Duration;
 use omnia::{Connect as _, ExitStatus};
 use omnia_test::host::{Backends, Deployment, scratch};
 use omnia_wasi_sql::{
-    ConnectOptions, Connection, Error, Field, FutureResult, Row, SqlClient, SqlDefault, Statement,
-    Value, WasiSql,
+    ConnectOptions, Connection, Error, Field, FutureResult, Limits, Row, SqlClient, SqlDefault,
+    Statement, Value, WasiSql,
 };
 use tokio::sync::Notify;
 
@@ -137,6 +141,54 @@ async fn sql_confinement() {
     assert!(reached.is_empty(), "the guest reached {reached:?}");
 }
 
+#[tokio::test]
+async fn sql_oversized() {
+    run_guest(test_programs::SQL_OVERSIZED, Limited(in_memory(&[]).await)).await;
+}
+
+const LIMIT: u64 = 4 * 1024;
+
+#[derive(Clone, Debug)]
+struct Limited(SqlDefault);
+
+impl SqlClient for Limited {
+    fn open(&self, name: String) -> FutureResult<Arc<dyn Connection>> {
+        self.0.open(name)
+    }
+
+    fn limits(&self) -> Limits {
+        Limits { max_bytes: LIMIT }
+    }
+}
+
+// A plain test on a runtime of its own, shut down in the background, so a
+// statement no interrupt reaches fails the run rather than hanging it, since
+// a dropped runtime waits for its blocking threads.
+#[test]
+fn sql_runaway() {
+    let runtime =
+        tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+    let (status, rows) = runtime.block_on(async {
+        let sql = in_memory(&[]).await;
+        let backends = Backends::defaults().await.sql(sql.clone());
+        let deployment = Deployment::new().guest("guest", test_programs::SQL_RUNAWAY);
+        let run = deployment.run_host::<WasiSql, _>(backends);
+        let status = tokio::time::timeout(Duration::from_secs(60), run).await;
+        let rows = async {
+            let db = sql.open("default".to_owned()).await?;
+            db.query("SELECT name FROM items".to_owned(), vec![]).await
+        };
+        (status, rows.await)
+    });
+    runtime.shutdown_background();
+
+    let status = status.expect("the guest finishes").expect("guest runs");
+    assert_eq!(status, ExitStatus::SUCCESS, "guest `runaway` failed");
+
+    // Persisted state: neither the dropped insert nor the rolled-back one.
+    assert_eq!(rows.expect("query"), []);
+}
+
 const DATE: &str = "2024-02-29";
 const TIME: &str = "23:59:58.5";
 const STAMP: &str = "2024-02-29 23:59:58";
@@ -148,6 +200,10 @@ const INSERT_MISSING: &str = "INSERT INTO missing (id) VALUES ($1)";
 const ISOLATION: &str = "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE";
 const SELECT_TYPED: &str = "SELECT * FROM typed";
 const SELECT_NONE: &str = "SELECT * FROM typed WHERE false";
+const SELECT_MANY: &str = "SELECT * FROM many";
+
+// above one `typed_row`, and below ten of them
+const SCRIPTED_LIMIT: u64 = 4 * 1024;
 
 #[tokio::test]
 async fn sql_backend_defaults() {
@@ -173,16 +229,17 @@ async fn sql_backend_defaults() {
         Reached::new(1, "execute", INSERT_TYPED, &bound),
         Reached::new(2, "query", SELECT_TYPED, &[]),
         Reached::new(3, "query", SELECT_NONE, &[]),
-        Reached::new(4, "execute", "BEGIN", &[]),
-        Reached::new(4, "execute", ISOLATION, &[]),
-        Reached::new(4, "execute", INSERT, &[Value::Int32(Some(1))]),
-        Reached::new(4, "execute", "COMMIT", &[]),
+        Reached::new(4, "query", SELECT_MANY, &[]),
         Reached::new(5, "execute", "BEGIN", &[]),
-        Reached::new(5, "execute", INSERT_MISSING, &[Value::Int32(Some(1))]),
-        Reached::new(5, "execute", "ROLLBACK", &[]),
+        Reached::new(5, "execute", ISOLATION, &[]),
+        Reached::new(5, "execute", INSERT, &[Value::Int32(Some(1))]),
+        Reached::new(5, "execute", "COMMIT", &[]),
         Reached::new(6, "execute", "BEGIN", &[]),
-        Reached::new(6, "execute", INSERT, &[Value::Int32(Some(2))]),
+        Reached::new(6, "execute", INSERT_MISSING, &[Value::Int32(Some(1))]),
         Reached::new(6, "execute", "ROLLBACK", &[]),
+        Reached::new(7, "execute", "BEGIN", &[]),
+        Reached::new(7, "execute", INSERT, &[Value::Int32(Some(2))]),
+        Reached::new(7, "execute", "ROLLBACK", &[]),
     ];
     assert_eq!(scripted.settled(expected.len()).await, expected);
 }
@@ -225,6 +282,12 @@ impl SqlClient for Scripted {
             Ok(Arc::new(connection) as Arc<dyn Connection>)
         })
     }
+
+    fn limits(&self) -> Limits {
+        Limits {
+            max_bytes: SCRIPTED_LIMIT,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -251,6 +314,7 @@ impl Connection for ScriptedConnection {
         let rows = match sql.as_str() {
             SELECT_TYPED => Ok(vec![typed_row()]),
             SELECT_NONE => Ok(vec![]),
+            SELECT_MANY => Ok(vec![typed_row(); 10]),
             _ => Err(anyhow::anyhow!("unscripted query `{sql}`")),
         };
         self.reach("query", sql, params);

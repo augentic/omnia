@@ -2,7 +2,7 @@ use std::mem;
 use std::sync::Arc;
 
 use omnia_core::HostView;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use wasmtime::component::{Access, Accessor, Resource};
 
 use crate::database_impl::{DatabaseHandle, Selected, statement};
@@ -10,27 +10,31 @@ use crate::generated::omnia::sql::transactions::{
     Host, HostTransaction, HostTransactionWithStore, HostWithStore,
 };
 use crate::generated::omnia::sql::types::{ResultSet, Value};
-use crate::{Connection, Error, Result, SqlClient, WasiSql};
+use crate::{Connection, Error, Limits, Result, SqlClient, WasiSql};
 
 // The host's side of a guest's `transaction` handle. Its calls queue for the
 // one task that owns the transaction's connection, which runs them in the
 // order made and rolls back once the queue closes on an open transaction.
+// Every clone, the guest's handle and each call in flight, holds `_held`, so
+// the task sees when the last of them is gone.
 //
 // Requires a tokio runtime, which every `omnia` deployment provides.
 #[derive(Clone, Debug)]
 pub struct TransactionHandle {
     calls: mpsc::UnboundedSender<Call>,
+    _held: watch::Receiver<()>,
 }
 
 impl TransactionHandle {
     // The task begins the transaction, so a guest that stops awaiting `begin`
     // leaves it to roll back what began.
-    async fn begin(connection: Arc<dyn Connection>) -> Result<Self> {
+    async fn begin(connection: Arc<dyn Connection>, limits: Limits) -> Result<Self> {
         let (calls, queue) = mpsc::unbounded_channel();
+        let (holders, held) = watch::channel(());
         let (began, outcome) = oneshot::channel();
-        tokio::spawn(Task::run(connection, began, queue));
+        tokio::spawn(Task::run(connection, limits, began, queue, holders));
         outcome.await.map_err(|_closed| stopped())??;
-        Ok(Self { calls })
+        Ok(Self { calls, _held: held })
     }
 
     fn lookup<T>(accessor: &Accessor<T, WasiSql>, resource: &Resource<Self>) -> Result<Self> {
@@ -61,8 +65,9 @@ impl<T> HostWithStore<T> for WasiSql {
     async fn begin(
         accessor: &Accessor<T, Self>, database: Resource<DatabaseHandle>,
     ) -> Result<Resource<TransactionHandle>> {
+        let limits = accessor.with(|mut store| store.get().client.limits());
         let connection = DatabaseHandle::connection(accessor, &database).await?;
-        let handle = TransactionHandle::begin(connection).await?;
+        let handle = TransactionHandle::begin(connection, limits).await?;
         Ok(accessor.with(|mut store| store.get().table.push(handle))?)
     }
 }
@@ -115,6 +120,7 @@ enum Call {
 // The connection while the transaction is open, released as it ends.
 struct Task {
     state: std::result::Result<Arc<dyn Connection>, Ended>,
+    limits: Limits,
 }
 
 #[derive(Clone, Copy)]
@@ -126,9 +132,12 @@ enum Ended {
 }
 
 impl Task {
+    // A call the guest drops while it holds the transaction runs to its end,
+    // since stopping a write midway can roll back the whole transaction. Once
+    // nothing holds the transaction, the running call is dropped instead.
     async fn run(
-        connection: Arc<dyn Connection>, began: oneshot::Sender<Result<()>>,
-        mut queue: mpsc::UnboundedReceiver<Call>,
+        connection: Arc<dyn Connection>, limits: Limits, began: oneshot::Sender<Result<()>>,
+        mut queue: mpsc::UnboundedReceiver<Call>, holders: watch::Sender<()>,
     ) {
         if let Err(err) = connection.begin().await {
             drop(began.send(Err(err.into())));
@@ -138,17 +147,13 @@ impl Task {
 
         let mut task = Self {
             state: Ok(connection),
+            limits,
         };
         while let Some(call) = queue.recv().await {
-            match call {
-                Call::Query { sql, params, reply } => {
-                    drop(reply.send(task.query(sql, params).await));
-                }
-                Call::Execute { sql, params, reply } => {
-                    drop(reply.send(task.execute(sql, params).await));
-                }
-                Call::Commit(reply) => drop(reply.send(task.commit().await)),
-                Call::Rollback(reply) => drop(reply.send(task.rollback().await)),
+            tokio::select! {
+                biased;
+                () = task.serve(call) => {}
+                () = holders.closed() => break,
             }
         }
 
@@ -160,11 +165,25 @@ impl Task {
         }
     }
 
+    async fn serve(&mut self, call: Call) {
+        match call {
+            Call::Query { sql, params, reply } => drop(reply.send(self.query(sql, params).await)),
+            Call::Execute { sql, params, reply } => {
+                drop(reply.send(self.execute(sql, params).await));
+            }
+            Call::Commit(reply) => drop(reply.send(self.commit().await)),
+            Call::Rollback(reply) => drop(reply.send(self.rollback().await)),
+        }
+    }
+
     async fn query(&mut self, sql: String, params: Vec<Option<Value>>) -> Result<Selected> {
         let connection = self.connection()?;
+        let limits = self.limits;
         let selected = async {
             let statement = statement(sql, params)?;
-            Selected::new(connection.select(statement.sql, statement.params).await?)
+            let selected =
+                connection.select_within(statement.sql, statement.params, limits).await?;
+            Selected::new(selected, limits)
         }
         .await;
         self.settle(selected).await

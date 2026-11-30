@@ -145,7 +145,7 @@ Precision finer than a microsecond is not portable, and fractional seconds may r
 | ---- | ------- |
 | `not-found` | The deployment does not declare the database. A query that selects no row is not an error. |
 | `denied` | The caller may not use the database, or lacks a privilege the statement needs. |
-| `invalid` | The request was rejected, such as SQL that does not prepare, a parameter that does not bind, a statement the host refuses, or a call on an ended transaction. |
+| `invalid` | The request was rejected, such as SQL that does not prepare, a parameter that does not bind, a statement the host refuses, a call on an ended transaction, or a result past the backend's limit. |
 | `unsupported` | A valid request this backend cannot serve, such as a column type it cannot return, or `begin` on a backend that serves no transactions. |
 | `unavailable` | The database did not answer, or the call exceeded its bound. Work the database rolls back to let another transaction proceed fails this way too. |
 | `other` | Any other failure, such as a write a constraint refuses. |
