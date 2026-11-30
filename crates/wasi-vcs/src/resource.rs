@@ -73,6 +73,7 @@ pub struct CloneOptions {
 /// [`VcsClient`](crate::VcsClient) lists the `omnia:vcs` case each variant
 /// reaches the guest as.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
     /// The place holds no repository or working copy.
     #[error("not a repository")]
@@ -92,6 +93,14 @@ pub enum Error {
     /// given.
     #[error("denied: {0}")]
     Denied(String),
+    /// The request was rejected, and making it again fails the same way,
+    /// such as a call past the backend's size limit.
+    #[error("invalid: {0}")]
+    Invalid(String),
+    /// The backend does not serve the request, such as a call of an
+    /// interface or a merge strategy it does not have.
+    #[error("unsupported: {0}")]
+    Unsupported(String),
     /// The remote could not be reached, or did not answer.
     #[error("access: {0}")]
     Access(String),

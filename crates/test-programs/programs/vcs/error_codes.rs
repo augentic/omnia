@@ -34,6 +34,8 @@ async fn scenario() {
         ("not-found", "not-found", "not-found"),
         ("pending", "other", "pending changes: a.rs, b.rs"),
         ("denied", "denied", "refused"),
+        ("invalid", "invalid", "past the cap"),
+        ("unsupported", "unsupported", "no remotes"),
         ("access", "unavailable", "refused"),
         ("diverged", "other", "diverged: main"),
         ("other", "other", "broken"),

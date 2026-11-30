@@ -119,6 +119,8 @@ impl<B: Provides<Self>> Host<B> for WasiVcs {
 /// - [`Error::Diverged`] from [`push`](Self::push) as its `diverged`
 ///   outcome;
 /// - [`Error::Denied`] as `denied`;
+/// - [`Error::Invalid`] as `invalid`;
+/// - [`Error::Unsupported`] as `unsupported`;
 /// - [`Error::Access`] as `unavailable`;
 /// - any other failure as `other`, with its full context chain.
 ///
@@ -210,6 +212,8 @@ impl From<Error> for generated::Error {
             Error::NotARepository => Self::NotFound(err.to_string()),
             Error::NotFound(name) => Self::NotFound(name),
             Error::Denied(detail) => Self::Denied(detail),
+            Error::Invalid(detail) => Self::Invalid(detail),
+            Error::Unsupported(detail) => Self::Unsupported(detail),
             Error::Access(detail) => Self::Unavailable(detail),
             Error::Exists(_) | Error::Pending(_) | Error::Diverged(_) => {
                 Self::Other(err.to_string())
