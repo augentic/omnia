@@ -205,6 +205,11 @@ path = "programs/identity/error_codes.rs"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "identity_issuer_faults"
+path = "programs/identity/issuer_faults.rs"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "identity_named"
 path = "programs/identity/named.rs"
 crate-type = ["cdylib"]

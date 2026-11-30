@@ -136,7 +136,8 @@ Two further compile-affecting options trade artifact size against introspection:
 | `SQL_DATABASE`                                                       | shared in-memory SQLite  | `SqlDefault`: the database `default`                        |
 | `SQL_DATABASES`                                                      | unset                    | `SqlDefault`: the further databases served, comma-separated |
 | `SQL_DATABASE__<NAME>`                                               | private in-memory SQLite | `SqlDefault`: the listed database `<name>`                  |
-| `IDENTITY_CLIENT_ID`, `IDENTITY_CLIENT_SECRET`, `IDENTITY_TOKEN_URL` | unset                    | `IdentityDefault` OAuth flow for the identity `default`     |
+| `IDENTITY_CLIENT_ID`, `IDENTITY_CLIENT_SECRET`, `IDENTITY_TOKEN_URL` | unset                    | `IdentityDefault` OAuth flow for the identity `default`. A malformed `IDENTITY_TOKEN_URL` fails startup. |
+| `IDENTITY_REQUEST_TIMEOUT_MS`                                        | `10000` (milliseconds)   | `IdentityDefault`: the longest one token request may take. `0` is refused. |
 | `IDENTITY_NAMES`                                                     | `default`                | `IdentityStub`: the identities served, comma-separated      |
 | `VAULT_LOCKERS`                                                      | `default`                | `VaultDefault`: the lockers served, comma-separated         |
 

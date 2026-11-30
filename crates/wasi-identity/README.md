@@ -27,7 +27,7 @@ one `IdentityClient` per backend.
 
 ## Backend
 
-- **Default**: Uses `oauth2` crate to interact with OAuth2/OIDC providers. Its one set of client credentials is the identity `default`, and it refuses every other name with `not-found`. It caches a token per set of scopes and reports the time a cached token has left. An issuer that states no expiry is taken to issue tokens that last an hour, and any failure to get a token from the issuer is `other`.
+- **Default**: Uses `oauth2` crate to interact with OAuth2/OIDC providers. Its one set of client credentials is the identity `default`, and it refuses every other name with `not-found`. It caches a token per set of scopes and reports the time a cached token has left. An issuer that states no expiry is taken to issue tokens that last an hour. A token request may take `IDENTITY_REQUEST_TIMEOUT_MS`, 10 seconds by default. One that fails to reach the issuer or times out, and one the issuer answers `408`, `429`, or `5xx`, is `unavailable`. Every other failure, an `OAuth` 2.0 refusal included, is `other`. It checks `IDENTITY_TOKEN_URL` when it connects, so a malformed URL fails startup.
 - **Stub**: `IdentityStub` issues a fixed token per identity with no identity provider, for tests and local development. It serves the identities `IDENTITY_NAMES` lists, comma-separated, and `default` alone when it is unset. Each identity's token is distinct and lasts an hour, and every other name is refused with `not-found`.
 
 ## Cargo features
