@@ -101,8 +101,6 @@ An HTTP deployment can also answer a probe itself. Set [`HTTP_HEALTH_PATH`](../r
 - wins over a guest route that covers it, while a path below it goes to the guest;
 - exists only where the HTTP trigger runs, and a deployment with no guest serving HTTP logs a warning when the variable is set.
 
-A probe's connection counts toward [`HTTP_MAX_CONNECTIONS`](../reference/configuration.md#http-trigger). At the cap, it takes the place of the connection quiet the longest, and waits while every connection is serving a request. A probe's timeout then fails it.
-
 Not ready is a refused connection. On shutdown the trigger drops its listener before in-flight requests drain, so a probe made after that point is refused rather than answered.
 
 ## Shutdown
@@ -126,7 +124,6 @@ How long the drain takes depends on what is in flight at the stop:
 - An invocation holding a slot of the [concurrency gate](../reference/configuration.md#concurrency-gate) ends within [`GUEST_TIMEOUT_MS`](../reference/configuration.md#guest-limits). Its default of 30 s is also Kubernetes' default grace period.
 - A message delivery taken before the stop but still waiting for a slot takes one as others end, so a saturated gate drains for longer.
 - An HTTP response body is bounded only by [`HTTP_STREAM_TIMEOUT_MS`](../reference/configuration.md#http-trigger), which is unset by default, so a streaming response holds the drain open until it ends.
-- An HTTP connection's limits keep running through the drain. A client that stops reading holds it for at most `HTTP_SEND_TIMEOUT_MS`, and a connection that has sent no head for at most `HTTP_HEADER_TIMEOUT_MS`.
 
 An orchestrator whose grace period ends first kills the process mid-drain, cutting off whatever is still in flight.
 
@@ -137,7 +134,6 @@ An orchestrator whose grace period ends first kills the process mid-drain, cutti
 - [ ] `GUEST_TIMEOUT_MS`, `MAX_MEMORY_BYTES` sized for your workload ([tuning guide](performance-tuning.md))
 - [ ] `RUST_LOG=info` and `OTEL_EXPORTER_OTLP_ENDPOINT` set
 - [ ] Readiness keyed on the `omnia ready` log line, TCP on `HTTP_ADDR`, or an HTTP probe on `HTTP_HEALTH_PATH`
-- [ ] The idle timeout of any proxy or load balancer in front set below `HTTP_IDLE_TIMEOUT_MS`, so the proxy, not the runtime, closes a kept-alive connection ([configuration](../reference/configuration.md#http-trigger))
 - [ ] Orchestrator grace period (`terminationGracePeriodSeconds` on Kubernetes) longer than `GUEST_TIMEOUT_MS`, plus `HTTP_STREAM_TIMEOUT_MS` where responses stream ([shutdown](#shutdown))
 - [ ] Mounts limited to the directories guests actually need, read-only unless writes are required ([security model](../security-model.md))
 - [ ] `[env] inherit` (or `--env`) names each host variable guests read, since they see no other ([configuration](../reference/configuration.md#deployment-manifest-omniatoml))

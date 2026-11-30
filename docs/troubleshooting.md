@@ -192,11 +192,7 @@ An instance found no free slot of a resource it takes. The message names the res
 
 ### A streamed HTTP response fails part way
 
-The client got the head and part of the body, then the body was cut short: HTTP/1.1 closes the connection mid-body, and HTTP/2 resets the stream. The host logs which of these cut it:
-
-- The guest trapped while it wrote the body, logged at `error`.
-- The body was still streaming when `HTTP_STREAM_TIMEOUT_MS` passed, logged at `warn` as `response body outlived HTTP_STREAM_TIMEOUT_MS`. Raise or unset the cap for a long-lived stream, such as server-sent events.
-- The client stopped reading for longer than `HTTP_SEND_TIMEOUT_MS`, logged at `warn` as `closing a connection whose response waited HTTP_SEND_TIMEOUT_MS on a client that stopped reading`. The whole connection closes, so over HTTP/2 its other responses end too. Raise the limit for a client that pauses while it reads, such as one behind a slow link.
+The client got the head and part of the body, then the body was cut short: HTTP/1.1 closes the connection mid-body, and HTTP/2 resets the stream. Either the guest trapped while it wrote the body, which the host logs at `error`, or the body was still streaming when `HTTP_STREAM_TIMEOUT_MS` passed, which it logs at `warn` as `response body outlived HTTP_STREAM_TIMEOUT_MS`. Raise or unset the cap for a long-lived stream, such as server-sent events.
 
 ### `cannot block a synchronous task before returning`
 

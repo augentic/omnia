@@ -2513,7 +2513,6 @@ dependencies = [
  "omnia-wasi-otel",
  "rcgen",
  "reqwest 0.13.5",
- "rustix",
  "rustls",
  "serde_json",
  "test-programs",
