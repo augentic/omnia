@@ -18,11 +18,14 @@ use crate::{Error, OtelClient};
 /// A guest's spans and metrics go where the host's own do: the endpoint,
 /// headers, and timeout the `OTEL_EXPORTER_OTLP_*` variables configure for
 /// the signal, over the same channel. Each export is queued and sent in the
-/// background, so a slow or absent collector never holds a guest.
+/// background, so a slow or absent collector never holds a guest. Counters
+/// and histograms are added into the host's running totals instead, as
+/// [`forward_metrics`](omnia_core::telemetry::forward_metrics) describes.
 ///
 /// - With no endpoint for the signal, the telemetry is dropped and the export
 ///   succeeds.
-/// - A full queue fails the export with [`Error::Unavailable`].
+/// - A full queue, or totals that can't start another series, fail the
+///   export with [`Error::Unavailable`].
 /// - An export over 4 `MiB` fails with [`Error::Invalid`].
 #[derive(Debug, Clone)]
 pub struct OtelDefault;

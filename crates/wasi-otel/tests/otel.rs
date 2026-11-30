@@ -36,7 +36,7 @@ use opentelemetry_proto::tonic::metrics::v1::exponential_histogram_data_point::B
 use opentelemetry_proto::tonic::metrics::v1::metric::Data;
 use opentelemetry_proto::tonic::metrics::v1::number_data_point::Value;
 use opentelemetry_proto::tonic::metrics::v1::{
-    AggregationTemporality, HistogramDataPoint, Metric, ResourceMetrics, Sum,
+    AggregationTemporality, HistogramDataPoint, Metric, NumberDataPoint, ResourceMetrics, Sum,
 };
 use opentelemetry_proto::tonic::trace::v1::span::SpanKind;
 use opentelemetry_proto::tonic::trace::v1::status::StatusCode;
@@ -815,17 +815,19 @@ async fn flush_within(bound: Duration) {
 
 // The guest runs while the collector holds every answer, under a timeout that
 // outlasts the run's deadline, so an export the guest waited on fails the run.
+// The delta histogram goes into the totals, which only the flush sends.
 #[tokio::test]
 async fn collector_withheld() {
     // SAFETY: nextest runs each test in a process of its own, so no other
     // thread reads the environment while it is written.
     #[expect(
         unsafe_code,
-        reason = "the export's headers and timeout are the process environment's"
+        reason = "the export's headers, timeout, and interval are the process environment's"
     )]
     unsafe {
         std::env::set_var("OTEL_EXPORTER_OTLP_HEADERS", "x-omnia-suite=withheld");
         std::env::set_var("OTEL_EXPORTER_OTLP_TIMEOUT", "600000");
+        std::env::set_var("OTEL_METRIC_EXPORT_INTERVAL", "600000");
     }
     let (collector, address, open) = Collector::serve().await;
     collector_telemetry(address);
@@ -843,7 +845,11 @@ async fn collector_withheld() {
     let [(metric_metadata, metrics)] = metrics.as_slice() else {
         panic!("one guest metric export, got {}", metrics.len());
     };
-    for metadata in [span_metadata, metric_metadata] {
+    let totals = collector.metrics_with("durations");
+    let [(totals_metadata, totals)] = totals.as_slice() else {
+        panic!("one send of the totals, got {}", totals.len());
+    };
+    for metadata in [span_metadata, metric_metadata, totals_metadata] {
         let header = metadata.get("x-omnia-suite").and_then(|value| value.to_str().ok());
         assert_eq!(header, Some("withheld"));
     }
@@ -854,11 +860,28 @@ async fn collector_withheld() {
     let [resource_metrics] = metrics.resource_metrics.as_slice() else {
         panic!("one resource, got {}", metrics.resource_metrics.len());
     };
-    for resource in [&resource_spans.resource, &resource_metrics.resource] {
+    let [resource_totals] = totals.resource_metrics.as_slice() else {
+        panic!("one resource, got {}", totals.resource_metrics.len());
+    };
+    for resource in
+        [&resource_spans.resource, &resource_metrics.resource, &resource_totals.resource]
+    {
         let attributes = &resource.as_ref().expect("the host's resource").attributes;
         let service = AnyValue::StringValue("otel-e2e".into());
         assert_eq!(attribute(attributes, "service.name"), Some(&service));
     }
+
+    let durations: Vec<_> =
+        resource_totals.scope_metrics.iter().flat_map(|scope| &scope.metrics).cloned().collect();
+    let Some(Data::Histogram(histogram)) = &metric(&durations, "durations").data else {
+        panic!("`durations` is a histogram");
+    };
+    assert_eq!(histogram.aggregation_temporality, AggregationTemporality::Cumulative as i32);
+    let [point] = histogram.data_points.as_slice() else {
+        panic!("one point, got {}", histogram.data_points.len());
+    };
+    assert_eq!((point.count, point.bucket_counts.as_slice()), (3, [1, 2].as_slice()));
+    assert_eq!(point.start_time_unix_nano, 1_000);
 
     let spans: Vec<_> = resource_spans
         .scope_spans
@@ -873,7 +896,7 @@ async fn collector_withheld() {
         .flat_map(|scope| &scope.metrics)
         .map(|metric| metric.name.as_str())
         .collect();
-    assert_eq!(metrics, ["temperature", "total", "durations", "spread"]);
+    assert_eq!(metrics, ["temperature", "total", "spread"]);
 }
 
 // Nothing listens on the port, so every export fails. The host's two
@@ -896,4 +919,169 @@ async fn collector_down() {
 
     run(test_programs::OTEL_RAW_EXPORT, None, OtelDefault).await;
     flush_within(5 * TIMEOUT).await;
+}
+
+// The interval outlasts the test, so only its two flushes send the totals.
+#[tokio::test]
+async fn otel_concurrent_counts() {
+    // SAFETY: nextest runs each test in a process of its own, so no other
+    // thread reads the environment while it is written.
+    #[expect(unsafe_code, reason = "the instance id and interval are the process environment's")]
+    unsafe {
+        std::env::remove_var("HOSTNAME");
+        std::env::set_var("OTEL_METRIC_EXPORT_INTERVAL", "600000");
+    }
+    let collector = deliver_batches().await;
+
+    let deliveries = sum_points(&collector, "deliveries", AggregationTemporality::Cumulative);
+    let counts: Vec<_> = deliveries.iter().map(|(_, point)| point.value).collect();
+    assert_eq!(counts, [Some(Value::AsInt(25)), Some(Value::AsInt(50))]);
+    assert_eq!(deliveries[0].1.start_time_unix_nano, deliveries[1].1.start_time_unix_nano);
+
+    let seconds = histogram_points(&collector, "delivery_seconds");
+    let counts: Vec<_> = seconds.iter().map(|point| point.count).collect();
+    assert_eq!(counts, [25, 50]);
+    assert_eq!(seconds[0].start_time_unix_nano, seconds[1].start_time_unix_nano);
+
+    for (attributes, _) in &deliveries {
+        let Some(AnyValue::StringValue(id)) = attribute(attributes, "service.instance.id") else {
+            panic!("the resource names its instance");
+        };
+        assert!(!id.is_empty() && id != "unknown", "instance id `{id}`");
+    }
+}
+
+#[tokio::test]
+async fn collector_delta() {
+    // SAFETY: nextest runs each test in a process of its own, so no other
+    // thread reads the environment while it is written.
+    #[expect(
+        unsafe_code,
+        reason = "the temporality, resource, and interval are the process environment's"
+    )]
+    unsafe {
+        std::env::set_var("OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE", "delta");
+        std::env::set_var("OTEL_RESOURCE_ATTRIBUTES", "service.instance.id=suite");
+        std::env::set_var("OTEL_METRIC_EXPORT_INTERVAL", "600000");
+    }
+    let collector = deliver_batches().await;
+
+    let deliveries = sum_points(&collector, "deliveries", AggregationTemporality::Delta);
+    let counts: Vec<_> = deliveries.iter().map(|(_, point)| point.value).collect();
+    assert_eq!(counts, [Some(Value::AsInt(25)), Some(Value::AsInt(25))]);
+    assert_eq!(deliveries[1].1.start_time_unix_nano, deliveries[0].1.time_unix_nano);
+
+    let suite = AnyValue::StringValue("suite".into());
+    for (attributes, _) in &deliveries {
+        assert_eq!(attribute(attributes, "service.instance.id"), Some(&suite));
+    }
+}
+
+// Boots the concurrent-counts guest over the default backends, then delivers
+// 25 messages at once and flushes, twice.
+async fn deliver_batches() -> Collector {
+    let (collector, address, open) = Collector::serve().await;
+    open.send(true).expect("the collector holds the gate");
+    collector_telemetry(address);
+
+    let backends = omnia_test::host::Backends::defaults().await;
+    let runtime = Deployment::new()
+        .guest("guest", test_programs::OTEL_CONCURRENT_COUNTS)
+        .boot(backends, |deployment| {
+            deployment.host::<WasiMessaging>()?;
+            deployment.host::<WasiOtel>()?;
+            Ok(())
+        })
+        .await
+        .expect("runtime boots");
+
+    for _ in 0..2 {
+        let batch = (0..25).map(|order| deliver(&runtime, "orders", format!("order-{order}")));
+        for handled in futures::future::join_all(batch).await {
+            handled.expect("the delivery is handled");
+        }
+        flush_within(Duration::from_secs(60)).await;
+    }
+    runtime.shutdown();
+    drop(open);
+    collector
+}
+
+// each point of the sum `name` the collector received, in order, with the
+// attributes of the resource it came under
+fn sum_points(
+    collector: &Collector, name: &str, temporality: AggregationTemporality,
+) -> Vec<(Vec<common::KeyValue>, NumberDataPoint)> {
+    received(collector, name)
+        .into_iter()
+        .flat_map(|(attributes, metric)| {
+            let Some(Data::Sum(sum)) = metric.data else {
+                panic!("`{name}` is a sum");
+            };
+            assert_eq!(sum.aggregation_temporality, temporality as i32);
+            sum.data_points.into_iter().map(move |point| (attributes.clone(), point))
+        })
+        .collect()
+}
+
+fn histogram_points(collector: &Collector, name: &str) -> Vec<HistogramDataPoint> {
+    received(collector, name)
+        .into_iter()
+        .flat_map(|(_, metric)| {
+            let Some(Data::Histogram(histogram)) = metric.data else {
+                panic!("`{name}` is a histogram");
+            };
+            assert_eq!(
+                histogram.aggregation_temporality,
+                AggregationTemporality::Cumulative as i32
+            );
+            histogram.data_points
+        })
+        .collect()
+}
+
+// every metric named `name` the collector received, in order, with the
+// attributes of the resource it came under
+fn received(collector: &Collector, name: &str) -> Vec<(Vec<common::KeyValue>, Metric)> {
+    let exports = collector.metrics.lock().expect("metrics lock").clone();
+    let mut received = Vec::new();
+    for resource in exports.iter().flat_map(|(_, export)| &export.resource_metrics) {
+        let attributes =
+            resource.resource.as_ref().map_or_default(|resource| resource.attributes.clone());
+        for metric in resource.scope_metrics.iter().flat_map(|scope| &scope.metrics) {
+            if metric.name == name {
+                received.push((attributes.clone(), metric.clone()));
+            }
+        }
+    }
+    received
+}
+
+#[tokio::test]
+async fn otel_series_limit() {
+    // SAFETY: nextest runs each test in a process of its own, so no other
+    // thread reads the environment while it is written.
+    #[expect(unsafe_code, reason = "the interval is the process environment's")]
+    unsafe {
+        std::env::set_var("OTEL_METRIC_EXPORT_INTERVAL", "600000");
+    }
+    let (collector, address, open) = Collector::serve().await;
+    open.send(true).expect("the collector holds the gate");
+    collector_telemetry(address);
+
+    run(test_programs::OTEL_SERIES_LIMIT, None, OtelDefault).await;
+    flush_within(Duration::from_secs(60)).await;
+
+    let points = sum_points(&collector, "labelled", AggregationTemporality::Cumulative);
+    let overflow = AnyValue::BoolValue(true);
+    let (overflowed, labelled): (Vec<_>, Vec<_>) = points
+        .iter()
+        .map(|(_, point)| point)
+        .partition(|point| attribute(&point.attributes, "otel.metric.overflow") == Some(&overflow));
+    assert_eq!(labelled.len(), 2_000);
+    assert!(labelled.iter().all(|point| point.value == Some(Value::AsInt(1))));
+    let [overflowed] = overflowed.as_slice() else {
+        panic!("one overflow series, got {}", overflowed.len());
+    };
+    assert_eq!(overflowed.value, Some(Value::AsInt(1)));
 }

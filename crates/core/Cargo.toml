@@ -27,6 +27,7 @@ anyhow.workspace = true
 cap-fs-ext.workspace = true
 cap-std.workspace = true
 futures.workspace = true
+getrandom.workspace = true
 http.workspace = true
 log.workspace = true
 omnia-compile.workspace = true
