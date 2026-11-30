@@ -2,21 +2,30 @@
 //! class of failure, so the host side can see the case each one settles as.
 //! An order that does not decode is a `BadRequest`, a pricing call the
 //! upstream did not answer is a `BadGateway`, and a refused ledger entry is a
-//! `ServerError`.
+//! `ServerError`. A topic named for a host error code relays its order to the
+//! broker on that topic, which the suite's broker fails with that code, and
+//! passes the host's error up.
 
 #![cfg(target_arch = "wasm32")]
 
-use omnia_sdk::messaging::{self, Delivery};
+use omnia_sdk::messaging::{self, Delivery, Message};
 use omnia_sdk::{Context, Error, Handlers, Router};
 use serde_json::Value;
 
 messaging::export!(router);
 
+const CODES: [&str; 6] = ["not-found", "denied", "invalid", "unsupported", "unavailable", "other"];
+
 fn router() -> Router {
-    Handlers::new()
+    let handlers = Handlers::new()
         .topic("orders", order)
         .topic_with("pricing", pricing, |delivery: &Delivery| Ok(delivery.clone()))
-        .topic_with("ledger", ledger, |delivery: &Delivery| Ok(delivery.clone()))
+        .topic_with("ledger", ledger, |delivery: &Delivery| Ok(delivery.clone()));
+    CODES
+        .into_iter()
+        .fold(handlers, |handlers, code| {
+            handlers.topic_with(code, relay, |delivery: &Delivery| Ok(delivery.clone()))
+        })
         .into_router()
 }
 
@@ -31,4 +40,9 @@ async fn pricing(_: Delivery) -> omnia_sdk::Result<()> {
 
 async fn ledger(_: Context, _: Delivery) -> omnia_sdk::Result<()> {
     Err(Error::server_error("other", "the ledger refused the entry"))
+}
+
+async fn relay(delivery: Delivery) -> omnia_sdk::Result<()> {
+    let topic = delivery.topic.expect("a routed delivery has a topic");
+    messaging::default().await?.send(&topic, Message::new(delivery.payload)).await
 }

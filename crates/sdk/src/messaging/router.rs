@@ -164,14 +164,14 @@ impl Delivery {
 /// [`DEFAULT`](crate::messaging::DEFAULT) broker, and a delivery that awaits
 /// no reply drops it.
 ///
-/// What `handle` returns settles the delivery, and a failure carries its
+/// What `handle` returns settles the delivery by the failure's
+/// [`RetryClass`](crate::RetryClass), and a failure carries its
 /// [`Error`](crate::Error)'s text as the reason:
 ///
-/// - A [`BadRequest`](crate::ErrorKind::BadRequest) or a
-///   [`Conflict`](crate::ErrorKind::Conflict) rejects the delivery, as a
-///   message no redelivery handles.
-/// - Any other failure releases it, as a failure that may pass, and leaves
-///   the delay to the backend.
+/// - A [`Permanent`](crate::RetryClass::Permanent) failure rejects the
+///   delivery, as a message no redelivery handles.
+/// - A [`Transient`](crate::RetryClass::Transient) failure releases it, as a
+///   failure that may pass, and leaves the delay to the backend.
 ///
 /// A reply the broker does not take fails the delivery the same way.
 ///
@@ -187,7 +187,7 @@ pub async fn handle(
 ) -> Result<(), crate::messaging::types::Settle> {
     use std::time::{Duration, UNIX_EPOCH};
 
-    use crate::ErrorKind;
+    use crate::RetryClass;
     use crate::messaging::types::{Release, Settle};
 
     let instant = |millis| UNIX_EPOCH.checked_add(Duration::from_millis(millis));
@@ -214,9 +214,9 @@ pub async fn handle(
     };
     let settle = |error: crate::Error| {
         let reason = error.to_string();
-        match error.kind() {
-            ErrorKind::BadRequest | ErrorKind::Conflict => Settle::Reject(reason),
-            _ => Settle::Release(Release {
+        match error.retry_class() {
+            RetryClass::Permanent => Settle::Reject(reason),
+            RetryClass::Transient => Settle::Release(Release {
                 reason,
                 delay_ms: None,
             }),
