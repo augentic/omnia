@@ -1,11 +1,12 @@
 //! Where each signal's telemetry goes, and the transport that carries the
 //! host's and the guests' there over one channel per collector.
 
+use std::env;
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{self as std_mpsc, RecvTimeoutError};
-use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::mpsc::{self as std_mpsc, RecvTimeoutError, TryRecvError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use http::Uri;
@@ -23,11 +24,18 @@ use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequ
 use opentelemetry_proto::tonic::collector::metrics::v1::metrics_service_client::MetricsServiceClient;
 use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
 use opentelemetry_proto::tonic::collector::trace::v1::trace_service_client::TraceServiceClient;
+use opentelemetry_sdk::metrics::exporter::PushMetricExporter;
+use opentelemetry_sdk::metrics::{
+    OTEL_METRIC_EXPORT_INTERVAL, OTEL_METRIC_EXPORT_INTERVAL_DEFAULT,
+};
 use prost::Message;
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::mpsc;
+use tokio::time::MissedTickBehavior;
 use tonic::metadata::{MetadataKey, MetadataMap, MetadataValue};
 use tonic::transport::{Channel, Endpoint};
+
+use super::totals::{Folds, Temporality, Totals};
 
 static TRANSPORT: OnceLock<Transport> = OnceLock::new();
 
@@ -35,13 +43,15 @@ static TRANSPORT: OnceLock<Transport> = OnceLock::new();
 /// [`forward_metrics`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Forwarded {
-    /// Queued for the signal's collector, behind the exports before it.
+    /// Queued for the signal's collector, behind the exports before it, or
+    /// added into the metric totals the next send carries.
     Queued,
 
     /// Dropped, since the signal has no collector.
     NoCollector,
 
-    /// Dropped, since the signal's queue already holds 16 `MiB`.
+    /// Dropped whole, since the signal's queue already holds 16 `MiB`, or
+    /// the export would start a metric series past the totals' 16 `MiB`.
     Full,
 
     /// Dropped, since one export carries at most 4 `MiB`.
@@ -61,19 +71,29 @@ pub fn forward_traces(request: ExportTraceServiceRequest) -> Forwarded {
         .map_or(Forwarded::NoCollector, |route| route.queue.forward(request))
 }
 
-/// Queues a guest's metric export for the collector the host's metrics go
-/// to.
+/// Sends a guest's metric export to the collector the host's metrics go to.
 ///
-/// The export carries the endpoint, headers, and timeout of the host's own
-/// metrics, and is sent in the background in one attempt, so the answer
-/// never waits on the collector. [`flush`](super::flush) waits for what is
-/// queued.
+/// Delta counters and histograms are added into running totals, one per
+/// series, which go out on the host's own metric schedule. The rest of the
+/// export is queued as it is.
+///
+/// - The totals are sent every `OTEL_METRIC_EXPORT_INTERVAL` milliseconds,
+///   60 seconds by default, and by [`flush`](super::flush).
+/// - They are sent cumulative, or as each interval's change when
+///   `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` is `delta` or
+///   `lowmemory`. An up-down counter's total is always cumulative.
+/// - A metric keeps at most 2,000 attribute sets. The rest are added into
+///   one series marked `otel.metric.overflow`.
+///
+/// Every send carries the endpoint, headers, and timeout of the host's own
+/// metrics, in one attempt in the background, so the answer never waits on
+/// the collector. [`flush`](super::flush) waits for what is queued.
 #[must_use]
 pub fn forward_metrics(request: ExportMetricsServiceRequest) -> Forwarded {
     TRANSPORT
         .get()
         .and_then(|transport| transport.metrics.as_ref())
-        .map_or(Forwarded::NoCollector, |route| route.queue.forward(request))
+        .map_or(Forwarded::NoCollector, |route| route.forward(request))
 }
 
 // each signal's target; `None` where the signal has no endpoint
@@ -233,7 +253,7 @@ pub(super) struct Transport {
     // `None` when no signal has a target
     runtime: Option<Runtime>,
     traces: Option<Route<ExportTraceServiceRequest>>,
-    metrics: Option<Route<ExportMetricsServiceRequest>>,
+    metrics: Option<Arc<MetricRoute>>,
 }
 
 impl Transport {
@@ -252,7 +272,8 @@ impl Transport {
         let context = runtime.enter();
         let mut channels = Channels::default();
         let traces = targets.traces.as_ref().map(|target| Route::start(target, &mut channels));
-        let metrics = targets.metrics.as_ref().map(|target| Route::start(target, &mut channels));
+        let metrics =
+            targets.metrics.as_ref().map(|target| MetricRoute::start(target, &mut channels));
         drop(context);
 
         Ok(Self {
@@ -267,7 +288,7 @@ impl Transport {
     }
 
     pub(super) fn metric_exporter(&self) -> Result<Option<MetricExporter>> {
-        self.metrics.as_ref().map(|route| route.link.metric_exporter()).transpose()
+        self.metrics.as_ref().map(|metrics| metrics.route.link.metric_exporter()).transpose()
     }
 
     pub(super) fn publish(self) -> Result<()> {
@@ -328,6 +349,105 @@ impl<R: Export> Route<R> {
     fn mark(&self) -> Option<(Duration, std_mpsc::Receiver<()>)> {
         self.queue.mark().map(|marker| (self.link.timeout, marker))
     }
+}
+
+// The metrics route, with the running totals guest counters and histograms
+// are added into, so each series reaches the collector from one writer.
+struct MetricRoute {
+    route: Route<ExportMetricsServiceRequest>,
+    totals: Mutex<Totals>,
+
+    // the marker behind the totals' last send, until the drain reaches it
+    sending: Mutex<Option<std_mpsc::Receiver<()>>>,
+}
+
+impl MetricRoute {
+    // the totals follow the temporality and interval of the host's own metric reader
+    fn start(target: &Target, channels: &mut Channels) -> Arc<Self> {
+        let route = Route::start(target, channels);
+        let temporality = route
+            .link
+            .metric_exporter()
+            .map_or(Temporality::Cumulative, |exporter| exporter.temporality().into());
+        let metrics = Arc::new(Self {
+            route,
+            totals: Mutex::new(Totals::new(temporality)),
+            sending: Mutex::default(),
+        });
+        tokio::spawn(tick(Arc::clone(&metrics), export_interval()));
+        metrics
+    }
+
+    // An export the totals refuse is refused whole, and so is one whose rest
+    // the queue refuses, so a guest that retries never counts twice.
+    fn forward(&self, mut export: ExportMetricsServiceRequest) -> Forwarded {
+        if export.encoded_len() > EXPORT_BYTES {
+            return Forwarded::TooLarge;
+        }
+        let folds = Folds::take(&mut export);
+        let rest = (!export.resource_metrics.is_empty()).then(|| export.encoded_len());
+        if let Some(bytes) = rest
+            && !self.route.queue.reserve(bytes)
+        {
+            return Forwarded::Full;
+        }
+        if !folds.is_empty() && lock(&self.totals).add(folds).is_err() {
+            if let Some(bytes) = rest {
+                self.route.queue.release(bytes);
+            }
+            return Forwarded::Full;
+        }
+        rest.map_or(Forwarded::Queued, |bytes| self.route.queue.send(export, bytes))
+    }
+
+    // Queues the totals. Unless `force`d, a tick whose last send is still
+    // waiting queues nothing, and what changed waits for the next.
+    fn send_totals(&self, force: bool) {
+        let mut sending = lock(&self.sending);
+        let waiting =
+            sending.as_ref().is_some_and(|marker| marker.try_recv() == Err(TryRecvError::Empty));
+        if waiting && !force {
+            return;
+        }
+        let exports = lock(&self.totals).snapshot(now_nanos(), EXPORT_BYTES);
+        if exports.is_empty() {
+            return;
+        }
+        for export in exports {
+            self.route.queue.force(export);
+        }
+        *sending = self.route.queue.mark();
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn now_nanos() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| u64::try_from(since.as_nanos()).unwrap_or(u64::MAX))
+}
+
+// the first tick is one interval in, as the host's own reader's is
+async fn tick(metrics: Arc<MetricRoute>, period: Duration) {
+    let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+    interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        interval.tick().await;
+        metrics.send_totals(false);
+    }
+}
+
+// read as `opentelemetry_sdk`'s periodic reader reads it, though `0` takes
+// the default rather than spinning
+fn export_interval() -> Duration {
+    env::var(OTEL_METRIC_EXPORT_INTERVAL)
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .filter(|&millis| millis > 0)
+        .map_or(OTEL_METRIC_EXPORT_INTERVAL_DEFAULT, Duration::from_millis)
 }
 
 // the headers a channel can carry; one `tonic` refuses is dropped, as `opentelemetry-otlp` drops it
@@ -424,17 +544,39 @@ impl<R: Export> Queue<R> {
         if bytes > EXPORT_BYTES {
             return Forwarded::TooLarge;
         }
-        let reserved = self.held.try_update(Ordering::AcqRel, Ordering::Acquire, |held| {
-            held.checked_add(bytes).filter(|&held| held <= QUEUE_BYTES)
-        });
-        if reserved.is_err() {
+        if !self.reserve(bytes) {
             return Forwarded::Full;
         }
+        self.send(export, bytes)
+    }
+
+    fn reserve(&self, bytes: usize) -> bool {
+        self.held
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |held| {
+                held.checked_add(bytes).filter(|&held| held <= QUEUE_BYTES)
+            })
+            .is_ok()
+    }
+
+    fn release(&self, bytes: usize) {
+        self.held.fetch_sub(bytes, Ordering::AcqRel);
+    }
+
+    // `bytes` is already reserved
+    fn send(&self, export: R, bytes: usize) -> Forwarded {
         if self.items.send(Item::Export(export, bytes)).is_err() {
-            self.held.fetch_sub(bytes, Ordering::AcqRel);
+            self.release(bytes);
             return Forwarded::Full;
         }
         Forwarded::Queued
+    }
+
+    // The metric totals' sends pass the budget, which the totals keep their
+    // own of. Held meanwhile, they still count against the guests' exports.
+    fn force(&self, export: R) {
+        let bytes = export.encoded_len();
+        self.held.fetch_add(bytes, Ordering::AcqRel);
+        let _sent = self.send(export, bytes);
     }
 
     fn mark(&self) -> Option<std_mpsc::Receiver<()>> {
@@ -524,7 +666,10 @@ impl Flush {
     pub(super) fn begin() -> Self {
         let markers = TRANSPORT.get().map_or_else(Vec::new, |transport| {
             let traces = transport.traces.as_ref().and_then(Route::mark);
-            let metrics = transport.metrics.as_ref().and_then(Route::mark);
+            let metrics = transport.metrics.as_ref().and_then(|metrics| {
+                metrics.send_totals(true);
+                metrics.route.mark()
+            });
             traces.into_iter().chain(metrics).collect()
         });
         Self {

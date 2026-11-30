@@ -1,10 +1,19 @@
 //! The runtime's own metrics, and the resource guest telemetry carries, under
 //! a subscriber the process installed first.
 
+use omnia_core::telemetry::Forwarded;
 use omnia_core::{Telemetry, telemetry};
 use opentelemetry::{Key, KeyValue, Value, global};
+use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest;
+use opentelemetry_proto::tonic::common::v1::{self as common, AnyValue, any_value};
+use opentelemetry_proto::tonic::metrics::v1::metric::Data;
+use opentelemetry_proto::tonic::metrics::v1::number_data_point::Value as Number;
+use opentelemetry_proto::tonic::metrics::v1::{
+    self as otlp, AggregationTemporality, NumberDataPoint, ResourceMetrics, Sum,
+};
 use opentelemetry_sdk::metrics::data::{AggregatedMetrics, Metric, MetricData, ScopeMetrics};
 use opentelemetry_sdk::metrics::{InMemoryMetricExporter, SdkMeterProvider};
+use prost::Message as _;
 use tracing_subscriber::util::SubscriberInitExt;
 use wasmtime::{
     Config, Engine, InstanceAllocationStrategy, PoolingAllocationConfig, PoolingAllocatorMetrics,
@@ -59,6 +68,66 @@ fn installed_subscriber() {
             "gauge pool_tables{} 0",
         ]
     );
+}
+
+// One guest export carries at most 4 MiB, so the totals' budget is reached
+// through `forward_metrics` directly. Nothing answers the endpoint, and every
+// point is a delta sum the totals take, so the queue holds nothing.
+#[test]
+fn guest_series_flood() {
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .expect("a loopback port");
+    Telemetry::new("guest-series-flood")
+        .endpoint(format!("http://{closed}"))
+        .build()
+        .expect("telemetry builds");
+
+    let bytes = flood(0).encoded_len();
+    assert!(bytes <= 4 << 20, "an export the queue takes");
+    let refused = (0..(20 << 20) / bytes)
+        .map(flood)
+        .find(|export| telemetry::forward_metrics(export.clone()) == Forwarded::Full)
+        .expect("the totals refuse before 20 MiB");
+
+    assert_eq!(telemetry::forward_metrics(refused), Forwarded::Full);
+    assert_eq!(telemetry::forward_metrics(flood(0)), Forwarded::Queued);
+}
+
+// Two delta counters of 1,800 series each, every one new to the totals.
+fn flood(export: usize) -> ExportMetricsServiceRequest {
+    let metric = |counter: usize| otlp::Metric {
+        name: format!("flood-{export}-{counter}"),
+        data: Some(Data::Sum(Sum {
+            data_points: (0..1_800)
+                .map(|series| NumberDataPoint {
+                    attributes: vec![common::KeyValue {
+                        key: "series".to_owned(),
+                        value: Some(AnyValue {
+                            value: Some(any_value::Value::StringValue(format!("{series:01000}"))),
+                        }),
+                        ..common::KeyValue::default()
+                    }],
+                    start_time_unix_nano: 1_000,
+                    time_unix_nano: 2_000,
+                    value: Some(Number::AsInt(1)),
+                    ..NumberDataPoint::default()
+                })
+                .collect(),
+            aggregation_temporality: AggregationTemporality::Delta as i32,
+            is_monotonic: true,
+        })),
+        ..otlp::Metric::default()
+    };
+    ExportMetricsServiceRequest {
+        resource_metrics: vec![ResourceMetrics {
+            scope_metrics: vec![otlp::ScopeMetrics {
+                metrics: vec![metric(0), metric(1)],
+                ..otlp::ScopeMetrics::default()
+            }],
+            ..ResourceMetrics::default()
+        }],
+    }
 }
 
 fn idle_pool() -> PoolingAllocatorMetrics {

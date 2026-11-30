@@ -2293,6 +2293,7 @@ dependencies = [
  "cap-fs-ext",
  "cap-std",
  "futures",
+ "getrandom 0.4.3",
  "http",
  "log",
  "omnia-compile",

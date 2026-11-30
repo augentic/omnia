@@ -12,7 +12,8 @@
 //!
 //! Guest telemetry handed to [`forward_traces`] and [`forward_metrics`] goes
 //! to the host's collector for the signal, over the channel the host's own
-//! exporter uses, whichever subscriber the process runs.
+//! exporter uses, whichever subscriber the process runs. Guest counters and
+//! histograms are added into running totals first, one per series.
 //!
 //! Telemetry is process-global: the first [`Telemetry::build`] installs the
 //! subscriber and the providers, and later builds in the same process are
@@ -29,6 +30,7 @@
 //! otherwise. A metric recorded before then is dropped.
 
 mod collector;
+mod totals;
 
 use std::env;
 use std::io::IsTerminal;
@@ -38,7 +40,7 @@ use std::time::Duration;
 use anyhow::{Result, anyhow};
 use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter};
 use opentelemetry::trace::TracerProvider;
-use opentelemetry::{InstrumentationScope, KeyValue, global};
+use opentelemetry::{InstrumentationScope, Key, KeyValue, global};
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::error::{OTelSdkError, OTelSdkResult};
 use opentelemetry_sdk::metrics::SdkMeterProvider;
@@ -159,8 +161,9 @@ impl Telemetry {
     /// # Errors
     ///
     /// Returns an error if the filter directives do not parse, an endpoint is
-    /// not a plain-text `http://` URI, or the exporters or the runtime they
-    /// run on cannot be started.
+    /// not a plain-text `http://` URI, a random `service.instance.id` cannot
+    /// be drawn, or the exporters or the runtime they run on cannot be
+    /// started.
     pub fn build(self) -> Result<()> {
         let mut settled = SETTLED.lock().unwrap_or_else(PoisonError::into_inner);
         if *settled {
@@ -177,8 +180,8 @@ impl Telemetry {
 
         // one transport for the host's exporters and the guests' queues
         let targets = Targets::resolve(self.endpoint.as_deref(), |name| env::var(name).ok())?;
+        let resource = resource_for(&self.name)?;
         let transport = Transport::start(&targets)?;
-        let resource = resource_for(&self.name);
         let providers = match Providers::build(&resource, &transport) {
             Ok(providers) => providers,
             Err(error) => {
@@ -252,20 +255,47 @@ impl Providers {
     }
 }
 
-fn resource_for(name: &str) -> Resource {
-    Resource::builder()
-        .with_service_name(name.to_string())
-        .with_attributes(vec![
-            KeyValue::new("service.namespace", name.to_string()),
-            KeyValue::new("service.version", env!("CARGO_PKG_VERSION")),
-            KeyValue::new(
-                "service.instance.id",
-                env::var("HOSTNAME").unwrap_or_else(|_| "unknown".to_string()),
-            ),
-            KeyValue::new("telemetry.sdk.name", "opentelemetry"),
-            KeyValue::new("instrumentation.provider", "opentelemetry"),
-        ])
-        .build()
+const INSTANCE_ID: Key = Key::from_static_str("service.instance.id");
+
+// An instance id set in `OTEL_RESOURCE_ATTRIBUTES` stands. Two processes
+// must never share one, since each keeps its own running totals.
+fn resource_for(name: &str) -> Result<Resource> {
+    let mut attributes = vec![
+        KeyValue::new("service.namespace", name.to_string()),
+        KeyValue::new("service.version", env!("CARGO_PKG_VERSION")),
+        KeyValue::new("telemetry.sdk.name", "opentelemetry"),
+        KeyValue::new("instrumentation.provider", "opentelemetry"),
+    ];
+    let detected = Resource::builder().build().get(&INSTANCE_ID);
+    if detected.is_none_or(|id| id.as_str().is_empty()) {
+        let id = match env::var("HOSTNAME") {
+            Ok(hostname) if !hostname.is_empty() => hostname,
+            _ => random_instance_id()?,
+        };
+        attributes.push(KeyValue::new(INSTANCE_ID, id));
+    }
+    Ok(Resource::builder().with_service_name(name.to_string()).with_attributes(attributes).build())
+}
+
+// a UUID v4, which the semantic conventions advise for an instance with no stable name
+fn random_instance_id() -> Result<String> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+
+    let mut bytes = [0_u8; 16];
+    getrandom::fill(&mut bytes)
+        .map_err(|error| anyhow!("drawing a random `service.instance.id`: {error}"))?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+
+    let mut id = String::with_capacity(36);
+    for (index, byte) in bytes.into_iter().enumerate() {
+        if matches!(index, 4 | 6 | 8 | 10) {
+            id.push('-');
+        }
+        id.push(char::from(HEX[usize::from(byte >> 4)]));
+        id.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    Ok(id)
 }
 
 // the refinement is per-layer so it never disables a span
