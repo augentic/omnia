@@ -22,6 +22,7 @@ Unreleased
 - `omnia_test::host::Run::logs`, what the host's `omnia*` crates logged during a `Captured` run, at every level. `Captured::record` captures the same around a future a test drives through a boot of its own, such as `HttpHandler::handle`. `Captured::stdout`, `Captured::stderr`, and `Captured::logs` read each as it stands. While a run is captured, the test process's own subscriber sees nothing the host logs ([#522](https://github.com/augentic/omnia/issues/522)).
 - `omnia_sdk::http::cache::HttpCache::keep_restricted`, which stores the responses RFC 9111 keeps out of a shared cache as well, for every request sent through that cache ([#523](https://github.com/augentic/omnia/issues/523)).
 - `omnia_sdk::RetryClass` and `omnia_sdk::Error::retry_class`, which say whether the work an error failed can succeed if done again. A `BadRequest`, a `Conflict`, and a host error of `invalid` or `unsupported` are `Permanent`, and every other error is `Transient`. A guest that writes the raw `omnia:messaging` export settles a delivery by the same rule `omnia_sdk::messaging::handle` uses ([#546](https://github.com/augentic/omnia/issues/546)).
+- `omnia_wasi_types::Limits`, the most bytes one guest call may make a host buffer, 256 MiB by default, and `omnia_wasi_blobstore::BlobStoreClient::limits`, through which a blob backend states its limit. The method returns `Limits::default()` unless a backend overrides it, so no backend changes to keep the default. `omnia_wasi_blobstore` re-exports `Limits` ([#497](https://github.com/augentic/omnia/issues/497)).
 
 ### Changed
 
@@ -85,6 +86,7 @@ Unreleased
   - `write_data` takes `when: Option<Precondition>` and returns `Result<Etag, Option<Etag>>`: the etag written, or the current etag when `when` fails.
   - `delete_object` takes `when: Option<Etag>` and returns `Result<(), Option<Etag>>`.
   - A backend that keeps no etag of its own reports `Etag::of` the stored bytes. One that cannot check `when` in the same step as the write fails with `Error::Unsupported`.
+- **A blob write past its size or limit is refused:** a `put` whose stream passes its declared size, or its backend's limit when it declares none, fails as `invalid` once it does, and the host reads no further. One that declares more than the limit fails at once. Nothing is stored. A guest that wrote an object over 256 MiB, by raising `MAX_MEMORY_BYTES` or by streaming without the SDK, now needs a backend whose `BlobStoreClient::limits` states a higher limit. No setting raises it ([#497](https://github.com/augentic/omnia/issues/497)).
 
 ### Fixed
 

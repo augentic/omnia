@@ -1,5 +1,5 @@
-//! Stages a guest's `put` stream in memory and writes the object once
-//! `finished` resolves.
+//! Stages a guest's `put` stream in memory, up to its declared size and its
+//! backend's limit, and writes the object once `finished` resolves.
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -25,18 +25,20 @@ pub struct StagedPut {
     container: ContainerHandle,
     name: String,
     expected_size: Option<u64>,
+    max_bytes: u64,
     when: Option<Precondition>,
 }
 
 impl StagedPut {
     pub const fn new(
-        container: ContainerHandle, name: String, expected_size: Option<u64>,
+        container: ContainerHandle, name: String, expected_size: Option<u64>, max_bytes: u64,
         when: Option<Precondition>,
     ) -> Self {
         Self {
             container,
             name,
             expected_size,
+            max_bytes,
             when,
         }
     }
@@ -44,8 +46,9 @@ impl StagedPut {
     pub fn pipe<S: AsContextMut>(
         self, mut store: S, data: StreamReader<u8>, mut finished: FutureReader<Result<()>>,
     ) -> wasmtime::Result<FutureReader<PutOutcome>> {
-        let (collector, body) = StagedBody::pair();
+        let cap = self.expected_size.map_or(self.max_bytes, |size| size.min(self.max_bytes));
         let (reply, outcome) = Reply::pair();
+        let (collector, body) = StagedBody::pair(self.name.clone(), cap, reply.clone());
 
         if let Err(error) = data.pipe(&mut store, collector) {
             finished.close(&mut store)?;
@@ -81,19 +84,27 @@ impl StagedPut {
     }
 }
 
-// Paired write and read halves over one staged buffer. Dropping `StagedBody`
-// clears the buffer so any later stream write sees `StreamResult::Dropped`.
+// Paired write and read halves over one staged buffer. Dropping `StagedBody`,
+// or a piece that would pass the cap, clears the buffer so any later stream
+// write sees `StreamResult::Dropped`.
 struct StagedBody(SharedBuffer);
 
 impl StagedBody {
-    fn pair() -> (StreamCollector, Self) {
+    fn pair(name: String, cap: u64, reply: Reply) -> (StreamCollector, Self) {
         let buffer = Arc::new(Mutex::new(Some(BytesMut::new())));
-        (StreamCollector(Arc::clone(&buffer)), Self(buffer))
+        let collector = StreamCollector {
+            buffer: Arc::clone(&buffer),
+            name,
+            cap,
+            reply,
+        };
+        (collector, Self(buffer))
     }
 
-    fn take(self) -> Bytes {
+    // `None` once the collector refused the stream
+    fn take(self) -> Option<Bytes> {
         let buffer = self.0.lock().take();
-        buffer.unwrap_or_default().freeze()
+        buffer.map(BytesMut::freeze)
     }
 }
 
@@ -104,14 +115,33 @@ impl Drop for StagedBody {
     }
 }
 
-struct StreamCollector(SharedBuffer);
+// Holds a stream to `cap`, the smaller of its declared size and the backend's
+// limit, and answers `invalid` the moment a piece would pass it.
+struct StreamCollector {
+    buffer: SharedBuffer,
+    name: String,
+    cap: u64,
+    reply: Reply,
+}
 
 impl StreamCollector {
     fn append(&self, bytes: &[u8]) -> bool {
-        self.0.lock().as_mut().is_some_and(|buffer| {
-            buffer.extend_from_slice(bytes);
-            true
-        })
+        let mut buffer = self.buffer.lock();
+        let Some(staged) = buffer.as_mut() else {
+            return false;
+        };
+        if (staged.len() + bytes.len()) as u64 > self.cap {
+            *buffer = None;
+            drop(buffer);
+            let error = Error::Invalid(format!(
+                "`{}` streamed past {} bytes, the most its size and its backend's limit allow",
+                self.name, self.cap
+            ));
+            self.reply.send(Err(error));
+            return false;
+        }
+        staged.extend_from_slice(bytes);
+        true
     }
 }
 
@@ -198,8 +228,9 @@ struct PendingPut {
 }
 
 impl PendingPut {
+    // a refused stream was already answered, so it writes nothing
     fn commit(self) -> Option<WriteFuture> {
-        let data = self.body.take();
+        let data = self.body.take()?;
         self.put.write(data, self.reply)
     }
 
@@ -209,16 +240,22 @@ impl PendingPut {
     }
 }
 
-struct Reply(oneshot::Sender<PutOutcome>);
+// Shared by the collector and the committer. The first answer sent is the
+// guest's, and any later one is dropped.
+#[derive(Clone)]
+struct Reply(Arc<Mutex<Option<oneshot::Sender<PutOutcome>>>>);
 
 impl Reply {
     fn pair() -> (Self, oneshot::Receiver<PutOutcome>) {
         let (sender, receiver) = oneshot::channel();
-        (Self(sender), receiver)
+        (Self(Arc::new(Mutex::new(Some(sender)))), receiver)
     }
 
     // A guest that dropped its reply future no longer waits for the answer.
-    fn send(self, outcome: PutOutcome) {
-        drop(self.0.send(outcome));
+    fn send(&self, outcome: PutOutcome) {
+        let sender = self.0.lock().take();
+        if let Some(sender) = sender {
+            drop(sender.send(outcome));
+        }
     }
 }

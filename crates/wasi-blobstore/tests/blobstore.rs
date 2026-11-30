@@ -13,7 +13,7 @@ use omnia::ExitStatus;
 use omnia_test::host::{Backends, Deployment};
 use omnia_wasi_blobstore::{
     BlobStoreClient, BlobStoreDefault, Bytes, Container, ContainerMetadata, Etag, FutureResult,
-    ObjectMetadata, Page, Precondition, WasiBlobStore,
+    Limits, ObjectMetadata, Page, Precondition, WasiBlobStore,
 };
 
 // Every guest program in `crates/test-programs` must have a matching test
@@ -94,6 +94,56 @@ async fn blobstore_deferred_write() {
     assert_eq!(status, ExitStatus::SUCCESS, "guest failed");
 
     assert_eq!(backends.object("objects", "digits").await, Some(b"0123456789".to_vec()));
+}
+
+#[tokio::test]
+async fn blobstore_oversized() {
+    let defaults = Backends::defaults().await;
+    let inner = defaults.blobstore.clone();
+    let backends = defaults.blobstore(Limited(inner));
+    backends.blobstore.create_container("objects".to_owned()).await.expect("objects");
+
+    let status = Deployment::new()
+        .guest("guest", test_programs::BLOBSTORE_OVERSIZED)
+        .run_host::<WasiBlobStore, _>(backends.clone())
+        .await
+        .expect("guest runs");
+    assert_eq!(status, ExitStatus::SUCCESS, "guest failed");
+
+    // only the write within its size and the limit stored anything
+    for name in ["declared-ten", "undeclared", "declared-mib"] {
+        assert_eq!(backends.object("objects", name).await, None, "`{name}` was stored");
+    }
+    assert_eq!(backends.object("objects", "exact").await, Some(vec![0; LIMIT]));
+}
+
+const LIMIT: usize = 64 * 1024;
+
+#[derive(Clone, Debug)]
+struct Limited(BlobStoreDefault);
+
+impl BlobStoreClient for Limited {
+    fn create_container(&self, name: String) -> FutureResult<Arc<dyn Container>> {
+        self.0.create_container(name)
+    }
+
+    fn get_container(&self, name: String) -> FutureResult<Arc<dyn Container>> {
+        self.0.get_container(name)
+    }
+
+    fn delete_container(&self, name: String) -> FutureResult<()> {
+        self.0.delete_container(name)
+    }
+
+    fn container_exists(&self, name: String) -> FutureResult<bool> {
+        self.0.container_exists(name)
+    }
+
+    fn limits(&self) -> Limits {
+        Limits {
+            max_bytes: LIMIT as u64,
+        }
+    }
 }
 
 // yields once in `write_data` so every `put` is still pending after its first

@@ -15,7 +15,9 @@ one `BlobStoreClient` per backend.
 - `get` streams an object, or the `byte-range` of it a guest selects,
   clamped to the object's length.
 - `put` streams an object in, and stores it only once the writer resolves
-  `finished` with `ok`.
+  `finished` with `ok`. A write past its declared size or its backend's
+  limit, 256 `MiB` unless `BlobStoreClient::limits` states another, fails
+  `invalid` and stores nothing.
 - `list` answers one page of the names under a prefix, flat or folded at
   the next `/`, with the cursor that resumes it.
 - `admin`, `uploads`, and `presign` are optional. `uploads` and `presign`
