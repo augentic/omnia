@@ -262,25 +262,49 @@ async fn error_body_json() {
 
 #[test]
 fn error_kinds() {
+    use omnia_sdk::RetryClass::{Permanent, Transient};
     use omnia_sdk::{Error, ErrorKind, bad_gateway, bad_request, conflict, server_error};
 
-    for (error, kind, status, exit, code) in [
-        (bad_request!("no name"), ErrorKind::BadRequest, StatusCode::BAD_REQUEST, 1, "bad_request"),
-        (not_found!("no item"), ErrorKind::NotFound, StatusCode::NOT_FOUND, 2, "not_found"),
-        (conflict!("taken"), ErrorKind::Conflict, StatusCode::CONFLICT, 5, "conflict"),
+    for (error, kind, status, exit, code, class) in [
+        (
+            bad_request!("no name"),
+            ErrorKind::BadRequest,
+            StatusCode::BAD_REQUEST,
+            1,
+            "bad_request",
+            Permanent,
+        ),
+        (
+            not_found!("no item"),
+            ErrorKind::NotFound,
+            StatusCode::NOT_FOUND,
+            2,
+            "not_found",
+            Transient,
+        ),
+        (conflict!("taken"), ErrorKind::Conflict, StatusCode::CONFLICT, 5, "conflict", Permanent),
         (
             server_error!("full"),
             ErrorKind::ServerError,
             StatusCode::INTERNAL_SERVER_ERROR,
             3,
             "server_error",
+            Transient,
         ),
-        (bad_gateway!("silent"), ErrorKind::BadGateway, StatusCode::BAD_GATEWAY, 4, "bad_gateway"),
+        (
+            bad_gateway!("silent"),
+            ErrorKind::BadGateway,
+            StatusCode::BAD_GATEWAY,
+            4,
+            "bad_gateway",
+            Transient,
+        ),
     ] {
         assert_eq!(error.kind(), kind, "{error}");
         assert_eq!(error.status(), status, "{error}");
         assert_eq!(error.exit_code(), exit, "{error}");
         assert_eq!(error.code(), code, "{error}");
+        assert_eq!(error.retry_class(), class, "{error}");
     }
 
     let quota = Error::new(ErrorKind::Conflict, "quota", "3 of 3 spent");

@@ -22,7 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use futures::future::{self, BoxFuture};
 use futures::{FutureExt as _, StreamExt as _, stream};
 use omnia::{
-    AcquireError, ExitStatus, Grants, GuestEntry, GuestId, Host, RegistrySource, Runtime,
+    AcquireError, ExitStatus, Grants, GuestEntry, GuestId, Host, Provides, RegistrySource, Runtime,
     RuntimeOptions, SourceSpec,
 };
 use omnia_test::host::{Backends, Deployment, precompiled};
@@ -80,7 +80,7 @@ where
         .expect("runtime boots")
 }
 
-fn handler(runtime: &Runtime<Backends>) -> MessagingHandler<Backends> {
+fn handler<B: Provides<WasiMessaging>>(runtime: &Runtime<B>) -> MessagingHandler<B> {
     MessagingHandler::new(runtime)
         .expect("messaging routes consistent")
         .expect("a guest exports the messaging handler")
@@ -767,7 +767,7 @@ impl MessagingClient for Faulting {
 
 impl Endpoint for Faulting {
     fn consume(&self, _handler: Arc<dyn Handler>) -> FutureResult<()> {
-        unreachable!("a command-only guest leaves the trigger inert")
+        unreachable!("no test starts the trigger over this broker")
     }
 
     fn send(&self, topic: String, _message: Message) -> FutureResult<()> {
@@ -811,11 +811,14 @@ async fn messaging_unstable() {
     run_guest(test_programs::MESSAGING_UNSTABLE, Backends::defaults().await).await;
 }
 
-// The SDK settles a handler's failure by its class, and the host hands the
-// backend the settlement the guest returned.
+// The SDK settles a handler's failure by its retry class, and the host hands
+// the backend the settlement the guest returned. Of the host's error codes,
+// only `invalid` and `unsupported` fail the same way when the call is made
+// again, so only they reject.
 #[tokio::test]
 async fn messaging_outcomes() {
-    let runtime = boot(&sole(test_programs::MESSAGING_OUTCOMES), Backends::defaults().await).await;
+    let backends = Backends::defaults().await.messaging(Faulting::default());
+    let runtime = boot(&sole(test_programs::MESSAGING_OUTCOMES), backends.clone()).await;
     let handler = handler(&runtime);
 
     let error = handler.handle(order("orders")).await.expect_err("an undecodable order fails");
@@ -833,6 +836,27 @@ async fn messaging_outcomes() {
         matches!(&error, HandleError::Released { reason, delay: None } if reason.contains("ledger")),
         "unexpected error: {error}"
     );
+
+    for (code, rejected) in [
+        ("not-found", false),
+        ("denied", false),
+        ("invalid", true),
+        ("unsupported", true),
+        ("unavailable", false),
+        ("other", false),
+    ] {
+        let error = handler.handle(order(code)).await.expect_err("a refused send fails");
+        let reason = match &error {
+            HandleError::Rejected(reason) if rejected => reason,
+            HandleError::Released { reason, delay: None } if !rejected => reason,
+            _ => panic!("`{code}` settled as {error}"),
+        };
+        assert!(reason.contains(code), "`{code}`: unexpected reason: {reason}");
+    }
+
+    // each relayed order reached the broker on its own topic, and nothing else did
+    let sent = backends.messaging.sent.lock().expect("sent topics").clone();
+    assert_eq!(sent, ["not-found", "denied", "invalid", "unsupported", "unavailable", "other"]);
 
     runtime.shutdown();
 }

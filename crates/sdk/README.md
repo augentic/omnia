@@ -199,7 +199,7 @@ Each transport reports an `Error` by its code and description:
 
 - HTTP answers `{"error": "<code>", "message": "<description>"}` at the kind's status.
 - A command writes the same body to stderr, as text or JSON, at the kind's exit code. A clap usage error exits 64, so exit 2 always means `NotFound`.
-- A failed delivery returns the error to the messaging host. A `BadRequest` or `Conflict` rejects the delivery, and any other kind releases it for redelivery.
+- A failed delivery returns the error to the messaging host. An error whose `Error::retry_class` is `RetryClass::Permanent` rejects the delivery, and a `Transient` one releases it for redelivery. A `BadRequest`, a `Conflict`, and a host error of `invalid` or `unsupported` are permanent.
 
 An HTTP handler's error is anything `IntoResponse`, so a domain error with a wire shape of its own implements it. A topic or subcommand handler fails with any error type. The first `Error`, binding error, or typed outcome in its source chain sets the kind and code, and any other error is a `ServerError` with the code `server_error`.
 
