@@ -2,14 +2,17 @@
 //! component from `crates/test-programs` through the omnia runtime. Outgoing
 //! scenarios are command guests against a test-owned loopback origin; the
 //! incoming scenarios are handler guests driven in-process through
-//! [`HttpHandler`], bypassing the socket, but for a stop mid-request, which
-//! [`HttpHandler::serve`] serves on a loopback listener. The guest asserts
+//! [`HttpHandler`], bypassing the socket, but for a stop mid-request and the
+//! limits on connections, which [`HttpHandler::serve`] serves on a loopback
+//! listener. The guest asserts
 //! what it observes across the boundary (and traps on failure); the host side
 //! asserts what reached the origin and what the handler answered.
 
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -23,8 +26,10 @@ use http::header::{
 use http::{HeaderMap, Method, Request, Response, StatusCode, Version};
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::Incoming;
+use hyper::client::conn::http1::SendRequest;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
+use hyper_util::rt::TokioExecutor;
 use omnia::{
     AcquireError, ExitStatus, Grants, GuestEntry, GuestId, LevelFilter, RegistrySource, Runtime,
     RuntimeOptions,
@@ -40,8 +45,9 @@ use rcgen::{
 use rustls::pki_types::PrivateKeyDer;
 use rustls::{ServerConfig, ServerConnection};
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::task::JoinHandle;
 use wasmtime_wasi_http::io::TokioIo;
 
 // Every guest program in `crates/test-programs` must have a matching test
@@ -902,6 +908,295 @@ async fn in_flight(runtime: &Runtime<Backends>) {
     tokio::time::timeout(Duration::from_secs(5), held).await.expect("an invocation takes a slot");
 }
 
+// Connections that send nothing, drip an HTTP/1.1 head, or open HTTP/2 and
+// ask for nothing are closed at the header limit without an answer. The
+// HTTP/2 connection reads the server's own settings first.
+#[tokio::test]
+async fn slow_client() {
+    const HEADER_TIMEOUT: Duration = Duration::from_millis(300);
+
+    let options = ServerOptions {
+        header_timeout: HEADER_TIMEOUT,
+        ..ServerOptions::default()
+    };
+    let (runtime, addr) = serve_stream(options, None).await;
+
+    let silent = async {
+        let started = Instant::now();
+        let mut stream = TcpStream::connect(addr).await.expect("the server accepts");
+        let read = read_to_close(&mut stream).await;
+        (started.elapsed(), read)
+    };
+    let dripping = async {
+        let started = Instant::now();
+        let stream = TcpStream::connect(addr).await.expect("the server accepts");
+        let (mut reader, mut writer) = stream.into_split();
+        let drip = async {
+            for byte in b"GET /stream/slow HTTP/1.1\r\nhost: stream.test\r\n\r\n" {
+                if writer.write_all(&[*byte]).await.is_err() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        let closed = async {
+            let read = read_to_close(&mut reader).await;
+            (started.elapsed(), read)
+        };
+        tokio::join!(drip, closed).1
+    };
+    let http2 = async {
+        let started = Instant::now();
+        let mut stream = TcpStream::connect(addr).await.expect("the server accepts");
+        stream.write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n").await.expect("the preface is sent");
+        stream.write_all(&[0, 0, 0, 4, 0, 0, 0, 0, 0]).await.expect("the settings are sent");
+        read_to_close(&mut stream).await;
+        started.elapsed()
+    };
+    let (silent, dripping, http2) = tokio::join!(silent, dripping, http2);
+
+    for (client, (closed, read)) in [("silent", silent), ("dripping", dripping)] {
+        assert!(closed >= HEADER_TIMEOUT, "{client} closed at {closed:?}");
+        assert_eq!(read, 0, "{client} is not answered");
+    }
+    assert!(http2 >= HEADER_TIMEOUT, "HTTP/2 closed at {http2:?}");
+
+    runtime.shutdown();
+}
+
+// boots the `/stream` guest under a gate of `slots`, and serves it on a
+// loopback listener under `options` until the runtime stops
+async fn serve_stream(
+    options: ServerOptions, slots: Option<u32>,
+) -> (Runtime<Backends>, SocketAddr) {
+    let guest = std::fs::read(test_programs::HTTP_INCOMING_STREAM).expect("guest bytes");
+    let runtime = Deployment::new()
+        .entry(GuestEntry::new("guest", guest).route_http("/stream"))
+        .options(RuntimeOptions {
+            max_concurrent_invocations: slots,
+            ..RuntimeOptions::default()
+        })
+        .boot(Backends::defaults().await, |deployment| {
+            deployment.host::<WasiHttp>()?;
+            deployment.host::<WasiOtel>()?;
+            Ok(())
+        })
+        .await
+        .expect("runtime boots");
+    let handler = HttpHandler::with_options(&runtime, options)
+        .expect("http routes consistent")
+        .expect("the guest exports the http handler");
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("binding loopback");
+    let addr = listener.local_addr().expect("listener address");
+    tokio::spawn(async move { handler.serve(listener).await });
+    (runtime, addr)
+}
+
+// reads `stream` until the server closes it, by an end or a reset, and counts
+// the bytes it read
+async fn read_to_close(stream: &mut (impl AsyncRead + Unpin)) -> usize {
+    let mut buf = vec![0; 64 * 1024];
+    let mut read = 0;
+    let closed = async {
+        loop {
+            match stream.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => read += n,
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), closed)
+        .await
+        .expect("the server closes the connection");
+    read
+}
+
+// An HTTP/1.1 and an HTTP/2 connection each serve one request, then sit
+// quiet. The header limit no longer applies, and the idle limit closes both.
+#[tokio::test]
+async fn idle_connection() {
+    const HEADER_TIMEOUT: Duration = Duration::from_millis(300);
+    const IDLE_TIMEOUT: Duration = Duration::from_millis(1500);
+
+    let options = ServerOptions {
+        header_timeout: HEADER_TIMEOUT,
+        idle_timeout: IDLE_TIMEOUT,
+        ..ServerOptions::default()
+    };
+    let (runtime, addr) = serve_stream(options, None).await;
+
+    let http1 = async {
+        let (mut sender, conn) = http1_client(addr).await;
+        let sent = Instant::now();
+        assert_eq!(fetch(&mut sender, "/stream/slow").await, "slow");
+        let closed = closed_after(sent, conn, HEADER_TIMEOUT).await;
+        drop(sender);
+        closed
+    };
+    let http2 = async {
+        let stream = TcpStream::connect(addr).await.expect("the server accepts");
+        let (mut sender, conn) =
+            hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(stream))
+                .await
+                .expect("the HTTP/2 handshake");
+        let conn = tokio::spawn(conn);
+        let sent = Instant::now();
+        let request = Request::get("http://stream.test/stream/slow")
+            .body(Full::new(Bytes::new()))
+            .expect("request");
+        let response = sender.send_request(request).await.expect("answered");
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.expect("the body reads").to_bytes();
+        assert_eq!(body, "slow");
+        let closed = closed_after(sent, conn, HEADER_TIMEOUT).await;
+        drop(sender);
+        closed
+    };
+    let (http1, http2) = tokio::join!(http1, http2);
+
+    for (version, closed) in [("HTTP/1.1", http1), ("HTTP/2", http2)] {
+        assert!(closed >= IDLE_TIMEOUT, "{version} closed {closed:?} after its request");
+    }
+
+    runtime.shutdown();
+}
+
+// an HTTP/1.1 client connection to `addr`, driven on its own task
+async fn http1_client(
+    addr: SocketAddr,
+) -> (SendRequest<Full<Bytes>>, JoinHandle<hyper::Result<()>>) {
+    let stream = TcpStream::connect(addr).await.expect("the server accepts");
+    let (sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+        .await
+        .expect("the HTTP/1.1 handshake");
+    (sender, tokio::spawn(conn))
+}
+
+// the body of the `200` a `GET` of `path` is answered with
+async fn fetch(sender: &mut SendRequest<Full<Bytes>>, path: &str) -> String {
+    sender.ready().await.expect("the connection is ready");
+    let response = sender.send_request(stream_request(path)).await.expect("answered");
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.expect("the body reads").to_bytes();
+    String::from_utf8(body.to_vec()).expect("a UTF-8 body")
+}
+
+fn stream_request(path: &str) -> Request<Full<Bytes>> {
+    Request::get(path).header(HOST, "stream.test").body(Full::new(Bytes::new())).expect("request")
+}
+
+// how long after `sent` the server closed `conn`, which is still open past
+// twice the header limit
+async fn closed_after(
+    sent: Instant, conn: JoinHandle<hyper::Result<()>>, header_timeout: Duration,
+) -> Duration {
+    tokio::time::sleep_until((sent + header_timeout * 2).into()).await;
+    assert!(!conn.is_finished(), "the connection outlives the header limit");
+    let _ = tokio::time::timeout(Duration::from_secs(10), conn)
+        .await
+        .expect("the server closes the idle connection");
+    sent.elapsed()
+}
+
+// The client asks for an endless flood and reads none of it. The send limit
+// closes its connection, which ends the guest and frees the gate's one slot.
+#[tokio::test]
+async fn stalled_reader() {
+    let options = ServerOptions {
+        send_timeout: Duration::from_millis(300),
+        ..ServerOptions::default()
+    };
+    let (runtime, addr) = serve_stream(options, Some(1)).await;
+    let guest = runtime.guest(&GuestId::from("guest")).await.expect("the guest loads");
+
+    let mut client = TcpStream::connect(addr).await.expect("the server accepts");
+    client
+        .write_all(b"GET /stream/flood HTTP/1.1\r\nhost: stream.test\r\n\r\n")
+        .await
+        .expect("the request is sent");
+    in_flight(&runtime).await;
+
+    let freed = tokio::time::timeout(Duration::from_secs(10), runtime.lease(guest))
+        .await
+        .expect("the slot frees once the send limit closes the connection");
+    drop(freed);
+    read_to_close(&mut client).await;
+
+    runtime.shutdown();
+}
+
+// The guest pauses three times the send limit between chunks. Time the guest
+// takes to write is not time waiting on the client, so the stream completes.
+#[tokio::test]
+async fn quiet_stream() {
+    let options = ServerOptions {
+        send_timeout: Duration::from_millis(100),
+        ..ServerOptions::default()
+    };
+    let (runtime, addr) = serve_stream(options, None).await;
+
+    let mut client = TcpStream::connect(addr).await.expect("the server accepts");
+    client
+        .write_all(b"GET /stream/paced HTTP/1.1\r\nhost: stream.test\r\nconnection: close\r\n\r\n")
+        .await
+        .expect("the request is sent");
+    let mut response = String::new();
+    tokio::time::timeout(Duration::from_secs(10), client.read_to_string(&mut response))
+        .await
+        .expect("the connection closes")
+        .expect("the response reads");
+
+    assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
+    assert_eq!(response.matches("paced\n").count(), 3, "{response}");
+    assert!(response.ends_with("\r\n0\r\n\r\n"), "{response}");
+
+    runtime.shutdown();
+}
+
+// With a cap of one, a new connection closes the idle one to be admitted. A
+// later connection waits while the only one is reading a stream, and is
+// answered once that one closes.
+#[tokio::test]
+async fn connection_cap() {
+    let options = ServerOptions {
+        max_connections: NonZeroUsize::new(1),
+        ..ServerOptions::default()
+    };
+    let (runtime, addr) = serve_stream(options, None).await;
+
+    // an idle connection gives way to a new one
+    let (mut first, first_conn) = http1_client(addr).await;
+    assert_eq!(fetch(&mut first, "/stream/slow").await, "slow");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!first_conn.is_finished(), "an answered connection stays open");
+    let (mut second, second_conn) = http1_client(addr).await;
+    assert_eq!(fetch(&mut second, "/stream/slow").await, "slow");
+    let _ = tokio::time::timeout(Duration::from_secs(10), first_conn)
+        .await
+        .expect("the idle connection is closed");
+
+    // a busy connection does not, so a new one waits until it closes
+    second.ready().await.expect("the connection is ready");
+    let endless = second.send_request(stream_request("/stream/endless")).await.expect("answered");
+    let mut endless = endless.into_body();
+    endless.frame().await.expect("a chunk").expect("the chunk reads");
+    let (mut third, _third_conn) = http1_client(addr).await;
+    let waiting = tokio::spawn(async move { fetch(&mut third, "/stream/slow").await });
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!waiting.is_finished(), "a connection over the cap waits");
+
+    drop(endless);
+    drop(second);
+    second_conn.abort();
+    let answered = tokio::time::timeout(Duration::from_secs(10), waiting)
+        .await
+        .expect("the waiting connection is answered")
+        .expect("the request task joins");
+    assert_eq!(answered, "slow");
+
+    runtime.shutdown();
+}
+
 const ECHO_PACKAGE: &str = "test:echo@1.0.0";
 
 // a registry holding one release, the echo guest's, which it answers `delay`
@@ -1114,4 +1409,21 @@ fn zero_connect_timeout() {
 
     let options = ConnectOptions::load_from(|_| None).expect("defaults load");
     assert_eq!(options.connect_timeout.get(), 10);
+}
+
+// `0` would close every connection at once, so startup refuses each limit,
+// and the cap, rather than reading it as none.
+#[test]
+fn zero_server_limits() {
+    for name in [
+        "HTTP_HEADER_TIMEOUT_MS",
+        "HTTP_IDLE_TIMEOUT_MS",
+        "HTTP_SEND_TIMEOUT_MS",
+        "HTTP_MAX_CONNECTIONS",
+    ] {
+        let error = ServerOptions::load_from(|key| (key == name).then(|| "0".to_owned()))
+            .expect_err("a zero limit is refused");
+        let detail = format!("{error:#}");
+        assert!(detail.contains(name), "{detail}");
+    }
 }
