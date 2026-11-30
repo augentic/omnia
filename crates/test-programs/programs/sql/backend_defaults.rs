@@ -5,6 +5,8 @@
 //!   seam value each became.
 //! - Rows shaped like Postgres's arrive in the case each seam value maps to.
 //! - The default `select` names no columns when no row is selected.
+//! - Rows past the limit the backend states are `invalid`, though the default
+//!   `select_within` reads them all.
 //! - The default `begin` and `commit` reach the backend as `BEGIN` and
 //!   `COMMIT` through `execute`, on the connection `store::open` returned.
 //! - A `ROLLBACK` follows a failed statement, and another follows a dropped
@@ -94,6 +96,10 @@ async fn scenario() {
     // the default `select` names no columns without a row
     let (columns, rows) = select(&database, "SELECT * FROM typed WHERE false").await;
     assert!(columns.is_empty() && rows.is_empty(), "selected {columns:?} and {rows:?}");
+
+    // the host holds rows past the backend's limit back from the guest
+    let past = database.query("SELECT * FROM many".to_owned(), vec![]).await.map(drop);
+    assert!(matches!(past, Err(Error::Invalid(_))), "{past:?}");
 
     // a transaction commits on the connection `open` returned
     let opened = store::open("default".to_owned()).await.expect("open");

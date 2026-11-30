@@ -27,6 +27,8 @@ Implements `omnia:sql`, the interface the SDK's `sql` module binds, over one
 - A transaction runs its calls one at a time, in the order made. `commit`
   and `rollback` end it. A failed call rolls it back and ends it, and so
   does dropping it.
+- A query's result is held to the limit its backend states, and a result
+  past it fails with `invalid`.
 - A transaction holds one of the backend's connections until it ends. A
   `database` handle holds the connection `open` returned until its first
   call, and every later call opens one for that call alone.
@@ -45,10 +47,11 @@ Implements `omnia:sql`, the interface the SDK's `sql` module binds, over one
 
 - **Default**: `SqlDefault`, over `rusqlite`'s bundled `SQLite`, in memory
   (`:memory:`) or on file. Every handle on a database shares one
-  connection. While a transaction is open, a call on any other handle waits
-  for it to end, and fails with `unavailable` after five seconds. It refuses,
-  as `denied`, any statement that reaches a file beyond its database, and
-  runs in `SQLite`'s defensive mode.
+  connection, so one statement runs on it at a time. A call waits behind
+  another call's statement, or another handle's transaction, and fails with
+  `unavailable` after five seconds in all. Dropping a call interrupts its
+  statement. It refuses, as `denied`, any statement that reaches a file
+  beyond its database, and runs in `SQLite`'s defensive mode.
 
 ## Configuration
 

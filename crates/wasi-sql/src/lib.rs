@@ -39,6 +39,7 @@ use std::sync::Arc;
 
 pub use omnia_core::FutureResult;
 use omnia_core::{Host, HostCtx, HostView, Provides, StoreCtx};
+pub use omnia_wasi_types::Limits;
 use wasmtime::component::Linker;
 
 #[cfg(feature = "sqlite")]
@@ -75,6 +76,17 @@ pub trait SqlClient: Debug + Send + Sync + 'static {
     /// A name the deployment does not declare fails with
     /// [`Error::NotFound`].
     fn open(&self, name: String) -> FutureResult<Arc<dyn Connection>>;
+
+    /// The limits the host holds each query result from this backend to.
+    ///
+    /// A result whose rows' [`Row::byte_size`] add up past
+    /// [`Limits::max_bytes`] fails as [`Error::Invalid`]. The host passes the
+    /// limits to [`Connection::select_within`]. A backend with no limit of
+    /// its own keeps [`Limits::default`]. A client that wraps another returns
+    /// the wrapped client's.
+    fn limits(&self) -> Limits {
+        Limits::default()
+    }
 }
 
 impl TypesHost for HostView<'_, dyn SqlClient> {}
