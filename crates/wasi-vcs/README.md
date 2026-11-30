@@ -59,6 +59,10 @@ SDK's `vcs` module binds, over one `VcsClient` per backend.
   - `NotARepository` and `NotFound` are `not-found`;
   - `Denied` is `denied`, for an address the guest's grants or mounts
     refuse, or a remote that refuses the caller;
+  - `Invalid` is `invalid`, for a request that fails the same way if made
+    again;
+  - `Unsupported` is `unsupported`, for an interface the backend does not
+    serve or a merge strategy it does not have;
   - `Access` is `unavailable`, for a remote that cannot be reached;
   - `Exists` is the `occupied` outcome of `init`, `add`, and `clone`;
   - `Pending` is a merge's `unmerged` outcome;
