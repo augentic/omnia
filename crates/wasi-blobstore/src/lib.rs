@@ -41,6 +41,7 @@ use std::sync::Arc;
 pub use bytes::Bytes;
 pub use omnia_core::FutureResult;
 use omnia_core::{Host, HostCtx, HostView, Provides, StoreCtx};
+pub use omnia_wasi_types::Limits;
 pub use resource::*;
 use wasmtime::component::Linker;
 
@@ -99,6 +100,16 @@ pub trait BlobStoreClient: Debug + Send + Sync + 'static {
 
     /// Check if a container exists.
     fn container_exists(&self, name: String) -> FutureResult<bool>;
+
+    /// The limits the host holds each write to this backend to.
+    ///
+    /// A write past its declared size or [`Limits::max_bytes`] fails as
+    /// [`Error::Invalid`] and stores nothing. A backend with no limit of its
+    /// own keeps [`Limits::default`]. A client that wraps another returns the
+    /// wrapped client's.
+    fn limits(&self) -> Limits {
+        Limits::default()
+    }
 }
 
 impl TypesHost for HostView<'_, dyn BlobStoreClient> {}

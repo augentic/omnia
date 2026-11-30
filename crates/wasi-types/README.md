@@ -23,6 +23,13 @@ shares.
   backend picks the kind a guest sees. Any other failure converts to
   `Error::Other`, with its full context chain.
 
+## Limits
+
+- `Limits` holds the most bytes one guest call may make a host buffer,
+  256 `MiB` by default.
+- Each backend states its `Limits` through its client trait's `limits`
+  method, and its host fails a call past them as `invalid`.
+
 ## License
 
 MIT OR Apache-2.0

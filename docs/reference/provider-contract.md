@@ -70,6 +70,7 @@ The same arguments fail the same way on every provider. Each failure is the shar
 - A name the deployment does not declare fails with the code `not-found`.
 - A document query whose filter `Filter::check` refuses fails with the code `invalid`.
 - A call on an object in a blob container that was never created fails with the code `not-found`.
+- A blob write past its declared size or its backend's limit fails with the code `invalid`, and stores nothing.
 - A request the provider does not serve fails with the code `unsupported`, and is never partly served. The [portable SQL dialect](sql.md#the-portable-dialect) and the [document query contract](docstore.md#query-contract) list what every provider serves.
 
 Omnia enforces each rule in the layer this table names, so a backend owes only the rules given to it:
@@ -81,6 +82,7 @@ Omnia enforces each rule in the layer this table names, so a backend owes only t
 | An undeclared name is `not-found` | Each backend, when it opens a bucket, a database, an identity, or a locker, and when it opens or first uses a collection. |
 | A filter past its limits is `invalid` | The SDK, before the query reaches the host. The host traps a guest that passes the raw `filter` constructors past the same limits. |
 | An uncreated container is `not-found` | Each blob backend. |
+| A blob write past its size or limit is `invalid` | The `omnia:blobstore` host, for every backend. |
 | An unserved request is `unsupported` | Each backend. |
 
 The code a backend picks reaches the guest exactly over every `omnia:*` interface, since each carries the one `omnia:types` error, with one case per code. Elsewhere a code is best effort: the `wasi:*` interfaces have fewer error cases than there are codes, and the SDK maps each case to one code.
@@ -88,6 +90,8 @@ The code a backend picks reaches the guest exactly over every `omnia:*` interfac
 ### Bound every call
 
 No host call waits for ever, and a call that exceeds its bound fails with the code `unavailable`. Handlers set no timeouts of their own, so the transport also sets `Metadata::deadline` to the handler's budget. Omnia caps each HTTP and messaging invocation at `GUEST_TIMEOUT_MS` (30 seconds by default; see [Guest limits](configuration.md#guest-limits)) and stamps that expiry as the deadline. A command runs uncapped and carries none.
+
+A host also keeps what one guest call makes it buffer within a limit its backend states, and a call past that limit fails with the code `invalid`.
 
 ### Mint request ids from a CSPRNG
 

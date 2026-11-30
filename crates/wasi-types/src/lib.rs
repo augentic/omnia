@@ -26,6 +26,25 @@ use wasmtime::component::ResourceTableError;
 pub use self::generated::Error;
 pub use self::generated::omnia::types::types;
 
+const MAX_BYTES: u64 = 256 * 1024 * 1024;
+
+/// What one guest call may make a host buffer, as a backend states it.
+///
+/// A host holds each call to its backend's [`Limits`]. A call past them
+/// fails as [`Error::Invalid`].
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// The most bytes one guest call may make the host buffer, 256 `MiB` by
+    /// default.
+    pub max_bytes: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self { max_bytes: MAX_BYTES }
+    }
+}
+
 impl<C: ?Sized> types::Host for HostView<'_, C> {
     fn convert_error(&mut self, err: Error) -> wasmtime::Result<Error> {
         Ok(err)

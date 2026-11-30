@@ -11,7 +11,8 @@ use crate::generated::omnia::blobstore::container::{
 use crate::generated::omnia::blobstore::types::{self, Attributes, Conflict, ObjectEntry, Stored};
 use crate::transfer::StagedPut;
 use crate::{
-    BlobStoreClient, Container, Error, Etag, ObjectMetadata, Precondition, Result, WasiBlobStore,
+    BlobStoreClient, Container, Error, Etag, Limits, ObjectMetadata, Precondition, Result,
+    WasiBlobStore,
 };
 
 const PAGE_LIMIT: u32 = 1_000;
@@ -177,10 +178,12 @@ impl<T> HostContainerWithStore<T> for WasiBlobStore {
         size: Option<u64>, mut data: StreamReader<u8>, mut finished: FutureReader<Result<()>>,
         attributes: Attributes, when: Option<types::Precondition>,
     ) -> wasmtime::Result<FutureReader<Result<std::result::Result<Stored, Conflict>>>> {
+        let limits = host.get().client.limits();
         let container = host.get().table.get(&self_)?.clone();
 
-        // refuse what no backend stores
-        if let Err(refusal) = no_attributes(&attributes) {
+        // refuse what the backend cannot store
+        let refused = no_attributes(&attributes).and_then(|()| within(&name, size, limits));
+        if let Err(refusal) = refused {
             data.close(&mut host)?;
             finished.close(&mut host)?;
             let reply = std::future::ready(Ok::<_, wasmtime::Error>(Err(refusal)));
@@ -188,7 +191,8 @@ impl<T> HostContainerWithStore<T> for WasiBlobStore {
         }
 
         let when = when.map(Precondition::from);
-        StagedPut::new(container, name, size, when).pipe(&mut host, data, finished)
+        StagedPut::new(container, name, size, limits.max_bytes, when)
+            .pipe(&mut host, data, finished)
     }
 
     async fn stat(
@@ -307,6 +311,16 @@ fn no_attributes(attributes: &Attributes) -> Result<()> {
         return Ok(());
     }
     Err(Error::Unsupported("this backend stores no object attributes".to_owned()))
+}
+
+fn within(name: &str, size: Option<u64>, limits: Limits) -> Result<()> {
+    match size {
+        Some(size) if size > limits.max_bytes => Err(Error::Invalid(format!(
+            "`{name}` was put as {size} bytes, past its backend's limit of {} bytes",
+            limits.max_bytes
+        ))),
+        _ => Ok(()),
+    }
 }
 
 // a `Container` reports seconds, and the WIT carries milliseconds
