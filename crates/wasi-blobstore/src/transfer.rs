@@ -15,7 +15,7 @@ use wasmtime::{AsContextMut, StoreContextMut};
 
 use crate::container_impl::ContainerHandle;
 use crate::generated::omnia::blobstore::types::{Conflict, Stored};
-use crate::{Error, Result};
+use crate::{Error, Precondition, Result};
 
 type PutOutcome = Result<std::result::Result<Stored, Conflict>>;
 type SharedBuffer = Arc<Mutex<Option<BytesMut>>>;
@@ -25,14 +25,19 @@ pub struct StagedPut {
     container: ContainerHandle,
     name: String,
     expected_size: Option<u64>,
+    when: Option<Precondition>,
 }
 
 impl StagedPut {
-    pub const fn new(container: ContainerHandle, name: String, expected_size: Option<u64>) -> Self {
+    pub const fn new(
+        container: ContainerHandle, name: String, expected_size: Option<u64>,
+        when: Option<Precondition>,
+    ) -> Self {
         Self {
             container,
             name,
             expected_size,
+            when,
         }
     }
 
@@ -52,7 +57,7 @@ impl StagedPut {
             let stored = outcome.await.unwrap_or_else(|_| {
                 Err(Error::Other("the write ended before `finished` resolved".to_owned()))
             });
-            Ok::<_, wasmtime::Error>(stored.map(Ok))
+            Ok::<_, wasmtime::Error>(stored)
         })
     }
 
@@ -70,7 +75,7 @@ impl StagedPut {
         }
 
         Some(Box::pin(async move {
-            let stored = self.container.write(self.name, data).await;
+            let stored = self.container.write(self.name, data, self.when).await;
             reply.send(stored);
         }))
     }
@@ -204,16 +209,16 @@ impl PendingPut {
     }
 }
 
-struct Reply(oneshot::Sender<Result<Stored>>);
+struct Reply(oneshot::Sender<PutOutcome>);
 
 impl Reply {
-    fn pair() -> (Self, oneshot::Receiver<Result<Stored>>) {
+    fn pair() -> (Self, oneshot::Receiver<PutOutcome>) {
         let (sender, receiver) = oneshot::channel();
         (Self(sender), receiver)
     }
 
     // A guest that dropped its reply future no longer waits for the answer.
-    fn send(self, outcome: Result<Stored>) {
+    fn send(self, outcome: PutOutcome) {
         drop(self.0.send(outcome));
     }
 }
