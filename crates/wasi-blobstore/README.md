@@ -22,12 +22,15 @@ one `BlobStoreClient` per backend.
   are unstable. `omnia-sdk` carries their bindings raw, and a guest that
   generates its own enables the feature of each name.
 - The host answers `unsupported` for what `Container` cannot express yet:
-  - a `put`, `delete`, `copy`, or `rename` with a precondition;
   - a `put` with attributes;
   - `list-containers`;
   - every `uploads` and `presign` call.
-- Until a backend reports one, an `etag` derives from the object's write
-  time and size, so two writes of one size within a second share it.
+- An `etag` changes whenever an object's bytes change. It is the backend's
+  own, or a digest of the bytes for a backend that keeps none.
+- A precondition on `put`, `delete`, `copy`, or `rename` is checked in the
+  same step as the write. One that fails changes nothing and answers a
+  `conflict` with the current etag. A backend that cannot check one that way
+  answers `unsupported`.
 
 ## Backend
 

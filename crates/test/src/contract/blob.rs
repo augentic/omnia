@@ -13,12 +13,16 @@
 //! A store that holds a deleted container's name for a while, as Azure Blob
 //! Storage does, runs the rows again under a fresh `scope`.
 
+use std::collections::BTreeSet;
+use std::fmt::Debug;
 use std::ops::Range;
 
 use omnia_sdk::blobstore::container::Listing;
+use omnia_sdk::blobstore::types::{self, Conflict, Etag, Precondition, Stored};
 use omnia_sdk::blobstore::{self, Attributes, Container, ObjectMetadata, admin};
+use omnia_sdk::{wit_future, wit_stream};
 
-use super::expect_code;
+use super::{expect_code, is_code};
 
 // a cursor still running after this many pages never ends
 const MAX_PAGES: usize = 32;
@@ -50,6 +54,8 @@ pub async fn all(scope: &str) {
         listing(scope),
         copy_rename(scope),
         clear(scope),
+        etags(scope),
+        preconditions(scope),
     );
 }
 
@@ -361,6 +367,121 @@ pub async fn clear(scope: &str) {
     remove(&container).await;
 }
 
+/// Every write of new bytes gives an object a new etag, even one that keeps its size.
+///
+/// The etag a [`put`](Container::put) returns is the one
+/// [`stat`](Container::stat), [`get`](Container::get), and a
+/// [`list`](Container::list) report for that state.
+///
+/// # Panics
+///
+/// Panics if two states of one size share an etag, or a call reports another
+/// etag than the write returned.
+pub async fn etags(scope: &str) {
+    let container = create(scope, "etags").await;
+    let mut etags = Vec::new();
+
+    for data in [&b"one"[..], b"two", b"six"] {
+        let etag = stored(&container, "doc", data).await;
+
+        let stat = metadata(&container, "doc").await.map(|object| object.etag);
+        assert_eq!(stat.as_ref(), Some(&etag), "stat reported another etag than the write");
+        let read = read_etag(&container, "doc", data).await;
+        assert_eq!(read, etag, "get reported another etag than the write");
+        let listed = listed_etag(&container, "doc").await;
+        assert_eq!(listed.as_ref(), Some(&etag), "a listing reported another etag than the write");
+        etags.push(etag);
+    }
+
+    let distinct: BTreeSet<&Etag> = etags.iter().collect();
+    assert_eq!(distinct.len(), 3, "two states of one size shared an etag: {etags:?}");
+    remove(&container).await;
+}
+
+/// A write, delete, copy, or rename whose precondition fails changes nothing,
+/// and answers a conflict holding the current etag or fails with the code
+/// `unsupported`.
+///
+/// One whose precondition holds takes effect, or fails with the code
+/// `unsupported` and changes nothing. A copy's or a rename's precondition
+/// guards its destination, and each call may be refused on its own.
+///
+/// # Panics
+///
+/// Panics if a failed precondition takes effect, changes an object, or
+/// reports another etag, or one that holds conflicts.
+pub async fn preconditions(scope: &str) {
+    let container = create(scope, "preconditions").await;
+    let stale = stored(&container, "doc", b"old").await;
+    let current = stored(&container, "doc", b"current").await;
+    write(&container, "src", b"source").await;
+    let unmatched = Precondition::Matches(stale.clone());
+    let kept = Some(b"current".to_vec());
+
+    // each failed precondition changes nothing
+    let absent = put(&container, "doc", b"lost", Some(&Precondition::Absent)).await;
+    conflicted(absent, &current, "a put that needs `doc` absent");
+    assert_eq!(read(&container, "doc").await, kept, "a conflicting put changed `doc`");
+    let put_stale = put(&container, "doc", b"lost", Some(&unmatched)).await;
+    conflicted(put_stale, &current, "a put that needs a stale etag");
+    assert_eq!(read(&container, "doc").await, kept, "a conflicting put changed `doc`");
+    let delete_stale = container.delete("doc".to_owned(), Some(stale)).await;
+    conflicted(delete_stale, &current, "a delete that needs a stale etag");
+    assert_eq!(read(&container, "doc").await, kept, "a conflicting delete changed `doc`");
+    let copy_stale = container
+        .copy("src".to_owned(), &container, "doc".to_owned(), Some(unmatched.clone()))
+        .await;
+    conflicted(copy_stale, &current, "a copy that needs a stale etag");
+    assert_eq!(read(&container, "doc").await, kept, "a conflicting copy changed `doc`");
+    let rename_stale =
+        container.rename("src".to_owned(), &container, "doc".to_owned(), Some(unmatched)).await;
+    conflicted(rename_stale, &current, "a rename that needs a stale etag");
+    assert_eq!(read(&container, "doc").await, kept, "a conflicting rename changed `doc`");
+    let source = Some(b"source".to_vec());
+    assert_eq!(read(&container, "src").await, source, "a conflicting rename moved its source");
+
+    // a precondition that holds takes effect
+    let created = put(&container, "new", b"new", Some(&Precondition::Absent)).await;
+    let landed = took_effect(created, "a put onto an absent name").then(|| b"new".to_vec());
+    assert_eq!(read(&container, "new").await, landed, "a put onto an absent name");
+
+    let matching = Precondition::Matches(etag(&container, "doc").await);
+    let updated = put(&container, "doc", b"updated", Some(&matching)).await;
+    let mut expected = if took_effect(updated, "a put that needs the current etag") {
+        b"updated".to_vec()
+    } else {
+        b"current".to_vec()
+    };
+    assert_eq!(read(&container, "doc").await, Some(expected.clone()), "a matching put");
+
+    let matching = Precondition::Matches(etag(&container, "doc").await);
+    let copied =
+        container.copy("src".to_owned(), &container, "doc".to_owned(), Some(matching)).await;
+    if took_effect(copied, "a copy that needs the current etag") {
+        expected = b"source".to_vec();
+    }
+    assert_eq!(read(&container, "doc").await, Some(expected.clone()), "a matching copy");
+
+    write(&container, "mover", b"moved").await;
+    let matching = Precondition::Matches(etag(&container, "doc").await);
+    let renamed =
+        container.rename("mover".to_owned(), &container, "doc".to_owned(), Some(matching)).await;
+    let renamed = took_effect(renamed, "a rename that needs the current etag");
+    if renamed {
+        expected = b"moved".to_vec();
+    }
+    assert_eq!(read(&container, "doc").await, Some(expected.clone()), "a matching rename");
+    let stayed = (!renamed).then(|| b"moved".to_vec());
+    assert_eq!(read(&container, "mover").await, stayed, "a matching rename and its source");
+
+    let matching = etag(&container, "doc").await;
+    let deleted = container.delete("doc".to_owned(), Some(matching)).await;
+    let gone = took_effect(deleted, "a delete that needs the current etag");
+    let left = (!gone).then_some(expected);
+    assert_eq!(read(&container, "doc").await, left, "a matching delete");
+    remove(&container).await;
+}
+
 fn scoped(scope: &str, suffix: &str) -> String {
     format!("{scope}-{suffix}")
 }
@@ -374,6 +495,89 @@ async fn create(scope: &str, suffix: &str) -> Container {
 async fn write(container: &Container, name: &str, data: &[u8]) {
     let written = container.write(name, data).await;
     written.unwrap_or_else(|err| panic!("write `{name}` in `{}`: {err}", container.name()));
+}
+
+// a raw `put`, since `write` drops the etag the host stored
+async fn put(
+    container: &Container, name: &str, data: &[u8], when: Option<&Precondition>,
+) -> Result<Result<Stored, Conflict>, types::Error> {
+    let (mut writer, reader) = wit_stream::new();
+    let (finish, finished) =
+        wit_future::new(|| Err(types::Error::Other("the write was abandoned".to_owned())));
+    let size = Some(data.len() as u64);
+    let reply = container.put(name, size, reader, finished, &Attributes::default(), when);
+    writer.write_all(data.to_vec()).await;
+    drop(writer);
+    drop(finish.write(Ok(())).await);
+    reply.await
+}
+
+async fn stored(container: &Container, name: &str, data: &[u8]) -> Etag {
+    let stored = put(container, name, data, None).await;
+    let stored = stored.unwrap_or_else(|err| panic!("put `{name}`: {err}"));
+    let stored = stored.unwrap_or_else(|conflict| {
+        panic!("an unconditional put `{name}` conflicted: {conflict:?}")
+    });
+    stored.etag
+}
+
+async fn etag(container: &Container, name: &str) -> Etag {
+    let stored = metadata(container, name).await;
+    stored.unwrap_or_else(|| panic!("`{name}` is stored")).etag
+}
+
+// the etag `get` reports for `name`, whose bytes must be `data`
+async fn read_etag(container: &Container, name: &str, data: &[u8]) -> Etag {
+    let content = container.get(name.to_owned(), None).await;
+    let content = content.unwrap_or_else(|err| panic!("get `{name}`: {err}"));
+    let content = content.unwrap_or_else(|| panic!("`{name}` is stored"));
+    let etag = content.metadata.etag.clone();
+    let bytes = content.read().await.unwrap_or_else(|err| panic!("read `{name}`: {err}"));
+    assert_eq!(&bytes[..], data, "get read another state of `{name}`");
+    etag
+}
+
+// the etag of `name` in a flat listing of the names it prefixes
+async fn listed_etag(container: &Container, name: &str) -> Option<Etag> {
+    let mut after = None;
+    for _ in 0..MAX_PAGES {
+        let page = container.list(name.to_owned(), Listing::Flat, after, None).await;
+        let page = page.unwrap_or_else(|err| panic!("list `{name}`: {err}"));
+        if let Some(entry) = page.objects.into_iter().find(|entry| entry.name == name) {
+            return Some(entry.etag);
+        }
+        after = Some(page.next?);
+    }
+    panic!("the cursor did not end within {MAX_PAGES} pages");
+}
+
+// a call whose precondition failed answers a conflict holding `current`, or
+// is refused
+#[track_caller]
+fn conflicted<T: Debug>(
+    outcome: Result<Result<T, Conflict>, types::Error>, current: &str, call: &str,
+) {
+    match outcome.map_err(omnia_sdk::Error::from) {
+        Ok(Ok(stored)) => panic!("{call} took effect: {stored:?}"),
+        Ok(Err(conflict)) => {
+            assert_eq!(conflict.current.as_deref(), Some(current), "{call} reported another etag");
+        }
+        Err(err) => assert!(is_code(&err, "unsupported"), "{call} failed with `{err}`"),
+    }
+}
+
+// whether a call whose precondition holds took effect, rather than being
+// refused
+#[track_caller]
+fn took_effect<T>(outcome: Result<Result<T, Conflict>, types::Error>, call: &str) -> bool {
+    match outcome.map_err(omnia_sdk::Error::from) {
+        Ok(Ok(_)) => true,
+        Ok(Err(conflict)) => panic!("{call} conflicted: {conflict:?}"),
+        Err(err) => {
+            assert!(is_code(&err, "unsupported"), "{call} failed with `{err}`");
+            false
+        }
+    }
 }
 
 async fn read(container: &Container, name: &str) -> Option<Vec<u8>> {
