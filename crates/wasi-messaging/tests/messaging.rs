@@ -271,12 +271,18 @@ async fn messaging_handle_sleep() {
 
 // The guest sleeps two seconds, its guest timeout here, and the paused clock
 // fires its sleep and its deadline on one tick. A call that returns as its
-// deadline passes has returned in time.
+// deadline passes has returned in time. The epoch ticks on the real clock, and
+// a tick at that instant would make the guest pause once more.
 #[tokio::test(start_paused = true)]
 async fn sleep_to_deadline() {
     const SLEEP: Duration = Duration::from_secs(2);
 
-    let deployment = sole(test_programs::MESSAGING_HANDLE_SLEEP).guest_timeout(SLEEP);
+    let deployment = sole(test_programs::MESSAGING_HANDLE_SLEEP)
+        .options(RuntimeOptions {
+            epoch_tick: Duration::from_hours(1),
+            ..RuntimeOptions::default()
+        })
+        .guest_timeout(SLEEP);
     let runtime = boot(&deployment, Backends::defaults().await).await;
     let handler = handler(&runtime);
 

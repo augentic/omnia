@@ -9,6 +9,7 @@
 //! The runtime core treats identities as opaque keys; consumers project their own
 //! scheme onto them. Omnia never parses a [`GuestId`].
 
+mod epoch;
 mod routing;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -215,6 +216,9 @@ pub struct RegistryParts<B: 'static> {
 /// through first use of a declared guest ([`Runtime::guest`]); the linker is
 /// retained so late guests pre-instantiate against the same host set.
 ///
+/// Assembly starts a thread that advances the engine's epoch every
+/// [`RuntimeOptions::epoch_tick`], and the thread ends with the engine.
+///
 /// The registry is cheap to share behind an `Arc`, matching how the runtime
 /// context is cloned into each connection handler.
 ///
@@ -236,7 +240,8 @@ impl<B: 'static> Registry<B> {
     /// Assemble a registry from a linked deployment's parts: polyfill link
     /// imports through the seam, pre-instantiate every loaded guest, check
     /// their linked signatures against each other, table the declared ones,
-    /// validate that routes name guests, and freeze the static set.
+    /// validate that routes name guests, freeze the static set, and start
+    /// the epoch ticker.
     ///
     /// # Errors
     ///
@@ -245,8 +250,8 @@ impl<B: 'static> Registry<B> {
     /// from a package its grants do not reach, link imports cannot be
     /// polyfilled, a component cannot be pre-instantiated, an identity
     /// repeats, the seam's [`check`](LinkSeam::check) refuses a pair of
-    /// loaded guests, or a route targets a guest that is neither loaded nor
-    /// declared.
+    /// loaded guests, a route targets a guest that is neither loaded nor
+    /// declared, or the epoch ticker's thread cannot be started.
     #[doc(hidden)]
     pub fn assemble(parts: RegistryParts<B>) -> Result<Self> {
         let RegistryParts {
@@ -308,6 +313,7 @@ impl<B: 'static> Registry<B> {
             }
         }
 
+        epoch::start(&engine, options.epoch_tick)?;
         tracing::debug!(guests = guests.len(), declared = sources.len(), "runtime initialized");
 
         let static_ids = guests.keys().cloned().collect();
