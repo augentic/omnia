@@ -140,6 +140,16 @@ path = "programs/harness/http_hosts.rs"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "hostile_grow"
+path = "programs/hostile/grow.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "hostile_spin"
+path = "programs/hostile/spin.rs"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "http_builder"
 path = "programs/http/builder.rs"
 crate-type = ["cdylib"]

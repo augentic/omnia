@@ -6,7 +6,6 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
-use omnia_core::wasmtime::Engine;
 use omnia_core::{Backends, ExitStatus, LevelFilter, Runtime, WeakRuntime, telemetry};
 
 use crate::{Deployment, DeploymentBuilder};
@@ -154,11 +153,7 @@ where
     B: Backends,
     H: Wiring<B>,
 {
-    // the epoch task holds an engine clone; every task is aborted after the
-    // drive so a finished deployment releases its pooling reservation
-    let engine = runtime.registry().engine();
     let options = runtime.options();
-    let epoch = drive_epoch(engine.clone(), options.epoch_tick);
     let metrics = sample_pool(runtime.downgrade(), options.pool_metrics_interval);
     let idle = release_idle_pool(runtime.downgrade(), options.pool_idle_release);
 
@@ -194,7 +189,6 @@ where
         }
     };
 
-    epoch.abort();
     if let Some(metrics) = metrics {
         metrics.abort();
     }
@@ -207,16 +201,6 @@ where
     // batch-queued telemetry must survive a fast command-mode exit
     telemetry::flush();
     outcome
-}
-
-fn drive_epoch(engine: Engine, tick: Duration) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(tick);
-        loop {
-            interval.tick().await;
-            engine.increment_epoch();
-        }
-    })
 }
 
 // holds no engine clone, for the reason `release_idle_pool` gives
