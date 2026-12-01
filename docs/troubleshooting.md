@@ -94,7 +94,7 @@ A `[[guest]]` with a `source.path` resolved to `omnia compile` output at its fir
 
 ### `Address already in use` on startup
 
-Another process holds the trigger port. `HTTP_ADDR` (default `0.0.0.0:8080`) and `WEBSOCKET_ADDR` (default `0.0.0.0:80` — a privileged port; set it explicitly on dev machines) control the bindings.
+Another process holds the trigger port. `HTTP_ADDR` (default `0.0.0.0:8080`) and `WEBSOCKET_ADDR` (default `0.0.0.0:8081`) control the bindings. Each trigger listens as it starts, and the WebSocket one does so whether or not a guest takes WebSocket events. A long-running deployment whose trigger cannot listen fails to start. A command run logs `trigger server exited with error` and carries on.
 
 ### A backend fails to connect at startup
 

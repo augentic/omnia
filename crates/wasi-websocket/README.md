@@ -31,6 +31,10 @@ over one `Endpoint` per backend.
 ## Backend
 
 - **Default**: A `tokio-tungstenite` server that external clients connect to. It serves every call, and mints each connection a random id. Each message's route is the path its client connected on: the path's segments joined by dots, leaving out the query string and any empty segment, with each segment as the client sent it. A client at `/` reaches only a deployment without routes.
+  - It listens on `WEBSOCKET_ADDR` (default `0.0.0.0:8081`) when the trigger starts, whether or not a guest takes events, and a failed listen fails the trigger. Once the runtime stops, it accepts no more connections, and open ones stay until the process exits.
+  - A connection has 10 seconds to finish its handshake.
+  - It holds at most `WEBSOCKET_MAX_CONNECTIONS` connections (default 1024), counted from accept. It closes one past the cap without a reply.
+  - A message or frame over `WEBSOCKET_MAX_MESSAGE_BYTES` (default 1048576) closes its connection with status 1009.
 
 ## Usage
 

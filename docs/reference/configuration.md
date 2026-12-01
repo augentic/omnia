@@ -129,7 +129,9 @@ Two further compile-affecting options trade artifact size against introspection:
 | -------------------------------------------------------------------- | ------------------------ | ----------------------------------------------------------- |
 | `HTTP_CONNECT_TIMEOUT`                                               | `10` (seconds)           | `HttpDefault` outbound client. `0` is refused.              |
 | `HTTP_BODY_BUFFER_CHUNKS`                                            | `1`                      | `HttpDefault`: body chunks a guest may write ahead of the network, on the responses it serves and the requests it sends |
-| `WEBSOCKET_ADDR`                                                     | `0.0.0.0:80`             | `WebSocketDefault` server                                   |
+| `WEBSOCKET_ADDR`                                                     | `0.0.0.0:8081`           | `WebSocketDefault` server: the address it listens on when the WebSocket trigger starts |
+| `WEBSOCKET_MAX_CONNECTIONS`                                          | `1024`                   | `WebSocketDefault` server: the most connections it holds, counted from accept. A connection past it is closed without a reply. `0` is refused. |
+| `WEBSOCKET_MAX_MESSAGE_BYTES`                                        | `1048576`                | `WebSocketDefault` server: the largest message, and frame, a client may send. A larger one closes its connection with 1009. `0` is refused. |
 | `CONFIG_KEYS`                                                        | unset (serves none)      | `ConfigDefault`: the host variables served, comma-separated |
 | `KEYVALUE_BUCKETS`                                                   | `default`                | `KeyValueDefault`: the buckets served, comma-separated      |
 | `DOCSTORE_COLLECTIONS`                                               | `default`                | `DocStoreDefault`: the collections served, comma-separated  |

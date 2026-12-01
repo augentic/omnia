@@ -117,7 +117,7 @@ Each trigger then takes no new work and waits for the work it already holds:
 
 - HTTP accepts no more connections and drops its listener. Each open connection finishes the request it is serving, then closes.
 - Messaging takes no more messages from its transport, and each delivery it has taken runs to completion, its reply included. A message it has not taken is left to the transport. A durable one such as Kafka redelivers it after the restart, and the in-memory broker and NATS core lose it.
-- WebSocket takes no more events from its backend, and each event it has taken runs to completion.
+- WebSocket takes no more events from its backend, and each event it has taken runs to completion. The built-in server accepts no more connections and drops its listener. Open connections stay until the process exits, so replies to events in flight still arrive.
 
 The process exits 0 once every trigger has drained. A second signal quits at once, abandoning whatever is still in flight, and also exits 0.
 
@@ -138,7 +138,7 @@ An orchestrator whose grace period ends first kills the process mid-drain, cutti
 - [ ] `RUST_LOG=info` and `OTEL_EXPORTER_OTLP_ENDPOINT` set
 - [ ] Readiness keyed on the `omnia ready` log line, TCP on `HTTP_ADDR`, or an HTTP probe on `HTTP_HEALTH_PATH`
 - [ ] The idle timeout of any proxy or load balancer in front set below `HTTP_IDLE_TIMEOUT_MS`, so the proxy, not the runtime, closes a kept-alive connection ([configuration](../reference/configuration.md#http-trigger))
-- [ ] `HTTP_MAX_CONNECTIONS`, twice the gate's slots by default, below the process's descriptor limit (`ulimit -n`), with room left for guests' outgoing connections and files
+- [ ] `HTTP_MAX_CONNECTIONS`, twice the gate's slots by default, plus `WEBSOCKET_MAX_CONNECTIONS`, 1024 by default, below the process's descriptor limit (`ulimit -n`), with room left for guests' outgoing connections and files
 - [ ] Orchestrator grace period (`terminationGracePeriodSeconds` on Kubernetes) longer than `GUEST_TIMEOUT_MS`, plus `HTTP_STREAM_TIMEOUT_MS` where responses stream ([shutdown](#shutdown))
 - [ ] Mounts limited to the directories guests actually need, read-only unless writes are required ([security model](../security-model.md))
 - [ ] `[env] inherit` (or `--env`) names each host variable guests read, since they see no other ([configuration](../reference/configuration.md#deployment-manifest-omniatoml))
