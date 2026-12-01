@@ -1,13 +1,16 @@
 //! Resolution of a deployment-local path onto a guest's preopens.
 //!
 //! A capability that lends a directory to the host names it with a plain
-//! path — `"."` for the project mount, `"/mount/sub"` or `"./sub"` beneath
-//! one — and the crate resolves that path against the guest's preopens at
-//! the call site: the longest preopen whose name
-//! equals the path or prefixes it at a `/` boundary is the lent root
-//! descriptor, and the remainder rides as the grant's subpath (empty for the
-//! mount itself). The one rule serves every lending capability, so a path
-//! lends the same directory whichever interface carries it.
+//! path. `"."` is the project mount, and `"/mount/sub"` or `"./sub"` lie
+//! beneath one. The crate resolves the path against the guest's preopens at
+//! the call site.
+//!
+//! - The lent root is the longest preopen whose name equals the path or
+//!   prefixes it at a `/` boundary.
+//! - The rest of the path is the grant's subpath, empty for the mount itself.
+//!
+//! Every lending capability uses this one rule, so a path lends the same
+//! directory whichever interface carries it.
 
 // The lent root borrows from the preopens and the subpath from the path, so
 // a caller may own the one and drop the other.

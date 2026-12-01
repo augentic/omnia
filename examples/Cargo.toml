@@ -38,7 +38,6 @@ http-body-util.workspace = true
 jiff.workspace = true
 omnia-sdk = { workspace = true, features = ["http", "command"] }
 opentelemetry = { workspace = true, features = ["metrics", "trace"] }
-schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tower-http = { version = "0.7.1", features = ["cors", "trace"] }
@@ -178,15 +177,6 @@ crate-type = ["cdylib"]
 [[example]]
 name = "keyvalue"
 path = "keyvalue/runtime.rs"
-
-[[example]]
-name = "mcp-wasm"
-path = "mcp/guest.rs"
-crate-type = ["cdylib"]
-
-[[example]]
-name = "mcp"
-path = "mcp/runtime.rs"
 
 [[example]]
 name = "messaging-wasm"

@@ -14,8 +14,6 @@ pub mod http;
 pub mod identity;
 pub mod keyvalue;
 mod lend;
-#[cfg(feature = "http")]
-pub mod mcp;
 pub mod messaging;
 pub mod model;
 pub mod otel;

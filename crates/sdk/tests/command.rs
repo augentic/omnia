@@ -1,5 +1,6 @@
-//! Command façade contracts: argv parsing, the failure envelope, completions,
-//! the projector, the router's subcommands, and the exit boundary.
+//! Command façade contracts: the verbosity flags, the failure envelope,
+//! completions, the projector, the router's subcommands, and the exit
+//! boundary.
 
 #![cfg(all(not(target_arch = "wasm32"), feature = "command"))]
 
@@ -11,8 +12,7 @@ use std::future::{Ready, ready};
 
 use clap::{Args, Parser, Subcommand};
 use omnia_sdk::command::{
-    Command, Failure, Format, IntoExit, Parsed, Render, Response, Shell, USAGE_EXIT, Verbosity,
-    completions, parse,
+    Command, Failure, Format, IntoExit, Render, Response, Shell, USAGE_EXIT, Verbosity, completions,
 };
 use omnia_sdk::{Context, Handlers, Metadata, bad_request, not_found, vcs};
 use serde::{Deserialize, Serialize};
@@ -87,75 +87,35 @@ fn format_encode() {
     );
 }
 
-#[test]
-fn parse_app() {
-    let Parsed::App(app) = parse::<App>(["app", "--format", "json", "greet", "ada"]) else {
-        panic!("argv parses into the grammar");
-    };
-
-    assert_eq!(app.format, Format::Json);
-    assert_eq!(app.verbosity, Verbosity::default());
-    assert!(matches!(app.verb, Verb::Greet { name } if name == "ada"));
-}
-
 // The flags are global: they parse before and after the verb, every
 // repetition counts, and the pair is refused.
 #[test]
-fn parse_verbosity() {
-    let Parsed::App(verbose) = parse::<App>(["app", "-vv", "greet", "ada"]) else {
-        panic!("`-vv` parses");
-    };
+fn verbosity_flags() {
+    let verbose = App::try_parse_from(["app", "--format", "json", "-vv", "greet", "ada"])
+        .expect("`-vv` parses");
     assert_eq!(verbose.verbosity, Verbosity { verbose: 2, quiet: 0 });
+    assert_eq!(verbose.format, Format::Json);
+    assert!(matches!(verbose.verb, Verb::Greet { name } if name == "ada"));
 
-    let Parsed::App(quiet) = parse::<App>(["app", "greet", "ada", "--quiet", "-q"]) else {
-        panic!("`--quiet -q` parses after the verb");
-    };
+    let quiet = App::try_parse_from(["app", "greet", "ada", "--quiet", "-q"])
+        .expect("`--quiet -q` parses after the verb");
     assert_eq!(quiet.verbosity, Verbosity { verbose: 0, quiet: 2 });
 
-    let Parsed::Usage(error) = parse::<App>(["app", "greet", "ada", "-v", "-q"]) else {
-        panic!("`-v` beside `-q` is a usage error");
-    };
-    assert_eq!(Response::usage(&error).exit, USAGE_EXIT);
+    let conflict = App::try_parse_from(["app", "greet", "ada", "-v", "-q"])
+        .expect_err("`-v` beside `-q` is a usage error");
+    assert!(conflict.use_stderr());
 }
 
+// The flattened `Verbosity` docs stay out of the grammar's own about text.
 #[test]
-fn help_display() {
-    let Parsed::Display(text) = parse::<App>(["app", "--help"]) else {
-        panic!("help is a display outcome");
-    };
+fn verbosity_help() {
+    let help = App::try_parse_from(["app", "--help"]).expect_err("help is clap's own outcome");
+    let text = help.render().to_string();
 
-    assert!(text.contains("Usage: app"));
-    assert!(text.contains("greet"));
     assert!(text.contains("-v, --verbose"), "{text}");
     assert!(text.contains("-q, --quiet"), "{text}");
-
-    // The flattened `Verbosity` docs stay out of the grammar's own about text.
     assert!(text.starts_with("Greets people"), "{text}");
     assert!(<App as clap::CommandFactory>::command().get_long_about().is_none());
-}
-
-#[test]
-fn version_display() {
-    let Parsed::Display(text) = parse::<App>(["app", "--version"]) else {
-        panic!("version is a display outcome");
-    };
-
-    assert_eq!(text.trim(), "app 1.2.3");
-}
-
-#[test]
-fn usage_error() {
-    let Parsed::Usage(error) = parse::<App>(["app", "bogus"]) else {
-        panic!("an unknown verb is a usage error");
-    };
-    let response = Response::usage(&error);
-
-    assert_eq!(response.exit, USAGE_EXIT);
-    assert_eq!(response.exit, 64);
-    assert_eq!(response.stdout, b"");
-    let stderr = String::from_utf8(response.stderr).expect("clap renders utf-8");
-    assert!(stderr.contains("bogus"));
-    assert!(stderr.contains("Usage: app"));
 }
 
 #[test]
@@ -373,6 +333,9 @@ async fn merged_commands() {
 
     let unknown = router.run(["app", "bogus"]).await;
     assert_eq!(unknown.exit, USAGE_EXIT);
+    assert_eq!(unknown.stdout, b"");
+    let stderr = String::from_utf8(unknown.stderr).expect("clap renders utf-8");
+    assert!(stderr.contains("bogus") && stderr.contains("Usage: app"), "{stderr}");
 
     let conflict = router.run(["app", "-v", "-q", "ping"]).await;
     assert_eq!(conflict.exit, USAGE_EXIT);
@@ -540,7 +503,8 @@ mod http_parity {
 
         let request =
             Request::builder().uri("/items?id=42").body(Body::empty()).expect("build request");
-        let http = router.oneshot(request).await.expect("router serves request");
+        let http =
+            axum::Router::from(router).oneshot(request).await.expect("router serves request");
         assert_eq!(http.status(), StatusCode::NOT_FOUND);
         let bytes = to_bytes(http.into_body(), usize::MAX).await.expect("collect body");
         let http_body: ErrorBody =

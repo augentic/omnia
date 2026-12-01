@@ -61,20 +61,6 @@ impl Metadata {
             }),
         }
     }
-
-    /// Mint metadata for a transport-initiated invocation.
-    ///
-    /// The freshly minted request id doubles as the correlation id.
-    #[must_use]
-    pub fn minted(request_id: String) -> Self {
-        Self {
-            correlation_id: Some(request_id.clone()),
-            request_id: Some(request_id),
-            causation_id: None,
-            tenant: None,
-            deadline: None,
-        }
-    }
 }
 
 // A fresh request id: 32 lowercase hex chars from 128 bits of the platform's
@@ -227,14 +213,13 @@ impl Handlers {
     /// # Panics
     ///
     /// Panics when the topic is empty or already registered.
-    pub fn topic<F, I, M>(mut self, topic: impl Into<String>, handler: F) -> Self
+    pub fn topic<F, I, M>(self, topic: impl Into<String>, handler: F) -> Self
     where
         F: Handler<I, M>,
         I: DeserializeOwned + Send + 'static,
         M: 'static,
     {
-        self.topics = self.topics.route(topic, handler);
-        self
+        self.topic_with(topic, handler, crate::messaging::json)
     }
 
     /// Register one handler for one exact topic with a decoder over the whole delivery.
@@ -253,7 +238,7 @@ impl Handlers {
         M: 'static,
         D: Fn(&Delivery) -> crate::Result<I> + Send + Sync + 'static,
     {
-        self.topics = self.topics.route_with(topic, handler, decode);
+        self.topics = self.topics.register(topic, handler, decode, |_output| Ok(None));
         self
     }
 
@@ -275,7 +260,8 @@ impl Handlers {
         I: DeserializeOwned + Send + 'static,
         M: 'static,
     {
-        self.topics = self.topics.request(topic, handler);
+        let reply = |output| Message::json(&output).map(Some);
+        self.topics = self.topics.register(topic, handler, crate::messaging::json, reply);
         self
     }
 
@@ -297,7 +283,7 @@ impl Handlers {
         M: 'static,
         D: Fn(&Delivery) -> crate::Result<I> + Send + Sync + 'static,
     {
-        self.topics = self.topics.request_with(topic, handler, decode);
+        self.topics = self.topics.register(topic, handler, decode, |reply| Ok(Some(reply)));
         self
     }
 

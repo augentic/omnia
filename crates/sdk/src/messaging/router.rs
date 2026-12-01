@@ -10,7 +10,6 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use bytes::Bytes;
-use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tracing::Instrument as _;
 
@@ -238,45 +237,6 @@ pub struct Topics {
 }
 
 impl Topics {
-    pub fn route<F, I, M>(self, topic: impl Into<String>, handler: F) -> Self
-    where
-        F: Handler<I, M>,
-        I: DeserializeOwned + Send + 'static,
-        M: 'static,
-    {
-        self.route_with(topic, handler, json)
-    }
-
-    pub fn route_with<F, I, M, D>(self, topic: impl Into<String>, handler: F, decode: D) -> Self
-    where
-        F: Handler<I, M>,
-        I: Send + 'static,
-        M: 'static,
-        D: Fn(&Delivery) -> crate::Result<I> + Send + Sync + 'static,
-    {
-        self.register(topic, handler, decode, |_output| Ok(None))
-    }
-
-    pub fn request<F, I, M>(self, topic: impl Into<String>, handler: F) -> Self
-    where
-        F: Handler<I, M>,
-        F::Output: Serialize,
-        I: DeserializeOwned + Send + 'static,
-        M: 'static,
-    {
-        self.register(topic, handler, json, |output| Message::json(&output).map(Some))
-    }
-
-    pub fn request_with<F, I, M, D>(self, topic: impl Into<String>, handler: F, decode: D) -> Self
-    where
-        F: Handler<I, M, Output = Message>,
-        I: Send + 'static,
-        M: 'static,
-        D: Fn(&Delivery) -> crate::Result<I> + Send + Sync + 'static,
-    {
-        self.register(topic, handler, decode, |reply| Ok(Some(reply)))
-    }
-
     pub fn merge(self, other: Self) -> Self {
         other.routes.into_iter().fold(self, |routes, (topic, route)| routes.insert(topic, route))
     }
@@ -295,7 +255,7 @@ impl Topics {
         route.dispatch(&delivery).await
     }
 
-    fn register<F, I, M, D, R>(
+    pub fn register<F, I, M, D, R>(
         self, topic: impl Into<String>, handler: F, decode: D, reply: R,
     ) -> Self
     where
@@ -328,7 +288,7 @@ impl fmt::Debug for Topics {
     }
 }
 
-fn json<I: DeserializeOwned>(delivery: &Delivery) -> crate::Result<I> {
+pub fn json<I: DeserializeOwned>(delivery: &Delivery) -> crate::Result<I> {
     serde_json::from_slice(&delivery.payload)
         .map_err(|error| crate::bad_request!("malformed JSON payload: {error}"))
 }

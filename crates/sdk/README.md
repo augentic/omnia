@@ -66,7 +66,7 @@ Absence is `Ok(None)`, not an error, and `?` converts a binding's error into an 
 | `vcs` | `open`, `init`, `clone` | `Workspace::add`, `fetch`, `push`, and `remote_bookmark`, and `log_all` and `status_all` over every page. |
 | `websocket` | `connect`, `default` | `Client::broadcast`, `send`, `close`, and `exists`. |
 
-The unstable `blobstore::uploads` and `presign`, `messaging::consumer`, `log`, and `admin`, and `otel::logs` are raw bindings with no helpers. `otel` holds the guest's telemetry library, and `#[omnia_sdk::otel::instrument]` opens a span around a fn. `mcp` serves the Model Context Protocol from a guest, behind the `http` feature.
+The unstable `blobstore::uploads` and `presign`, `messaging::consumer`, `log`, and `admin`, and `otel::logs` are raw bindings with no helpers. `otel` holds the guest's telemetry library, and `#[omnia_sdk::otel::instrument]` opens a span around a fn.
 
 ## Transports
 
@@ -183,39 +183,7 @@ command::export!(router);
 
 ## Errors
 
-An `omnia_sdk::Error` is a kind, a code a client matches on, and a description. `Error::kind` returns its `ErrorKind`, which fixes the HTTP status and exit code:
-
-| Kind | HTTP status | Exit code | Default code |
-| ---- | ----------- | --------- | ------------ |
-| `BadRequest` | 400 | 1 | `bad_request` |
-| `NotFound` | 404 | 2 | `not_found` |
-| `Conflict` | 409 | 5 | `conflict` |
-| `ServerError` | 500 | 3 | `server_error` |
-| `BadGateway` | 502 | 4 | `bad_gateway` |
-
-The macros `bad_request!`, `not_found!`, `conflict!`, `server_error!`, and `bad_gateway!` build an error of a kind under its default code from a format string. `Error::bad_request(code, description)` and its siblings name the code instead, for a specification's own reason codes. `?` converts an `anyhow::Error` or a `serde_json::Error` into an `Error`. `ErrorKind` is non-exhaustive, so a `match` on `error.kind()` keeps a wildcard arm.
-
-Each transport reports an `Error` by its code and description:
-
-- HTTP answers `{"error": "<code>", "message": "<description>"}` at the kind's status.
-- A command writes the same body to stderr, as text or JSON, at the kind's exit code. A clap usage error exits 64, so exit 2 always means `NotFound`.
-- A failed delivery returns the error to the messaging host. An error whose `Error::retry_class` is `RetryClass::Permanent` rejects the delivery, and a `Transient` one releases it for redelivery. A `BadRequest`, a `Conflict`, and a host error of `invalid` or `unsupported` are permanent.
-
-An HTTP handler's error is anything `IntoResponse`, so a domain error with a wire shape of its own implements it. A topic or subcommand handler fails with any error type. The first `Error`, binding error, or typed outcome in its source chain sets the kind and code, and any other error is a `ServerError` with the code `server_error`.
-
-A binding's error converts into an `Error` whose code names the class of failure:
-
-- `not-found`, `denied`, `invalid`, `unsupported`, or `other` on a `ServerError`.
-- `unavailable` on a `BadGateway`, when the upstream did not answer or the call exceeded its time bound.
-
-The [provider contract](https://github.com/augentic/omnia/blob/main/docs/reference/provider-contract.md#enforce-the-argument-rules) says which interfaces carry each code exactly. An error keeps its kind and code through any `anyhow` context around it.
-
-A typed outcome converts into an `Error` under its own name, for a handler that passes it on rather than acting on it:
-
-- `model::Exhausted` as a `BadRequest` with the code `exhausted`;
-- `plugins::Conflict` as a `Conflict` with the code `conflict`;
-- `vcs::Occupied` as a `Conflict` with the code `occupied`, and `vcs::Diverged` with `diverged`;
-- `vcs::Unmerged` as a `Conflict` with the code `conflicts` or `pending`.
+Every transport fails with one `omnia_sdk::Error`: a kind, a code a client matches on, and a description. The kind fixes the HTTP status and the exit code, HTTP and the command line carry the same `{"error": "<code>", "message": "<description>"}` body, and a failed delivery is rejected or released by the error's retry class. The macros `bad_request!`, `not_found!`, `conflict!`, `server_error!`, and `bad_gateway!` build an error under a kind's default code, and `Error::bad_request(code, description)` and its siblings name the code. `?` converts a binding's error, a typed outcome, an `anyhow::Error`, or a `serde_json::Error` into an `Error`. The `Error` docs list the codes a capability call fails with and the outcomes it converts, and `ErrorKind` gives each kind's status, exit code, and default code.
 
 ## Testing
 
@@ -229,7 +197,7 @@ A guest's host calls panic off `wasm32`, so a handler that reaches the host is t
 
 ## Cargo features
 
-- `http` *(default)*: the axum-backed inbound handlers (`http::export!`, `serve`, and `trace`), `Error: IntoResponse`, the `mcp` server, and `http::cache`, an outbound response cache over a keyvalue bucket driven by each request's `Cache-Control` and `If-None-Match`. Outbound `http::fetch` and the request builder need no feature.
+- `http` *(default)*: the axum-backed inbound handlers (`http::export!`, `serve`, and `trace`), `Error: IntoResponse`, and `http::cache`, an outbound response cache over a keyvalue bucket driven by each request's `Cache-Control` and `If-None-Match`. Outbound `http::fetch` and the request builder need no feature.
 - `command`: the clap-backed `command` program, with `Handlers::command`, `Router::run`, and shell completions. `command::export!` and the `Response` and `Failure` types need no feature.
 
 Every interface is always built. A guest that serves no inbound HTTP and uses no `http::cache` can disable the default features to shrink its build. A command-only guest is `default-features = false, features = ["command"]`.

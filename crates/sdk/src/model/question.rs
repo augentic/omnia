@@ -29,8 +29,8 @@ pub type ToolFuture = Pin<Box<dyn Future<Output = Result<String, String>> + Send
 /// The caller's handler for the request's tools.
 pub type Tools = Box<dyn FnMut(ToolCall) -> ToolFuture + Send>;
 
-/// Renders the correction turn for a rejected candidate from the previous
-/// answer and the findings against it.
+// renders the correction turn for a rejected candidate from the previous
+// answer and the findings against it
 pub type Correction = Arc<dyn Fn(&str, &[String]) -> String + Send + Sync>;
 
 /// A question whose answer is one `T`.

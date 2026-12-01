@@ -33,7 +33,7 @@ where
     T: FromStr,
     T::Err: fmt::Display,
 {
-    required(key, parse(key).await?)
+    parse(key).await?.ok_or_else(|| Error::server_error("not-found", format!("`{key}` is not set")))
 }
 
 /// The value set for `key` parsed as `T`, or `None` when it is unset.
@@ -49,19 +49,8 @@ where
     T: FromStr,
     T::Err: fmt::Display,
 {
-    typed(key, get(key).await?)
-}
-
-fn required<T>(key: &str, value: Option<T>) -> Result<T> {
-    value.ok_or_else(|| Error::server_error("not-found", format!("`{key}` is not set")))
-}
-
-fn typed<T>(key: &str, value: Option<String>) -> Result<Option<T>>
-where
-    T: FromStr,
-    T::Err: fmt::Display,
-{
-    value
+    get(key)
+        .await?
         .map(|value| {
             value
                 .parse::<T>()

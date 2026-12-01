@@ -13,7 +13,7 @@ use crate::{model, plugins, vcs};
 /// Result type used across the crate.
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-/// Domain level error type returned by the adapter.
+/// The error a handler or a capability call fails with.
 ///
 /// An error is a [`kind`](Self::kind), a [`code`](Self::code) a client
 /// matches on, and a [`description`](Self::description). The kind fixes the
@@ -150,9 +150,6 @@ impl Error {
         self.description.as_str()
     }
 
-    // The first domain error in the source chain keeps its kind, code, and
-    // retry class, and anything else is a `server_error`. The description is
-    // the whole chain.
     pub(crate) fn from_chain(error: &(dyn StdError + 'static)) -> Self {
         let links = || iter::successors(Some(error), |&link| link.source());
         let description = links().map(Self::describe).collect::<Vec<_>>().join(": ");
@@ -177,25 +174,22 @@ impl Error {
     // The `Error` a domain error maps to: this type, or a wire error or a
     // typed outcome through its own conversion.
     fn from_domain(error: &(dyn StdError + 'static)) -> Option<Self> {
-        if let Some(error) = error.downcast_ref::<Self>() {
-            return Some(error.clone());
+        fn of<T: StdError + Clone + Into<Error> + 'static>(
+            error: &(dyn StdError + 'static),
+        ) -> Option<Error> {
+            error.downcast_ref::<T>().cloned().map(Into::into)
         }
-        if let Some(error) = error.downcast_ref::<types::Error>() {
-            return Some(error.clone().into());
-        }
-        if let Some(outcome) = error.downcast_ref::<model::Exhausted>() {
-            return Some(outcome.clone().into());
-        }
-        if let Some(outcome) = error.downcast_ref::<plugins::Conflict>() {
-            return Some(outcome.clone().into());
-        }
-        if let Some(outcome) = error.downcast_ref::<vcs::Occupied>() {
-            return Some(outcome.clone().into());
-        }
-        if let Some(outcome) = error.downcast_ref::<vcs::Diverged>() {
-            return Some(outcome.clone().into());
-        }
-        error.downcast_ref::<vcs::Unmerged>().map(|outcome| outcome.clone().into())
+
+        let domain: [fn(&(dyn StdError + 'static)) -> Option<Self>; 7] = [
+            of::<Self>,
+            of::<types::Error>,
+            of::<model::Exhausted>,
+            of::<plugins::Conflict>,
+            of::<vcs::Occupied>,
+            of::<vcs::Diverged>,
+            of::<vcs::Unmerged>,
+        ];
+        domain.iter().find_map(|of| of(error))
     }
 
     fn with_description(self, description: String) -> Self {
@@ -211,6 +205,18 @@ impl Error {
 }
 
 /// The class of an [`Error`](struct@Error), which fixes its HTTP status and exit code.
+///
+/// | Kind | HTTP status | Exit code | Default code |
+/// | ---- | ----------- | --------- | ------------ |
+/// | [`BadRequest`](Self::BadRequest) | 400 | 1 | `bad_request` |
+/// | [`NotFound`](Self::NotFound) | 404 | 2 | `not_found` |
+/// | [`Conflict`](Self::Conflict) | 409 | 5 | `conflict` |
+/// | [`ServerError`](Self::ServerError) | 500 | 3 | `server_error` |
+/// | [`BadGateway`](Self::BadGateway) | 502 | 4 | `bad_gateway` |
+///
+/// The default code is the one the kind's macro, such as
+/// [`bad_request!`](crate::bad_request), gives an error. A clap usage error
+/// exits 64, so exit 2 always means `NotFound`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ErrorKind {

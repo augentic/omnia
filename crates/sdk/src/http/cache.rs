@@ -28,8 +28,8 @@
 //!   strong entity-tag (RFC 9110 §8.8.3). A weak tag, `*`, a bare token, and
 //!   a list fail, and a second field line is a list. A comma inside the
 //!   quotes belongs to the tag, so `"v1,v2"` is one entity-tag.
-//! - The entity-tag holds `obs-text` octets, since [`Control::etag`] answers
-//!   a `&str`.
+//! - The entity-tag holds `obs-text` octets, since the cache reads it as
+//!   text.
 //!
 //! For a request the cache acts on:
 //!
@@ -80,10 +80,10 @@ use http::{HeaderMap, HeaderValue, Request, Response, StatusCode};
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 
-pub use self::control::Control;
+use self::control::Control;
 use self::envelope::{deserialize, serialize};
+use crate::Result;
 use crate::keyvalue::Bucket;
-use crate::{Error, Result};
 
 /// An outbound HTTP response cache over a keyvalue [`Bucket`].
 ///
@@ -164,11 +164,10 @@ impl HttpCache {
         request.headers_mut().remove(IF_NONE_MATCH);
         let mut response = super::fetch(request).await?;
 
-        // stamp the request's entity-tag
-        if !etag.is_empty() {
-            let value = HeaderValue::from_str(etag).map_err(|e| {
-                Error::server_error("invalid", format!("etag `{etag}` is not a header value: {e}"))
-            })?;
+        // stamp the request's entity-tag, which the parser held to visible ASCII
+        if !etag.is_empty()
+            && let Ok(value) = HeaderValue::from_str(etag)
+        {
             response.headers_mut().insert(ETAG, value);
         }
 

@@ -1315,47 +1315,6 @@ async fn dropped_load() {
     runtime.shutdown();
 }
 
-// An MCP tool awaits a capability before it answers, served through the
-// guest's `wasi:http` handler.
-#[tokio::test]
-async fn http_mcp_server() {
-    let guest = std::fs::read(test_programs::HTTP_MCP_SERVER).expect("guest bytes");
-    let backends = Backends::defaults().await.config([("GREETING", "hello")]);
-    let runtime = Deployment::new()
-        .entry(GuestEntry::new("guest", guest).route_http("/mcp"))
-        .boot(backends, |deployment| {
-            deployment.host::<WasiHttp>()?;
-            deployment.host::<WasiConfig>()?;
-            deployment.host::<WasiOtel>()?;
-            Ok(())
-        })
-        .await
-        .expect("runtime boots");
-    let handler = HttpHandler::new(&runtime)
-        .expect("http routes consistent")
-        .expect("the guest exports the http handler");
-
-    let call = json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": { "name": "greet", "arguments": { "name": "ann" } },
-    });
-    let request = Request::post("/mcp")
-        .header(HOST, "mcp.test")
-        .header(CONTENT_TYPE, "application/json")
-        .body(Full::new(Bytes::from(call.to_string())))
-        .expect("request");
-    let response = handler.handle(request).await.expect("handled");
-
-    assert_eq!(response.status(), StatusCode::OK);
-    let reply = collect(response).await;
-    assert_eq!(reply["result"]["isError"], false, "{reply}");
-    assert_eq!(reply["result"]["content"][0]["text"], "hello, ann", "{reply}");
-
-    runtime.shutdown();
-}
-
 async fn collect(response: Response<omnia_wasi_http::OutgoingBody>) -> Value {
     let body = response.into_body().collect().await.expect("body streams").to_bytes();
     serde_json::from_slice(&body).expect("JSON body")
