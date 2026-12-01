@@ -1,5 +1,4 @@
-//! The inbound side of `wasi:http`: axum routes on a [`Router`], served
-//! inside the `handler` span [`trace`] opens.
+//! The inbound side of `wasi:http`: axum routes on a [`Router`].
 
 use std::convert::Infallible;
 use std::future::{Future, ready};
@@ -54,22 +53,19 @@ macro_rules! __export_http {
 ///
 /// # Errors
 ///
-/// Returns the WASI error code when the request or the router's response
-/// does not convert.
+/// Returns the WASI error code when the request or the response does not
+/// convert.
 #[crate::otel::instrument(name = "http_guest_handle")]
 pub async fn serve(
     router: impl Into<axum::Router>, request: wasip3::http::types::Request,
 ) -> Result<wasip3::http::types::Response, wasip3::http::types::ErrorCode> {
-    use wasip3::http::types::ErrorCode;
     use wasip3::http_compat::{http_from_wasi_request, http_into_wasi_response};
 
     let router = router.into().layer(axum::middleware::from_fn(trace));
     let request = http_from_wasi_request(request)?;
     tracing::trace!(method = %request.method(), path = request.uri().path(), "serving request");
 
-    let response = tower::ServiceExt::oneshot(router, request)
-        .await
-        .map_err(|e| ErrorCode::InternalError(Some(format!("issue processing request: {e}"))))?;
+    let Ok(response) = tower::ServiceExt::oneshot(router, request).await;
     tracing::trace!(status = %response.status(), "guest response");
     http_into_wasi_response(response)
 }
@@ -153,12 +149,6 @@ impl Handlers {
     }
 }
 
-impl From<Handlers> for axum::Router {
-    fn from(handlers: Handlers) -> Self {
-        handlers.http
-    }
-}
-
 impl Router {
     /// Apply a [`tower::Layer`] to every HTTP route on this router.
     pub fn layer<L>(mut self, layer: L) -> Self
@@ -180,26 +170,6 @@ impl Router {
 impl From<Router> for axum::Router {
     fn from(router: Router) -> Self {
         router.http
-    }
-}
-
-impl<B> tower::Service<::http::Request<B>> for Router
-where
-    B: http_body::Body<Data = bytes::Bytes> + Send + 'static,
-    B::Error: Into<axum::BoxError>,
-{
-    type Error = std::convert::Infallible;
-    type Future = axum::routing::future::RouteFuture<std::convert::Infallible>;
-    type Response = axum::response::Response;
-
-    fn poll_ready(
-        &mut self, cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Result<(), Self::Error>> {
-        <axum::Router as tower::Service<::http::Request<B>>>::poll_ready(&mut self.http, cx)
-    }
-
-    fn call(&mut self, req: ::http::Request<B>) -> Self::Future {
-        self.http.call(req)
     }
 }
 

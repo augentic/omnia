@@ -14,47 +14,27 @@ use wasip3::http_compat::RequestOptionsExtension;
 use crate::{Error, Result};
 
 /// Start a `GET` request to `uri`.
-pub fn get<T>(uri: T) -> RequestBuilder
-where
-    T: TryInto<Uri>,
-    <T as TryInto<Uri>>::Error: Into<http::Error>,
-{
+pub fn get(uri: impl TryInto<Uri, Error: Into<http::Error>>) -> RequestBuilder {
     RequestBuilder::new(Method::GET, uri)
 }
 
 /// Start a `POST` request to `uri`.
-pub fn post<T>(uri: T) -> RequestBuilder
-where
-    T: TryInto<Uri>,
-    <T as TryInto<Uri>>::Error: Into<http::Error>,
-{
+pub fn post(uri: impl TryInto<Uri, Error: Into<http::Error>>) -> RequestBuilder {
     RequestBuilder::new(Method::POST, uri)
 }
 
 /// Start a `PUT` request to `uri`.
-pub fn put<T>(uri: T) -> RequestBuilder
-where
-    T: TryInto<Uri>,
-    <T as TryInto<Uri>>::Error: Into<http::Error>,
-{
+pub fn put(uri: impl TryInto<Uri, Error: Into<http::Error>>) -> RequestBuilder {
     RequestBuilder::new(Method::PUT, uri)
 }
 
 /// Start a `PATCH` request to `uri`.
-pub fn patch<T>(uri: T) -> RequestBuilder
-where
-    T: TryInto<Uri>,
-    <T as TryInto<Uri>>::Error: Into<http::Error>,
-{
+pub fn patch(uri: impl TryInto<Uri, Error: Into<http::Error>>) -> RequestBuilder {
     RequestBuilder::new(Method::PATCH, uri)
 }
 
 /// Start a `DELETE` request to `uri`.
-pub fn delete<T>(uri: T) -> RequestBuilder
-where
-    T: TryInto<Uri>,
-    <T as TryInto<Uri>>::Error: Into<http::Error>,
-{
+pub fn delete(uri: impl TryInto<Uri, Error: Into<http::Error>>) -> RequestBuilder {
     RequestBuilder::new(Method::DELETE, uri)
 }
 
@@ -102,11 +82,7 @@ pub struct RequestBuilder {
 
 impl RequestBuilder {
     /// Start a request with `method` to `uri`.
-    pub fn new<T>(method: Method, uri: T) -> Self
-    where
-        T: TryInto<Uri>,
-        <T as TryInto<Uri>>::Error: Into<http::Error>,
-    {
+    pub fn new(method: Method, uri: impl TryInto<Uri, Error: Into<http::Error>>) -> Self {
         Self {
             request: Request::builder().method(method).uri(uri),
             body: Bytes::new(),
@@ -116,13 +92,10 @@ impl RequestBuilder {
     }
 
     /// Append a header.
-    pub fn header<K, V>(mut self, name: K, value: V) -> Self
-    where
-        K: TryInto<HeaderName>,
-        <K as TryInto<HeaderName>>::Error: Into<http::Error>,
-        V: TryInto<HeaderValue>,
-        <V as TryInto<HeaderValue>>::Error: Into<http::Error>,
-    {
+    pub fn header(
+        mut self, name: impl TryInto<HeaderName, Error: Into<http::Error>>,
+        value: impl TryInto<HeaderValue, Error: Into<http::Error>>,
+    ) -> Self {
         self.request = self.request.header(name, value);
         self
     }

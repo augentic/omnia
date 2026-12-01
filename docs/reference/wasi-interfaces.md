@@ -58,7 +58,7 @@ wasi-keyvalue/
 | Crate | Purpose |
 | ----- | ------- |
 | `omnia` | Runtime core: engine, CLI, deployment, registry, dispatch, telemetry |
-| `omnia-sdk` | Guest SDK: `Handler`, `Context`, `Handlers`, the HTTP and messaging routers, the command façade (`parse`, `Command`, `Response`), each transport's `export!` macro, errors with their status/exit map, the generated bindings for every `omnia:*` interface with their helpers, and MCP. Features: `http` (default), `command` |
+| `omnia-sdk` | Guest SDK: `Handler`, `Context`, `Handlers`, the HTTP and messaging routers, the command façade (`Command`, `Response`), each transport's `export!` macro, errors with their status/exit map, the generated bindings for every `omnia:*` interface with their helpers. Features: `http` (default), `command` |
 | `omnia-guest-macros` | `#[instrument]`, and the `Settings` and `FromRow` derives |
 | `omnia-wasi-types` | `omnia:types`, the WIT types every interface shares |
 | `omnia-host-macros` | `runtime!` macro (use via `omnia::runtime!`), `#[derive(HostCtx)]` (use via `omnia_core::HostCtx`, or `omnia::HostCtx` with `crate = omnia`), and `#[derive(FromEnv)]` (use via `omnia_core::FromEnv`, or `omnia::FromEnv` with `crate = omnia`) |

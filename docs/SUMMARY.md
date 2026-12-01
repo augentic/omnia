@@ -24,7 +24,7 @@
 - [SQL](guides/sql.md)
 - [Document Store](guides/document-store.md)
 - [Messaging](guides/messaging.md)
-- [Model Completions and MCP](guides/model-completions.md)
+- [Model Completions](guides/model-completions.md)
 
 ## Operating
 

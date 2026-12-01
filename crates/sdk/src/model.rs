@@ -17,7 +17,6 @@
 //! `Err`, an [`Exhausted`]. The typed [`Question`] judges each candidate as a
 //! `JsonSchema + Deserialize` answer type.
 
-pub mod prompt;
 mod question;
 
 use std::fmt;

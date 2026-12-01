@@ -17,14 +17,10 @@ use opentelemetry::metrics::{
 };
 use opentelemetry::{InstrumentationScope, KeyValue};
 
-use crate::otel::aggregate::{
-    self, Aggregate, GaugeData, HistogramData, LastValue, Measurement, Sum, SumData,
-};
-use crate::otel::convert::unix_nanos;
+use crate::otel::aggregate::{self, Aggregate, LastValue, Measurement, Sum};
 use crate::otel::metrics as wasi;
 
-/// Provides meters whose synchronous instruments record into a shared
-/// registry.
+// provides meters whose synchronous instruments record into a shared registry
 #[derive(Clone, Debug, Default)]
 pub struct MeterProvider {
     registry: Arc<Registry>,
@@ -63,8 +59,7 @@ impl opentelemetry::metrics::MeterProvider for MeterProvider {
     }
 }
 
-/// Export all recorded metrics to the host; a collection with no data
-/// points is skipped rather than exported empty.
+// a collection with no data points is skipped rather than exported empty
 pub async fn export(provider: &MeterProvider) {
     let scope_metrics = provider.collect(SystemTime::now());
     if scope_metrics.is_empty() {
@@ -91,14 +86,10 @@ struct Scope {
 impl Scope {
     // A later build of the same instrument shares the series and keeps the
     // first description and unit, as in the SDK.
-    fn series<A>(
+    fn series<A: Aggregate>(
         &mut self, kind: Kind, name: Cow<'static, str>, description: Option<Cow<'static, str>>,
         unit: Option<Cow<'static, str>>, aggregate: impl FnOnce(SystemTime) -> A,
-    ) -> Arc<Series<A>>
-    where
-        A: Aggregate,
-        A::Data: Into<wasi::MetricData>,
-    {
+    ) -> Arc<Series<A>> {
         let existing = self
             .instruments
             .iter()
@@ -125,14 +116,10 @@ struct Instruments {
 }
 
 impl Instruments {
-    fn series<A>(
+    fn series<A: Aggregate>(
         &self, kind: Kind, name: Cow<'static, str>, description: Option<Cow<'static, str>>,
         unit: Option<Cow<'static, str>>, aggregate: impl FnOnce(SystemTime) -> A,
-    ) -> Arc<Series<A>>
-    where
-        A: Aggregate,
-        A::Data: Into<wasi::MetricData>,
-    {
+    ) -> Arc<Series<A>> {
         let mut scopes = self.registry.scopes.lock().unwrap_or_else(PoisonError::into_inner);
         let index =
             scopes.iter().position(|scope| scope.scope == self.scope).unwrap_or_else(|| {
@@ -287,11 +274,7 @@ impl<A: Aggregate> SyncInstrument<A::Value> for Series<A> {
     }
 }
 
-impl<A> Instrument for Series<A>
-where
-    A: Aggregate,
-    A::Data: Into<wasi::MetricData>,
-{
+impl<A: Aggregate> Instrument for Series<A> {
     fn kind(&self) -> Kind {
         self.kind
     }
@@ -306,7 +289,7 @@ where
             name: self.name.to_string(),
             description: self.description.as_deref().map(Into::into),
             unit: self.unit.as_deref().map(Into::into),
-            data: data.into(),
+            data,
         })
     }
 
@@ -340,83 +323,5 @@ impl From<i64> for wasi::Number {
 impl From<f64> for wasi::Number {
     fn from(value: f64) -> Self {
         Self::AsDouble(value)
-    }
-}
-
-impl<T: Measurement + Into<wasi::Number>> From<SumData<T>> for wasi::MetricData {
-    fn from(sum: SumData<T>) -> Self {
-        let (start, time) = (unix_nanos(sum.start_time), unix_nanos(sum.time));
-        Self::Sum(wasi::Sum {
-            data_points: sum
-                .points
-                .into_iter()
-                .map(|(attributes, value)| number_point(attributes, value, start, time))
-                .collect(),
-            aggregation_temporality: if sum.delta {
-                wasi::AggregationTemporality::Delta
-            } else {
-                wasi::AggregationTemporality::Cumulative
-            },
-            is_monotonic: sum.monotonic,
-        })
-    }
-}
-
-impl<T: Measurement + Into<wasi::Number>> From<GaugeData<T>> for wasi::MetricData {
-    fn from(gauge: GaugeData<T>) -> Self {
-        let (start, time) = (unix_nanos(gauge.start_time), unix_nanos(gauge.time));
-        Self::Gauge(wasi::Gauge {
-            data_points: gauge
-                .points
-                .into_iter()
-                .map(|(attributes, value)| number_point(attributes, value, start, time))
-                .collect(),
-        })
-    }
-}
-
-fn number_point(
-    attributes: Vec<KeyValue>, value: impl Into<wasi::Number>, start: u64, time: u64,
-) -> wasi::NumberDataPoint {
-    wasi::NumberDataPoint {
-        attributes: convert(attributes),
-        start_time_unix_nano: Some(start),
-        time_unix_nano: time,
-        value: value.into(),
-        exemplars: Vec::new(),
-    }
-}
-
-fn convert(attributes: Vec<KeyValue>) -> Vec<wasi::KeyValue> {
-    attributes.into_iter().map(Into::into).collect()
-}
-
-impl<T: Measurement> From<HistogramData<T>> for wasi::MetricData {
-    fn from(histogram: HistogramData<T>) -> Self {
-        let HistogramData {
-            points,
-            bounds,
-            start_time,
-            time,
-        } = histogram;
-        let (start, time) = (unix_nanos(start_time), unix_nanos(time));
-        Self::Histogram(wasi::Histogram {
-            data_points: points
-                .into_iter()
-                .map(|point| wasi::HistogramDataPoint {
-                    attributes: convert(point.attributes),
-                    start_time_unix_nano: Some(start),
-                    time_unix_nano: time,
-                    count: point.count,
-                    sum: Some(point.sum.as_f64()),
-                    bucket_counts: point.bucket_counts,
-                    explicit_bounds: bounds.clone(),
-                    exemplars: Vec::new(),
-                    min: Some(point.min.as_f64()),
-                    max: Some(point.max.as_f64()),
-                })
-                .collect(),
-            aggregation_temporality: wasi::AggregationTemporality::Delta,
-        })
     }
 }

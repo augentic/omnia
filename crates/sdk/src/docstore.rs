@@ -141,9 +141,8 @@ impl Collection {
             Some(filter) => filter.groups()?,
             None => Vec::new(),
         };
-        let filter = filter.into_iter().map(|group| group.into_iter().map(Into::into).collect());
         let order_by = query.order_by.clone();
-        Ok(self.query(filter.collect(), order_by, query.after.clone(), query.limit).await?)
+        Ok(self.query(filter, order_by, query.after.clone(), query.limit).await?)
     }
 
     /// Every document `query` selects, from its `after` cursor on, in the

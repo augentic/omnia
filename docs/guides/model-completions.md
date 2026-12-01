@@ -1,8 +1,8 @@
-# Model Completions and MCP
+# Model Completions
 
 The `omnia:model` interface lets a sandboxed guest request a completion from a large language model without knowing which provider or agent serves it. The guest opens a model by a name the deployment binds, and states *what* it wants (prompt, response format, capability grants); the host checks the request, injects tools, and runs the backend. Whether an answer is *acceptable* is the guest's call: a request may ask to `check` each candidate, and the backend keeps going until the guest says yes.
 
-This page covers the guest API, the grants model, the available backends, and how guests can also *serve* tools to models over MCP (the [Model Context Protocol](https://modelcontextprotocol.io)).
+This page covers the guest API, the grants model, and the available backends.
 
 > **Host prerequisite.** The runtime serving your guest must link this interface: add `WasiModel: ModelDefault` (from `omnia_wasi_model`) to the `runtime!` `hosts:` map — see [Composing a Runtime](composing-a-runtime.md). Note the default backend only echoes prompts; bind `omnia-genai`/`omnia-cursor` for real completions, or define an inline canned backend in tests (see [Backends](#backends)).
 
@@ -11,20 +11,13 @@ This page covers the guest API, the grants model, the available backends, and ho
 A model guest is typically a command-mode guest (see [Writing Guests](writing-guests.md#command-mode-guests)). It builds a `Request` and calls `Request::complete`:
 
 ```rust,noplayground
-use omnia_sdk::model::prompt::Sections;
 use omnia_sdk::model::{Format, Message, Request, Schema};
 
-let (system, user) = Sections {
-    role: Some("a terse code reviewer".to_string()),
-    task: "decide whether the change is acceptable".to_string(),
-    context: Some("the diff adds a bounds check".to_string()),
-    ..Sections::default()
-}
-.assemble(None);
-
 let request = Request::builder()
-    .maybe_system(system)
-    .messages(vec![Message::user(user)])
+    .system("a terse code reviewer")
+    .messages(vec![Message::user(
+        "decide whether the change is acceptable\n\nthe diff adds a bounds check",
+    )])
     .format(Format::Schema(Schema {
         name: "verdict".to_owned(),
         schema: r#"{"type":"object"}"#.to_owned(),
@@ -39,7 +32,7 @@ let answer = match request.complete().await? {
 
 The pieces:
 
-- **`Sections`** — a guest-side builder that assembles the `system` and `messages` channels from structured fields (role, task, context, ...), so prompts stay consistent across guests.
+- **`system`** and **`messages`** — the standing instructions and the conversation so far, oldest first.
 - **`model`** — unset here, so the completion opens the model `default`. A model is a binding the deployment declares, and a name it does not declare fails with `not-found`.
 - **`format`** — `Text`, `Json`, or `Schema` with a JSON Schema, which `Format::schema_of::<T>` derives from a type. A steering hint for the provider (`response_format` where it constrains decoding, instruction prose where it does not); nothing validates the answer against it. To judge answers, ask for a check (below).
 - **`tools`** — functions the guest itself declares for the model to call, each name given once. `Tool::of::<T>` derives one's input schema from its argument type.
@@ -147,22 +140,3 @@ omnia::runtime!({
 ```
 
 The end-to-end demo lives at [`omnia-backends/examples/cursor`](https://github.com/augentic/omnia-backends/tree/main/examples/cursor).
-
-## Serving MCP tools from a guest
-
-Guests can also sit on the other side of the protocol: exposing tools and resources to model backends as a stateless MCP server over HTTP. Implement `omnia_sdk::mcp::McpServer` and serve `mcp::router` from the guest's HTTP handler:
-
-```rust,noplayground
-struct HttpGuest;
-wasip3::http::service::export!(HttpGuest);
-
-impl Guest for HttpGuest {
-    async fn handle(request: Request) -> Result<Response, ErrorCode> {
-        omnia_sdk::http::serve(mcp::router(Docs), request).await
-    }
-}
-```
-
-The `McpServer` trait has five methods: `info` (server identity), `tools` (tool declarations with JSON Schema inputs), `call_tool`, and optionally `resources`/`read_resource`. `call_tool` and `read_resource` are async, so a tool may await a capability such as `config::require` or a key-value read. `Tool::of::<T>(name, description)` declares a tool whose input schema is derived from a `JsonSchema` type, and `mcp::arguments` decodes a call's arguments into that type. The router handles the JSON-RPC and Streamable HTTP transport details.
-
-The [`mcp`](../../examples/mcp/) example serves a small document set. A completion reaches the tools a guest runs through the request's function tools instead, so this server is for MCP clients outside the deployment.

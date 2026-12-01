@@ -70,7 +70,7 @@ use crate::{Context, ErrorBody, Handler, Metadata};
 pub(crate) mod program;
 
 #[cfg(feature = "command")]
-pub use self::program::{Parsed, Shell, Verbosity, completions, parse};
+pub use self::program::{Shell, Verbosity, completions};
 
 #[doc(hidden)]
 #[macro_export]
@@ -86,10 +86,8 @@ macro_rules! __export_command {
                 async fn run() -> ::core::result::Result<(), ()> {
                     $crate::command::Export::run(
                         $entry,
-                        $crate::command::Package {
-                            version: ::core::env!("CARGO_PKG_VERSION"),
-                            description: ::core::env!("CARGO_PKG_DESCRIPTION"),
-                        },
+                        ::core::env!("CARGO_PKG_VERSION"),
+                        ::core::env!("CARGO_PKG_DESCRIPTION"),
                     )
                     .await;
                     Ok(())
@@ -133,9 +131,7 @@ pub use crate::__export_command as export;
 /// its entry through it, and a hand-written `wasi:cli/run` export calls it
 /// directly.
 pub async fn execute<E: IntoExit>(entry: impl Future<Output = E>) {
-    // `scope` exports telemetry before an `exit-with-code`, which never returns.
     let result = crate::otel::scope(|| entry).await.into_exit();
-    // `exit-with-code` exits immediately, meaning stdout never flushes
     let _ = std::io::stdout().flush();
     if let Err(code) = result
         && code != 0
@@ -144,17 +140,12 @@ pub async fn execute<E: IntoExit>(entry: impl Future<Output = E>) {
     }
 }
 
-#[doc(hidden)]
-pub struct Package {
-    pub version: &'static str,
-    pub description: &'static str,
-}
-
 // What `export!` accepts as its entry. `M` tells the two shapes apart: `()`
-// for a zero-argument `async fn`, the `Router` for a router fn.
+// for a zero-argument `async fn`, the `Router` for a router fn. The version
+// and description are the guest crate's manifest values.
 #[doc(hidden)]
 pub trait Export<M> {
-    fn run(self, package: Package) -> impl Future<Output = ()>;
+    fn run(self, version: &'static str, description: &'static str) -> impl Future<Output = ()>;
 }
 
 impl<F, Fut, E> Export<()> for F
@@ -163,7 +154,7 @@ where
     Fut: Future<Output = E>,
     E: IntoExit,
 {
-    async fn run(self, _package: Package) {
+    async fn run(self, _version: &'static str, _description: &'static str) {
         execute(self()).await;
     }
 }
@@ -173,9 +164,15 @@ impl<F> Export<crate::Router> for F
 where
     F: FnOnce() -> crate::Router,
 {
-    async fn run(self, package: Package) {
+    // a version or description the router already set stands, and Cargo
+    // stamps an empty description where the manifest sets none
+    async fn run(self, version: &'static str, description: &'static str) {
         execute(async move {
-            let router = self().package(package.version, package.description);
+            let mut router = self();
+            router.program.version.get_or_insert_with(|| version.to_owned());
+            if !description.is_empty() {
+                router.program.about.get_or_insert_with(|| description.to_owned());
+            }
             router.run(wasip3::cli::environment::get_arguments()).await
         })
         .await;
@@ -263,8 +260,7 @@ fn write_channel(sink: &mut impl Write, bytes: &[u8]) -> Result<(), u8> {
         Ok(()) => Ok(()),
         // a reader that has gone away is the consumer's decision, not this command's failure
         Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(()),
-        // anything else is unclassified, so it takes a `ServerError`'s exit
-        Err(error) => Err(crate::server_error!("process channel: {error}").exit_code()),
+        Err(_) => Err(crate::ErrorKind::ServerError.exit_code()),
     }
 }
 

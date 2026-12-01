@@ -17,8 +17,7 @@
 //! [`ErrorBody`](crate::ErrorBody) at its status. `?` on an `anyhow::Error`
 //! reaches the same envelope, and a domain error with a wire shape of its own
 //! implements `IntoResponse` itself. [`export!`] binds the router fn as the
-//! guest's `wasi:http` handler, and `serve` answers each request inside the
-//! `handler` span [`trace`] opens.
+//! guest's `wasi:http` handler, and [`serve`] answers each request.
 
 #[cfg(feature = "http")]
 pub mod cache;
@@ -98,7 +97,6 @@ where
     let response = client::send(request).await.context("calling the outbound client")?;
     let response = http_from_wasi_response(response).context("converting response")?;
 
-    // read the body in full
     let (parts, mut body) = response.into_parts();
     let bytes: Vec<u8> = if let Some(response) = body.take_unstarted() {
         let (_, body_rx) = wasip3::wit_future::new(|| Ok(()));
@@ -115,10 +113,10 @@ where
 
 /// Bind a router fn as the guest's `wasi:http` export.
 ///
-/// Calls the router fn on each request and serves the request through the
-/// router it returns, a [`Router`](crate::Router) or an `axum::Router`,
-/// inside the `handler` span [`trace`] opens. On a native target it binds
-/// nothing, and a private router fn still counts as used.
+/// Calls the router fn on each request and [`serve`]s the request through
+/// the router it returns, a [`Router`](crate::Router) or an `axum::Router`.
+/// On a native target it binds nothing, and a private router fn still counts
+/// as used.
 ///
 /// ```rust,ignore
 /// omnia_sdk::http::export!(router);

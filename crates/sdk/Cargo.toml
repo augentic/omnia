@@ -21,7 +21,7 @@ workspace = true
 default = ["http"]
 
 # Enables the axum-backed inbound `http` handlers (`http::export!`, `serve`,
-# `trace`), the `mcp` server, and the outbound response cache `http::cache`.
+# `trace`) and the outbound response cache `http::cache`.
 # `http::fetch`, `fetch_json`, `send`, and `Error::status()` need no feature.
 http = ["dep:axum", "dep:sha2", "dep:tower"]
 

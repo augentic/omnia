@@ -1,6 +1,6 @@
 # Omnia WASI Model
 
-This crate provides the Model interface for the Omnia runtime. The guest-side `Sections` prompt builder is `omnia_sdk::model::prompt`.
+This crate provides the Model interface for the Omnia runtime.
 
 ## Interface
 

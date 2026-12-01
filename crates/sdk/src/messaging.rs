@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-pub(crate) use self::router::Topics;
 pub use self::router::{Delivery, handle};
+pub(crate) use self::router::{Topics, json};
 pub use crate::bindings::imports::omnia::messaging::*;
 use crate::keyvalue::ttl_ms;
 pub use crate::messaging::types::{Client, Message};

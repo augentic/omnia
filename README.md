@@ -93,7 +93,7 @@ Swapping in a production backend is a host-only change: replace `KeyValueDefault
 
 ## Crates and ecosystem
 
-- [`omnia-sdk`](crates/sdk): guest SDK with WIT bindings, typed helpers, HTTP/messaging/CLI routers, and MCP support.
+- [`omnia-sdk`](crates/sdk): guest SDK with WIT bindings, typed helpers, and HTTP/messaging/CLI routers.
 - [`omnia`](crates/omnia): host composition root for `runtime!`, multi-guest `omnia.toml` manifests, per-guest grants, guest-to-guest linking, plugin loading, and AOT compilation.
 - `omnia-wasi-*`: one host crate per interface in the table above, each paired with a backend in `runtime!`.
 - [`omnia-test`](crates/test): in-process component test harness over in-memory and scripted backends.

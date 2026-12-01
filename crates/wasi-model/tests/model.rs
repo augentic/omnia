@@ -355,7 +355,6 @@ async fn model_refused_request() {
 
 #[tokio::test]
 async fn model_answer_flow() {
-    let user_turn = "review the Rust code\n\nthe Rust crate\n\nInput: in\nOutput: out";
     let usage = Answer {
         answer: "hi".to_owned(),
         usage: Some(Usage {
@@ -367,23 +366,12 @@ async fn model_answer_flow() {
         }),
         transcript: None,
     };
-    let script = [
-        Answer::from(r#"{"verdict":"pass"}"#.to_owned()),
-        usage,
-        Answer::from(user_turn.to_owned()),
-    ];
+    let script = [Answer::from(r#"{"verdict":"pass"}"#.to_owned()), usage];
     let model =
         run_scripted(test_programs::MODEL_ANSWER_FLOW, vec![], ScriptedModel::replying(script))
             .await;
-    let seen = model.seen();
-    assert!(!seen[0].check, "no check was asked for");
+    assert!(!model.seen()[0].check, "no check was asked for");
     assert_eq!(model.exchanges(), vec![]);
-
-    // the assembled system channel crossed the boundary intact
-    assert_eq!(
-        seen[2].system.as_deref(),
-        Some("prefer {language}\n\na Rust reviewer\n\n- be Rust-idiomatic")
-    );
 }
 
 #[tokio::test]

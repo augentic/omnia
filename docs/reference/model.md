@@ -1,6 +1,6 @@
 # Model Interface Reference
 
-Reference for the `omnia:model` package (version `0.1.0`): its interfaces, the session and its calls, the request, the checks the host enforces, the reply and `exhausted`, the errors, and the backend matrix. The walk-through is in [Model Completions and MCP](../guides/model-completions.md), and the authoritative WIT is [`crates/wasi-model/wit/model.wit`](../../crates/wasi-model/wit/model.wit).
+Reference for the `omnia:model` package (version `0.1.0`): its interfaces, the session and its calls, the request, the checks the host enforces, the reply and `exhausted`, the errors, and the backend matrix. The walk-through is in [Model Completions](../guides/model-completions.md), and the authoritative WIT is [`crates/wasi-model/wit/model.wit`](../../crates/wasi-model/wit/model.wit).
 
 - [Interfaces](#interfaces)
 - [The session](#the-session)
@@ -85,7 +85,7 @@ The guest names the model when it opens it, so a request carries none.
 
 ### `message`
 
-`role` (`system` \| `user` \| `assistant`) plus `content`, the turn's text. The guest-side `Sections` builder assembles `system` and `messages` from structured fields (role, task, context, ...) so prompts stay consistent. See the [guide](../guides/model-completions.md#requesting-a-completion-from-a-guest).
+`role` (`system` \| `user` \| `assistant`) plus `content`, the turn's text. See the [guide](../guides/model-completions.md#requesting-a-completion-from-a-guest).
 
 ### `generation`
 

@@ -18,17 +18,14 @@ use opentelemetry::{Context, InstrumentationScope, KeyValue};
 use crate::otel::convert::unix_nanos;
 use crate::otel::traces as wasi;
 
-/// Ended spans awaiting export, shared between every span and [`export`].
 pub type SpanBuffer = Arc<Mutex<Vec<(Arc<InstrumentationScope>, wasi::Span)>>>;
 
-/// Provides tracers whose spans end into a shared [`SpanBuffer`].
 #[derive(Clone, Debug, Default)]
 pub struct TracerProvider {
     spans: SpanBuffer,
 }
 
 impl TracerProvider {
-    /// A provider and the buffer its spans end into.
     pub fn new() -> (Self, SpanBuffer) {
         let provider = Self::default();
         let spans = Arc::clone(&provider.spans);
@@ -47,7 +44,6 @@ impl otel::TracerProvider for TracerProvider {
     }
 }
 
-/// Starts spans for one instrumentation scope.
 #[derive(Clone, Debug)]
 pub struct Tracer {
     scope: Arc<InstrumentationScope>,
@@ -120,7 +116,6 @@ fn random<const N: usize>() -> [u8; N] {
     bytes
 }
 
-/// A span in progress; it records until it ends, explicitly or on drop.
 #[derive(Debug)]
 pub struct Span {
     context: SpanContext,
@@ -225,7 +220,6 @@ impl Drop for Span {
     }
 }
 
-/// Export all buffered spans to the host.
 pub async fn export(buffer: &SpanBuffer) {
     let spans = take(buffer);
     if spans.is_empty() {

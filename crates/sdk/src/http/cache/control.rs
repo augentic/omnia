@@ -7,10 +7,8 @@ use http::{HeaderMap, HeaderValue};
 
 use crate::Error;
 
-/// Caching directives parsed from a request's `Cache-Control` and
-/// `If-None-Match` headers.
 #[derive(Clone, Debug, Default)]
-pub struct Control {
+pub(super) struct Control {
     no_cache: bool,
     no_store: bool,
     authorized: bool,
@@ -21,13 +19,7 @@ pub struct Control {
 }
 
 impl Control {
-    /// The caching directives in `headers`, or `None` when their
-    /// `Cache-Control` holds none the [cache](crate::http::cache) acts on.
-    ///
-    /// # Errors
-    ///
-    /// [`ServerError`](crate::ErrorKind::ServerError) with the code `invalid` when the
-    /// caching headers are malformed or conflict.
+    // `None` when `Cache-Control` holds no directive the cache acts on
     pub fn maybe_from(headers: &HeaderMap) -> crate::Result<Option<Self>> {
         if headers.get(CACHE_CONTROL).is_none() {
             tracing::debug!("no Cache-Control header present");
@@ -38,36 +30,22 @@ impl Control {
         })
     }
 
-    /// Whether a stored response may answer the request.
-    #[must_use]
     pub const fn reads(&self) -> bool {
         !self.no_cache && !self.no_store && self.max_age > 0 && !self.etag.is_empty()
     }
 
-    /// Whether a successful origin response is stored.
-    #[must_use]
     pub const fn writes(&self) -> bool {
         !self.no_store && self.max_age > 0 && !self.etag.is_empty()
     }
 
-    /// The strong entity-tag from `If-None-Match`, empty under `no-store`.
-    ///
-    /// The cache stamps it on the response as its `ETag`. Like every header
-    /// but `Cache-Control`, it is part of what
-    /// [`store_key`](super::store_key) names the entry after.
-    #[must_use]
     pub fn etag(&self) -> &str {
         &self.etag
     }
 
-    /// The `max-age` directive in seconds, zero when absent.
-    #[must_use]
     pub const fn max_age(&self) -> u64 {
         self.max_age
     }
-}
 
-impl Control {
     // RFC 9111 §3, §3.5, and §4.1 rules for a shared cache, which the bucket
     // is. The cache drops an entry when its lifetime ends and never validates
     // one, which meets `must-revalidate` but not `no-cache`.

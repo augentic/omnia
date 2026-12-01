@@ -2,77 +2,9 @@
 //!
 //! Every group must hold, and a group holds when any of its conditions does.
 
-use super::{ComparisonOp, Filter, ScalarValue, collection};
+use super::collection::{Condition, Test, Value};
+use super::{ComparisonOp, Filter, ScalarValue};
 use crate::{Error, Result};
-
-#[derive(Clone)]
-pub struct Condition {
-    pub field: String,
-    pub test: Test,
-    pub negated: bool,
-}
-
-#[derive(Clone)]
-pub enum Test {
-    Eq(Value),
-    Lt(Value),
-    Lte(Value),
-    Gt(Value),
-    Gte(Value),
-    In(Vec<Value>),
-    StartsWith(String),
-    EndsWith(String),
-    Contains(String),
-    ArrayContains(Value),
-    Null,
-}
-
-#[derive(Clone)]
-pub enum Value {
-    Boolean(bool),
-    Integer(i64),
-    Number(f64),
-    Text(String),
-}
-
-impl From<Condition> for collection::Condition {
-    fn from(condition: Condition) -> Self {
-        Self {
-            field: condition.field,
-            test: condition.test.into(),
-            negated: condition.negated,
-        }
-    }
-}
-
-impl From<Test> for collection::Test {
-    fn from(test: Test) -> Self {
-        match test {
-            Test::Eq(value) => Self::Eq(value.into()),
-            Test::Lt(value) => Self::Lt(value.into()),
-            Test::Lte(value) => Self::Lte(value.into()),
-            Test::Gt(value) => Self::Gt(value.into()),
-            Test::Gte(value) => Self::Gte(value.into()),
-            Test::In(values) => Self::In(values.into_iter().map(Into::into).collect()),
-            Test::StartsWith(pattern) => Self::StartsWith(pattern),
-            Test::EndsWith(pattern) => Self::EndsWith(pattern),
-            Test::Contains(pattern) => Self::Contains(pattern),
-            Test::ArrayContains(value) => Self::ArrayContains(value.into()),
-            Test::Null => Self::Null,
-        }
-    }
-}
-
-impl From<Value> for collection::Value {
-    fn from(value: Value) -> Self {
-        match value {
-            Value::Boolean(boolean) => Self::Boolean(boolean),
-            Value::Integer(integer) => Self::Integer(integer),
-            Value::Number(number) => Self::Number(number),
-            Value::Text(text) => Self::Text(text),
-        }
-    }
-}
 
 impl Filter {
     // `Filter::check` is this call, so no provider accepts a filter the WASI
