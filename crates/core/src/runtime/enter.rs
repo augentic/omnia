@@ -2,8 +2,6 @@
 //! [`Entered`] guard holds together with the invocation's slot of the
 //! concurrency gate.
 
-use std::sync::Arc;
-
 use wasmtime::component::Instance;
 use wasmtime::{AsContext, AsContextMut, Store, StoreContext, StoreContextMut};
 
@@ -26,7 +24,7 @@ impl<B: Backends> Runtime<B> {
     pub(super) async fn enter_command(
         &self, guest: &Guest<B>, slot: Slot,
     ) -> Result<(Entered<B>, Instance), LeaseError> {
-        let args = Some(Arc::clone(&self.inner.args));
+        let args = Some(self.inner.args.as_slice());
         self.instantiate(guest, self.store_ctx(guest, ChainCtx::command(), args), slot).await
     }
 

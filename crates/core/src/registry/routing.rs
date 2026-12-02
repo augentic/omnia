@@ -7,12 +7,12 @@
 //! [`HttpRoutes`] (longest-prefix) and [`PatternRoutes`] (NATS-style tokens,
 //! also driving websocket routes) select the policy.
 //!
-//! [`Router`] layers the capability-based default routing of the guest-registry
-//! design over a table: with no routes configured a sole handler exporter among
-//! the guests loaded at boot is the catch-all for its trigger, zero exporters is
-//! inert, and two or more exporters require explicit routes to disambiguate. A
-//! route may also name a guest the deployment declares but loads at first use;
-//! whether it exports the handler is learnt when it loads.
+//! [`TriggerRouter`] layers the capability-based default routing of the
+//! guest-registry design over a table: with no routes configured a sole handler
+//! exporter among the guests loaded at boot is the catch-all for its trigger,
+//! zero exporters is inert, and two or more exporters require explicit routes
+//! to disambiguate. A route may also name a guest the deployment declares but
+//! loads at first use; whether it exports the handler is learnt when it loads.
 
 use std::marker::PhantomData;
 
@@ -190,23 +190,27 @@ impl Routes {
     }
 }
 
-/// Capability-based routing for one trigger, layered over a route table.
-#[derive(Clone, Debug)]
-pub enum Router<R> {
-    /// Explicit routes drive the trigger; an unmatched key is a miss.
+/// A per-trigger router built over a registry.
+///
+/// A trigger server builds this once at boot, then resolves each routing key
+/// to the identity it fetches through the runtime's first-use seam — a
+/// declared guest loads the first time a key names it — and probes for the
+/// typed binding indices it needs to instantiate.
+pub struct TriggerRouter<R>(Route<R>);
+
+enum Route<R> {
+    // an unmatched key is a miss
     Routed(R),
-    /// A sole handler exporter catches the whole trigger; every call fans into
-    /// it regardless of the routing key.
+    // the sole handler exporter, whatever the key
     CatchAll(GuestId),
-    /// No guest answers this trigger.
     Inert,
 }
 
-impl<R: Resolver> Router<R> {
-    /// Decide how `trigger` routes, given the loaded guests that export its
-    /// handler (`capable`, in a stable order), which identities the
-    /// deployment `declares` for loading at first use, and the configured
-    /// `table`.
+impl<R: Resolver> TriggerRouter<R> {
+    /// Probe every registered guest for the trigger's handler — a guest is
+    /// *capable* exactly when `probe` succeeds — then route the trigger over
+    /// the capable set, the registry's declared identities, and the
+    /// configured route `table`.
     ///
     /// With routes configured the trigger is fully route-driven, and every
     /// target must be capable or declared: a declared target's handler is
@@ -216,92 +220,9 @@ impl<R: Resolver> Router<R> {
     ///
     /// # Errors
     ///
-    /// Returns an error if a route targets a loaded guest that does not
-    /// export the handler or an identity the deployment does not declare, or
-    /// if two or more guests export it with no routes.
-    pub fn build(
-        trigger: &str, capable: &[GuestId], declares: impl Fn(&GuestId) -> bool, resolver: R,
-    ) -> Result<Self> {
-        if !resolver.is_empty() {
-            return Self::routed(trigger, capable, declares, resolver);
-        }
-
-        match capable {
-            [] => Ok(Self::Inert),
-            [only] => Ok(Self::CatchAll(only.clone())),
-            many => {
-                let names = many.iter().map(GuestId::as_str).collect::<Vec<_>>().join(", ");
-                bail!(
-                    "trigger `{trigger}` has {} capable guests ({names}) but no routes",
-                    many.len()
-                )
-            }
-        }
-    }
-
-    fn routed(
-        trigger: &str, capable: &[GuestId], declares: impl Fn(&GuestId) -> bool, resolver: R,
-    ) -> Result<Self> {
-        for target in resolver.targets() {
-            if !capable.contains(target) && !declares(target) {
-                bail!(
-                    "route for trigger `{trigger}` names `{target}`, which does not export the \
-                     `{trigger}` handler"
-                );
-            }
-        }
-        Ok(Self::Routed(resolver))
-    }
-
-    /// Resolve a routing `key` to a target identity, or `None` on a miss or an
-    /// inert trigger. A catch-all ignores the key.
-    #[must_use]
-    pub fn resolve(&self, key: &str) -> Option<&GuestId> {
-        match self {
-            Self::Routed(resolver) => resolver.resolve(key),
-            Self::CatchAll(id) => Some(id),
-            Self::Inert => None,
-        }
-    }
-
-    /// The catch-all target, if this trigger fans an unkeyed call into a sole
-    /// exporter (used by websocket events that carry no route).
-    #[must_use]
-    pub const fn catch_all(&self) -> Option<&GuestId> {
-        match self {
-            Self::CatchAll(id) => Some(id),
-            Self::Routed(_) | Self::Inert => None,
-        }
-    }
-
-    /// Returns `true` when no guest answers this trigger.
-    #[must_use]
-    pub const fn is_inert(&self) -> bool {
-        matches!(self, Self::Inert)
-    }
-}
-
-/// A per-trigger router built over a registry.
-///
-/// A trigger server builds this once at boot, then resolves each routing key
-/// to the identity it fetches through the runtime's first-use seam — a
-/// declared guest loads the first time a key names it — and probes for the
-/// typed binding indices it needs to instantiate.
-pub struct TriggerRouter<R> {
-    router: Router<R>,
-}
-
-impl<R: Resolver> TriggerRouter<R> {
-    /// Probe every registered guest for the trigger's handler — a guest is
-    /// *capable* exactly when `probe` succeeds — then build the `Router` over
-    /// the capable set, the registry's declared identities, and the
-    /// configured route `table`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `Router::build` rejects the capable set and
-    /// table: a route names a guest that neither exports the handler nor is
-    /// declared, or two or more guests export it with no routes.
+    /// Returns an error if a route names a guest that neither exports the
+    /// handler nor is declared, or two or more guests export it with no
+    /// routes.
     pub fn build<B, I, E, F>(
         registry: &Registry<B>, trigger: &str, table: R, mut probe: F,
     ) -> Result<Self>
@@ -313,21 +234,47 @@ impl<R: Resolver> TriggerRouter<R> {
             .filter(|guest| probe(guest.instance_pre()).is_ok())
             .map(|guest| guest.id().clone())
             .collect();
-        let router = Router::build(trigger, &capable, |id| registry.is_declared(id), table)?;
-        Ok(Self { router })
+
+        if !table.is_empty() {
+            for target in table.targets() {
+                if !capable.contains(target) && !registry.is_declared(target) {
+                    bail!(
+                        "route for trigger `{trigger}` names `{target}`, which does not export \
+                         the `{trigger}` handler"
+                    );
+                }
+            }
+            return Ok(Self(Route::Routed(table)));
+        }
+
+        match capable.as_slice() {
+            [] => Ok(Self(Route::Inert)),
+            [only] => Ok(Self(Route::CatchAll(only.clone()))),
+            many => {
+                let names = many.iter().map(GuestId::as_str).collect::<Vec<_>>().join(", ");
+                bail!(
+                    "trigger `{trigger}` has {} capable guests ({names}) but no routes",
+                    many.len()
+                )
+            }
+        }
     }
 
     /// Returns `true` when no guest answers this trigger.
     #[must_use]
     pub const fn is_inert(&self) -> bool {
-        self.router.is_inert()
+        matches!(self.0, Route::Inert)
     }
 
     /// Resolve a routing `key` to the target identity, or `None` on a miss or
     /// an inert trigger. A catch-all ignores the key.
     #[must_use]
     pub fn resolve(&self, key: &str) -> Option<&GuestId> {
-        self.router.resolve(key)
+        match &self.0 {
+            Route::Routed(table) => table.resolve(key),
+            Route::CatchAll(id) => Some(id),
+            Route::Inert => None,
+        }
     }
 
     /// The sole-exporter catch-all target, if this trigger fans an unkeyed
@@ -335,6 +282,9 @@ impl<R: Resolver> TriggerRouter<R> {
     /// route).
     #[must_use]
     pub const fn catch_all(&self) -> Option<&GuestId> {
-        self.router.catch_all()
+        match &self.0 {
+            Route::CatchAll(id) => Some(id),
+            Route::Routed(_) | Route::Inert => None,
+        }
     }
 }

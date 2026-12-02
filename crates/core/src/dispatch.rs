@@ -65,8 +65,8 @@ where
 
     let bound = (!ctx.uncapped).then_some(policy.timeout);
     let call = FreshCall {
-        factory: runtime.store_factory(&guest),
-        instance_pre: guest.instance_pre().clone(),
+        runtime: runtime.clone(),
+        guest,
         export: func_idx,
         results: func_ty.results().count(),
     };

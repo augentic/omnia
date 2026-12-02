@@ -42,8 +42,7 @@ pub use self::invoke::{InvokeError, PoolExhausted, PoolResource};
 pub use self::mount::{MountRegistry, ResolvedPreopen};
 pub use self::options::{PACKAGE_MAX_BYTES, RuntimeOptions};
 pub use self::registry::{
-    Guest, GuestId, HttpRoutes, PatternRoutes, Registry, RegistryParts, Resolver, Routes,
-    TriggerRouter,
+    Guest, GuestId, HttpRoutes, PatternRoutes, Registry, Resolver, Routes, TriggerRouter,
 };
 pub use self::runtime::{
     Bound, Entered, ExitStatus, GuestError, Invocations, Lease, LeaseError, Policy, Runtime,

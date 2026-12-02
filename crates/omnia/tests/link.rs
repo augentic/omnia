@@ -892,3 +892,13 @@ async fn dropped_runtime() {
     drop(runtime);
     assert!(weak.upgrade().is_none(), "the runtime outlived its last handle");
 }
+
+// No one waits on the runtime when it shuts down, so the stop must be kept
+// for a waiter that comes later.
+#[tokio::test]
+async fn early_shutdown() {
+    let runtime = boot(&[("echoer", test_programs::LINK_ECHOER)]).await.expect("deployment boots");
+    runtime.shutdown();
+    let stopped = tokio::time::timeout(Duration::from_secs(1), runtime.stopped());
+    stopped.await.expect("a waiter after shutdown sees the stop");
+}

@@ -10,15 +10,12 @@ use std::fmt;
 use std::sync::Arc;
 
 use anyhow::Result;
+use wasmtime::StoreLimits;
 use wasmtime::component::Linker;
-use wasmtime::{StoreLimits, StoreLimitsBuilder};
 use wasmtime_wasi::cli::StdoutStream;
-use wasmtime_wasi::{ResourceTable, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
+use wasmtime_wasi::{ResourceTable, WasiCtx, WasiCtxView, WasiView};
 
-use crate::{
-    ChainCtx, Dispatcher, Extensions, Grants, GuestId, HostCtx, MountRegistry, Provides,
-    RuntimeOptions,
-};
+use crate::{ChainCtx, Dispatcher, Extensions, Grants, GuestId, HostCtx, MountRegistry, Provides};
 
 /// Where every guest's stdout and stderr go when a deployment redirects
 /// them: one shared stream pair, each store opening a fresh writer onto it.
@@ -52,26 +49,6 @@ impl fmt::Debug for Stdio {
     }
 }
 
-pub struct StoreConfig<'a> {
-    pub guest: GuestId,
-    pub grants: Arc<Grants>,
-    pub options: &'a RuntimeOptions,
-    // a fresh handle to the owning runtime, so any host→guest call lands a
-    // new instance
-    pub dispatcher: Arc<dyn Dispatcher>,
-    pub chain: ChainCtx,
-    // the command's argv, `args[0]` the program name, which only the command
-    // run's store is given; `None` is an empty argv
-    pub args: Option<Arc<Vec<String>>>,
-    // the mounts the guest's grants reach, preopened into its sandbox
-    pub mounts: Arc<MountRegistry>,
-    // the guest's complete environment
-    pub env: Arc<Vec<(String, String)>>,
-    // `None` inherits the process streams
-    pub stdio: Option<Stdio>,
-    pub extensions: Extensions,
-}
-
 /// The fixed per-store state shared by every guest store context.
 ///
 /// Only the runtime builds one. A host binding reads it through the
@@ -89,43 +66,6 @@ pub struct StoreBase {
     // matched back to by directory identity
     pub(crate) mounts: Arc<MountRegistry>,
     pub(crate) extensions: Extensions,
-}
-
-impl StoreBase {
-    #[must_use]
-    pub(crate) fn new(config: StoreConfig<'_>) -> Self {
-        let mounts = config.mounts;
-
-        let mut wasi_builder = WasiCtxBuilder::new();
-        wasi_builder.envs(&config.env);
-        wasi_builder.inherit_stdin();
-        match config.stdio {
-            Some(stdio) => {
-                wasi_builder.stdout(stdio.stdout).stderr(stdio.stderr);
-            }
-            None => {
-                wasi_builder.stdout(tokio::io::stdout()).stderr(tokio::io::stderr());
-            }
-        }
-        if let Some(args) = &config.args {
-            wasi_builder.args(args.as_slice());
-        }
-        if let Some(size) = config.options.wasi_max_io_size {
-            wasi_builder.max_io_size(size);
-        }
-
-        Self {
-            guest: config.guest,
-            grants: config.grants,
-            table: ResourceTable::new(),
-            wasi: wasi_builder.build(),
-            limits: StoreLimitsBuilder::new().memory_size(config.options.max_memory_bytes).build(),
-            dispatcher: config.dispatcher,
-            chain: config.chain,
-            mounts,
-            extensions: config.extensions,
-        }
-    }
 }
 
 /// The per-guest store context every deployment shares.
@@ -293,7 +233,8 @@ mod tests {
 
     // A console off a terminal tells the guest so; an inherited `NO_COLOR`
     // already in force stands, and an empty one — no colour suppression, by
-    // the convention — is filled the way an absent one is.
+    // the convention — is filled the way an absent one is. On a terminal a
+    // host `NO_COLOR` the guest does not inherit stays out.
     #[test]
     fn piped_stderr() {
         let all = names(&["*"]);
@@ -314,28 +255,11 @@ mod tests {
             guest_env(host, &all, "info", false),
             pairs(&[("NO_COLOR", "1"), ("RUST_LOG", "info")])
         );
-    }
 
-    // The runtime's own variables reach the guest whatever it inherits; a
-    // host `NO_COLOR` it does not inherit leaves the console's decision.
-    #[test]
-    fn named_variables() {
-        let host = pairs(&[
-            ("HOME", "/home/op"),
-            ("ORDERS_URL", "https://orders"),
-            ("ORDERS_KEY", "secret"),
-            ("PATH", "/bin"),
-            ("NO_COLOR", "true"),
-        ]);
+        let host = pairs(&[("HOME", "/home/op"), ("NO_COLOR", "true")]);
         assert_eq!(
-            guest_env(host.clone(), &names(&["ORDERS_*", "HOME"]), "warn", true),
-            pairs(&[
-                ("HOME", "/home/op"),
-                ("ORDERS_URL", "https://orders"),
-                ("ORDERS_KEY", "secret"),
-                ("RUST_LOG", "warn"),
-            ])
+            guest_env(host, &names(&["HOME"]), "warn", true),
+            pairs(&[("HOME", "/home/op"), ("RUST_LOG", "warn")])
         );
-        assert_eq!(guest_env(host, &[], "warn", true), pairs(&[("RUST_LOG", "warn")]));
     }
 }

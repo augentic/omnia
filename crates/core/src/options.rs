@@ -620,42 +620,6 @@ mod tests {
         assert_eq!(options.package_max_bytes, PACKAGE_MAX_BYTES);
     }
 
-    #[test]
-    fn zero_package_timeout() {
-        let options = RuntimeOptions {
-            pooling: false,
-            package_timeout: Duration::ZERO,
-            ..RuntimeOptions::default()
-        };
-
-        let error = options.validate().expect_err("a zero package timeout is refused");
-        assert!(error.to_string().contains("PACKAGE_TIMEOUT_MS"), "{error}");
-    }
-
-    #[test]
-    fn zero_stream_timeout() {
-        let options = RuntimeOptions {
-            pooling: false,
-            http_stream_timeout: Some(Duration::ZERO),
-            ..RuntimeOptions::default()
-        };
-
-        let error = options.validate().expect_err("a zero stream cap is refused");
-        assert!(error.to_string().contains("HTTP_STREAM_TIMEOUT_MS"), "{error}");
-    }
-
-    #[test]
-    fn zero_gate() {
-        let options = RuntimeOptions {
-            pooling: false,
-            max_concurrent_invocations: Some(0),
-            ..RuntimeOptions::default()
-        };
-
-        let error = options.validate().expect_err("a zero gate is refused");
-        assert!(error.to_string().contains("MAX_CONCURRENT_INVOCATIONS"), "{error}");
-    }
-
     // with pooling off the gate is the only bound, so any width stands
     #[test]
     fn wide_gate() {
@@ -677,18 +641,6 @@ mod tests {
             ..options
         };
         unpooled.validate().expect("a gate wider than an unused pool stands");
-    }
-
-    #[test]
-    fn zero_share() {
-        let options = RuntimeOptions {
-            pooling: false,
-            messaging_max_in_flight: Some(0),
-            ..RuntimeOptions::default()
-        };
-
-        let error = options.validate().expect_err("a zero share is refused");
-        assert!(error.to_string().contains("MESSAGING_MAX_IN_FLIGHT"), "{error}");
     }
 
     // the gate stands with pooling off, so it bounds the share either way
@@ -717,10 +669,19 @@ mod tests {
     }
 
     #[test]
-    fn zero_tick() {
-        let error =
-            RuntimeOptions::load_from(|name| (name == "EPOCH_TICK_MS").then(|| "0".to_owned()))
-                .expect_err("a zero tick is refused");
-        assert!(error.to_string().contains("EPOCH_TICK_MS"), "{error}");
+    fn zero_values() {
+        for variable in [
+            "GUEST_TIMEOUT_MS",
+            "PACKAGE_TIMEOUT_MS",
+            "EPOCH_TICK_MS",
+            "HTTP_STREAM_TIMEOUT_MS",
+            "MAX_CONCURRENT_INVOCATIONS",
+            "MESSAGING_MAX_IN_FLIGHT",
+        ] {
+            let error =
+                RuntimeOptions::load_from(|name| (name == variable).then(|| "0".to_owned()))
+                    .expect_err("a zero value is refused");
+            assert!(error.to_string().contains(variable), "{variable}: {error}");
+        }
     }
 }
