@@ -196,7 +196,7 @@ async fn same_named_backends() {
 
 #[test]
 fn matched_model() {
-    let _ = (matched::main, matched::run_with::<Backends>);
+    let _ = (matched::main, omnia::run_with::<Backends, matched::Hooks>);
     let guest = omnia::Manifest::from_wasm(test_programs::MODEL_ECHO_TEXT).expect("reading echo");
     let status =
         matched::run(omnia::DeploymentBuilder::new().manifest(guest)).expect("deployment runs");

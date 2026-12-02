@@ -10,6 +10,12 @@ mod case_plugins_unknown_key {
     });
 }
 
+mod case_unknown_key {
+    omnia_host_macros::runtime!({
+        routes: { http: ["/"] },
+    });
+}
+
 mod case_top_level_registries {
     omnia_host_macros::runtime!({
         registries: "default_registry = \"ghcr.io\"\n",

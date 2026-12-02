@@ -60,20 +60,6 @@ omnia::runtime!({
 });
 ```
 
-To let a `CONFIG_KEYS` that is set replace the compiled-in keys, load it over them with `with_env`. A malformed `CONFIG_KEYS` then fails startup:
-
-```rust,ignore
-use omnia_wasi_config::{ConfigDefault, ConnectOptions, WasiConfig};
-
-omnia::runtime!({
-    hosts: {
-        WasiConfig: ConfigDefault(ConnectOptions {
-            keys: vec!["UPSTREAM_URL".to_owned()],
-        }.with_env()?),
-    }
-});
-```
-
 ## License
 
 MIT OR Apache-2.0

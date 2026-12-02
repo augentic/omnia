@@ -229,7 +229,6 @@ struct Expansion<'a> {
     support: TokenStream,
     validate: Option<Path>,
     fields: Vec<EnvField<'a>>,
-    base: Ident,
     source: Ident,
     report: Ident,
 }
@@ -244,7 +243,6 @@ impl<'a> Expansion<'a> {
             root,
             validate,
             fields,
-            base: Ident::new("base", Span::mixed_site()),
             source: Ident::new("source", Span::mixed_site()),
             report: Ident::new("report", Span::mixed_site()),
         }
@@ -263,7 +261,7 @@ impl<'a> Expansion<'a> {
             #[automatically_derived]
             impl #root::FromEnv for #ident {
                 fn load_env() -> #root::anyhow::Result<Self> {
-                    #support::load(::core::option::Option::None, &#support::Source::Process)
+                    #support::load(&#support::Source::Process)
                 }
             }
 
@@ -297,17 +295,7 @@ impl<'a> Expansion<'a> {
                 ///
                 #(#[doc = #errors])*
                 pub fn load_env() -> #root::anyhow::Result<Self> {
-                    #support::load(::core::option::Option::None, &#support::Source::Process)
-                }
-
-                /// Applies each variable that is set over these options.
-                ///
-                /// A field whose variable is unset keeps its value, so a value set
-                /// in code yields only to a variable an operator sets.
-                ///
-                #(#[doc = #errors])*
-                pub fn with_env(self) -> #root::anyhow::Result<Self> {
-                    #support::load(::core::option::Option::Some(self), &#support::Source::Process)
+                    #support::load(&#support::Source::Process)
                 }
 
                 /// Loads these options through `lookup` in place of the process environment.
@@ -318,10 +306,7 @@ impl<'a> Expansion<'a> {
                 pub fn load_from(
                     lookup: impl ::core::ops::Fn(&str) -> ::core::option::Option<::std::string::String>,
                 ) -> #root::anyhow::Result<Self> {
-                    #support::load(
-                        ::core::option::Option::None,
-                        &#support::Source::Lookup(&lookup),
-                    )
+                    #support::load(&#support::Source::Lookup(&lookup))
                 }
             }
         }
@@ -331,7 +316,6 @@ impl<'a> Expansion<'a> {
         let Self {
             ident,
             support,
-            base,
             source,
             report,
             ..
@@ -343,9 +327,7 @@ impl<'a> Expansion<'a> {
             .iter()
             .map(|field| format_ident!("field_{}", field.ident, span = Span::mixed_site()))
             .collect();
-        let nones = bindings.iter().map(|_| quote!(::core::option::Option::None));
-        let loads =
-            self.fields.iter().zip(&bindings).map(|(field, binding)| self.load(field, binding));
+        let loads = self.fields.iter().map(|field| self.load(field));
         let build = self.validate.as_ref().map_or_else(
             || quote!(::core::option::Option::Some(#value)),
             |validate| quote!(#support::check(#value, #report, #validate)),
@@ -355,16 +337,9 @@ impl<'a> Expansion<'a> {
             #[automatically_derived]
             impl #support::Fields for #ident {
                 fn load(
-                    #base: ::core::option::Option<Self>,
                     #source: &#support::Source<'_>,
                     #report: &mut #support::Report,
                 ) -> ::core::option::Option<Self> {
-                    let (#(#bindings,)*) = match #base {
-                        ::core::option::Option::Some(Self { #(#names: #bindings),* }) => {
-                            (#(::core::option::Option::Some(#bindings),)*)
-                        }
-                        ::core::option::Option::None => (#(#nones,)*),
-                    };
                     #(let #bindings = #loads;)*
                     let #value = Self { #(#names: #bindings?),* };
                     #build
@@ -373,9 +348,7 @@ impl<'a> Expansion<'a> {
         }
     }
 
-    // one field over its `binding`, which holds the field's value in a load
-    // over a value and `None` in any other
-    fn load(&self, field: &EnvField<'_>, binding: &Ident) -> TokenStream {
+    fn load(&self, field: &EnvField<'_>) -> TokenStream {
         let Self {
             support,
             source,
@@ -386,10 +359,10 @@ impl<'a> Expansion<'a> {
         let label = self.label(field);
         match (&field.shape, field.optional) {
             (Shape::Var { name, default: None }, Some(_)) => {
-                quote!(#support::optional(#source, #report, #name, #parse, #binding))
+                quote!(#support::optional(#source, #report, #name, #parse))
             }
             (Shape::Var { name, default: None }, None) => {
-                quote!(#support::required(#source, #report, #name, #parse, #binding))
+                quote!(#support::required(#source, #report, #name, #parse))
             }
             (
                 Shape::Var {
@@ -398,17 +371,17 @@ impl<'a> Expansion<'a> {
                 },
                 _,
             ) => quote! {
-                #support::defaulted(#source, #report, #name, #parse, #binding, #label, #default)
+                #support::defaulted(#source, #report, #name, #parse, #label, #default)
             },
             (Shape::Code { default }, _) => {
-                quote!(#support::code(#binding, #label, #default, #parse))
+                quote!(::core::option::Option::Some(#support::default(#label, #default, #parse)))
             }
             (Shape::Nested, Some(inner)) => {
-                quote!(#support::nested::<#inner>(#binding, #source, #report))
+                quote!(#support::nested::<#inner>(#source, #report))
             }
             (Shape::Nested, None) => {
                 let ty = field.ty;
-                quote!(<#ty as #support::Fields>::load(#binding, #source, #report))
+                quote!(<#ty as #support::Fields>::load(#source, #report))
             }
         }
     }

@@ -2,16 +2,14 @@
 
 use proc_macro2::TokenStream;
 use quote::quote;
-use syn::{Data, DeriveInput, Error, Fields, Result};
+use syn::{Data, DataStruct, DeriveInput, Error, Fields, Result};
 
 pub fn expand(input: &DeriveInput) -> Result<TokenStream> {
-    let Data::Struct(data) = &input.data else {
-        return Err(Error::new_spanned(
-            input,
-            "`#[derive(FromRow)]` only supports structs with named fields",
-        ));
-    };
-    let Fields::Named(fields) = &data.fields else {
+    let Data::Struct(DataStruct {
+        fields: Fields::Named(fields),
+        ..
+    }) = &input.data
+    else {
         return Err(Error::new_spanned(
             input,
             "`#[derive(FromRow)]` only supports structs with named fields",

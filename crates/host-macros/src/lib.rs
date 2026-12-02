@@ -39,7 +39,8 @@ pub fn runtime(input: TokenStream) -> TokenStream {
 /// The derive emits `wasmtime::component::HasData` with
 /// `Data<'a> = omnia_core::HostView<'a, dyn Client>` and `omnia_core::HostCtx`
 /// with `Borrow<'a> = &'a dyn Client`. The host's bindgen `Host*WithStore`
-/// functions borrow that view inside `Accessor::with`.
+/// functions borrow that view inside `Accessor::with`. The derived view leaves
+/// out the guest's `Grants`, which a hand-written `HostCtx::view` can read.
 ///
 /// The type must be non-generic and name exactly one `client`.
 ///
@@ -95,11 +96,11 @@ pub fn derive_host_ctx(item: TokenStream) -> TokenStream {
 ///
 /// The derive emits:
 ///
-/// - `load_env()`, `with_env(self)`, and `load_from(lookup)`, which load from
-///   the process environment, over a value set in code, and through a lookup.
+/// - `load_env()` and `load_from(lookup)`, which load from the process
+///   environment and through a lookup.
 ///   A load fails with one error naming every required variable that is unset
 ///   and every variable whose value does not parse, but never a value.
-/// - `omnia_core::FromEnv`, over `load_env`.
+/// - `omnia_core::FromEnv`, over `load_env`, which `Connect::connect()` calls.
 /// - `Default`, where every field has a `default` or is an `Option`. A
 ///   `default` that does not parse panics there, naming the field.
 ///

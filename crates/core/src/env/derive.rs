@@ -1,17 +1,16 @@
 //! The support [`FromEnv`](derive@crate::FromEnv) expands to, which nothing
 //! else calls.
 //!
-//! Each fn loads one shape of field over its `base`: the field's value when a
-//! load runs over a value, else `None`. A field that fails records why in the
+//! Each fn loads one shape of field. A field that fails records why in the
 //! [`Report`], so a load fails once, naming every problem.
 
 use std::env::{self, VarError};
 use std::fmt::{self, Display};
 
-/// An options struct the derive loads over a value or from nothing.
+/// An options struct the derive loads.
 pub trait Fields: Sized {
-    /// Loads `Self` over `base` from `source`, or records in `report` why it cannot.
-    fn load(base: Option<Self>, source: &Source<'_>, report: &mut Report) -> Option<Self>;
+    /// Loads `Self` from `source`, or records in `report` why it cannot.
+    fn load(source: &Source<'_>, report: &mut Report) -> Option<Self>;
 }
 
 /// Where a load reads its variables.
@@ -77,28 +76,28 @@ impl Display for Problem {
     }
 }
 
-/// Loads `T` over `base`, reading each variable from `source`.
+/// Loads `T`, reading each variable from `source`.
 ///
 /// # Errors
 ///
 /// Fails with one error naming every required variable that is unset and
 /// every variable whose value does not parse, or with the error of a
 /// struct's `validate`.
-pub fn load<T: Fields>(base: Option<T>, source: &Source<'_>) -> anyhow::Result<T> {
+pub fn load<T: Fields>(source: &Source<'_>) -> anyhow::Result<T> {
     let mut report = Report::default();
-    match (T::load(base, source, &mut report), report.into_error()) {
+    match (T::load(source, &mut report), report.into_error()) {
         (Some(value), None) => Ok(value),
         (_, Some(err)) => Err(err),
         (None, None) => Err(anyhow::anyhow!("a load failed without naming a problem")),
     }
 }
 
-/// Reads a field from `name`, falling back to `base`, else recording it as missing.
+/// Reads a field from `name`, else recording it as missing.
 pub fn required<T, E: Display>(
     source: &Source<'_>, report: &mut Report, name: &'static str,
-    parse: impl FnOnce(&str) -> Result<T, E>, base: Option<T>,
+    parse: impl FnOnce(&str) -> Result<T, E>,
 ) -> Option<T> {
-    let value = read(source, report, name, parse).ok()?.or(base);
+    let value = read(source, report, name, parse).ok()?;
     if value.is_none() {
         report.problems.push(Problem::Missing(name));
     }
@@ -122,39 +121,27 @@ fn read<T, E: Display>(
     Err(())
 }
 
-/// Reads a field from `name`, falling back to `base`, else to its `default` literal.
+/// Reads a field from `name`, else from its `default` literal.
 pub fn defaulted<T, E: Display>(
     source: &Source<'_>, report: &mut Report, name: &'static str,
-    parse: impl Fn(&str) -> Result<T, E>, base: Option<T>, field: &str, literal: &str,
+    parse: impl Fn(&str) -> Result<T, E>, field: &str, literal: &str,
 ) -> Option<T> {
-    let value = read(source, report, name, &parse).ok()?.or(base);
+    let value = read(source, report, name, &parse).ok()?;
     Some(value.unwrap_or_else(|| default(field, literal, parse)))
 }
 
-/// Reads an `Option` field from `name`, falling back to `base`, else to `None`.
+/// Reads an `Option` field from `name`, else `None`.
 pub fn optional<T, E: Display>(
     source: &Source<'_>, report: &mut Report, name: &'static str,
-    parse: impl FnOnce(&str) -> Result<T, E>, base: Option<Option<T>>,
+    parse: impl FnOnce(&str) -> Result<T, E>,
 ) -> Option<Option<T>> {
-    Some(read(source, report, name, parse).ok()?.or_else(|| base.flatten()))
-}
-
-/// Takes a field set in code alone from `base`, else from its `default` literal.
-pub fn code<T, E: Display>(
-    base: Option<T>, field: &str, literal: &str, parse: impl FnOnce(&str) -> Result<T, E>,
-) -> Option<T> {
-    Some(base.unwrap_or_else(|| default(field, literal, parse)))
+    read(source, report, name, parse).ok()
 }
 
 /// Loads a `nested` `Option` field, `None` when every problem inside is an unset variable.
-pub fn nested<T: Fields>(
-    base: Option<Option<T>>, source: &Source<'_>, report: &mut Report,
-) -> Option<Option<T>> {
-    if let Some(Some(inner)) = base {
-        return T::load(Some(inner), source, report).map(Some);
-    }
+pub fn nested<T: Fields>(source: &Source<'_>, report: &mut Report) -> Option<Option<T>> {
     let mut inner = Report::default();
-    match T::load(None, source, &mut inner) {
+    match T::load(source, &mut inner) {
         Some(value) => Some(Some(value)),
         None if inner.only_missing() => Some(None),
         None => {

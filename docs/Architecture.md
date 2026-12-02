@@ -210,7 +210,6 @@ pub struct ConnectOptions {
 The derive emits:
 
 - `FromEnv`, which `Connect::connect()` calls;
-- `with_env`, which applies the variables an operator sets over options built in code;
 - `load_from`, which loads through a lookup in place of the environment;
 - `Default`, where every field has a `default` or is an `Option`.
 

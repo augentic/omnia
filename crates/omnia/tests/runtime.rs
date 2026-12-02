@@ -440,7 +440,7 @@ mod match_row {
                 Choice(tag) if is_right(tag) => RightBackend(right_options(tag)),
                 #[cfg(any())]
                 Choice(tag) if tag == 9 => MissingBackend,
-                Choice(_) => Fallback,
+                Choice(_) => Fallback
             },
             WasiGamma: PlainBackend,
         },
@@ -508,7 +508,7 @@ mod deployment_keys {
 // Non-adjacent rows sharing `Backend(options)` share one `connect_with` call.
 #[test]
 fn connect_options() {
-    let _ = (connect_options::main, connect_options::run_with::<StubBundle>);
+    let _ = (connect_options::main, omnia::run_with::<StubBundle, connect_options::Hooks>);
 
     let empty = connect_options::manifest().into_manifest().expect("default inline manifest");
     assert!(empty.guests.is_empty());
@@ -522,7 +522,7 @@ fn connect_options() {
     assert_eq!(connect_options::PLAIN_CONNECTS.load(Ordering::SeqCst), 1);
 }
 
-// Interleaved rows sharing a bare backend connect once; `run_with` connects nothing.
+// Interleaved rows sharing a bare backend connect once; `omnia::run_with` connects nothing.
 #[test]
 fn shared_backend() {
     let _ = (shared_backend::main, shared_backend::manifest);
@@ -534,14 +534,14 @@ fn shared_backend() {
     assert_eq!(shared_backend::SHARED_CONNECTS.load(Ordering::SeqCst), 1);
     assert_eq!(shared_backend::PLAIN_CONNECTS.load(Ordering::SeqCst), 1);
 
-    // `run_with` drives the same host wiring over a caller-supplied bundle
+    // the generated `Hooks` drive the same host wiring over a caller-supplied bundle
     let guest = Manifest::from_wasm(test_programs::LINK_ECHOER).expect("reading echoer");
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio");
     let status = rt
-        .block_on(shared_backend::run_with(
-            DeploymentBuilder::new().manifest(guest),
-            StubBundle(StubClient),
-        ))
+        .block_on(async {
+            let deployment = DeploymentBuilder::new().manifest(guest).build::<StubBundle>().await?;
+            omnia::run_with::<_, shared_backend::Hooks>(deployment, StubBundle(StubClient)).await
+        })
         .expect("run_with succeeds");
     assert_eq!(status, ExitStatus::SUCCESS);
     assert_eq!(shared_backend::SHARED_CONNECTS.load(Ordering::SeqCst), 1);
@@ -552,19 +552,14 @@ fn shared_backend() {
 fn no_manifest() {
     let err = shared_backend::run(DeploymentBuilder::new()).expect_err("`run` needs a manifest");
     assert!(format!("{err:#}").contains("no deployment manifest supplied"), "{err:#}");
-
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio");
-    let err = rt
-        .block_on(shared_backend::run_with(DeploymentBuilder::new(), StubBundle(StubClient)))
-        .expect_err("`run_with` needs a manifest");
-    assert!(format!("{err:#}").contains("no deployment manifest supplied"), "{err:#}");
 }
 
 // Each arm, then a value neither arm accepts. The guard decides the arm, the
-// two identical matches connect once, and the failing value connects nothing.
+// two matches connect once though only one ends in a comma, and the failing
+// value connects nothing.
 #[test]
 fn match_row() {
-    let _ = (match_row::main, match_row::run_with::<match_row::MatchedBundle>);
+    let _ = (match_row::main, omnia::run_with::<match_row::MatchedBundle, match_row::Hooks>);
 
     let boot = |pick: usize| {
         match_row::PICK.store(pick, Ordering::SeqCst);
@@ -613,7 +608,7 @@ fn match_row() {
 
 #[test]
 fn manifest_file() {
-    let _ = (manifest_file::main, manifest_file::run, manifest_file::run_with::<()>);
+    let _ = (manifest_file::main, manifest_file::run);
     assert!(
         matches!(manifest_file::manifest(), ManifestSource::Path(path) if path.ends_with("Cargo.toml"))
     );
@@ -621,8 +616,8 @@ fn manifest_file() {
 
 #[test]
 fn inline_deployment() {
-    let _ = (embedded_guests::main, embedded_guests::run, embedded_guests::run_with::<()>);
-    let _ = (deployment_keys::main, deployment_keys::run, deployment_keys::run_with::<()>);
+    let _ = (embedded_guests::main, embedded_guests::run);
+    let _ = (deployment_keys::main, deployment_keys::run);
 
     // stem-derived names, `command: true` vs default `false`, and macro-valued `path:`
     let embedded = embedded_guests::manifest().into_manifest().expect("inline manifest");

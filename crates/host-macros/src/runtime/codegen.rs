@@ -4,45 +4,14 @@
 
 use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident, quote};
-use syn::{Expr, Ident, Path};
+use syn::{Expr, ExprMatch, Ident, Path};
 
 use crate::runtime::parse::{
-    BackendSpec, Config, GrantsSpec, GuestSource, HostEntry, ManifestSpec, MatchArm, Mode,
+    BackendSpec, Config, GrantsSpec, GuestSource, HostEntry, ManifestSpec,
 };
 
-// Token fragments needed to expand the runtime macro.
-pub struct Codegen {
-    pub mode: Mode,
-    pub host_types: Vec<Path>,
-    pub backends_ty: TokenStream,
-    pub backends_def: TokenStream,
-    pub main_options: TokenStream,
-    // absent when the invocation declares neither `manifest:` nor inline manifest keys
-    pub manifest: Option<TokenStream>,
-}
-
-impl From<&Config> for Codegen {
-    fn from(config: &Config) -> Self {
-        let host_entries = &config.host_entries;
-        let host_types: Vec<Path> = host_entries.iter().map(|entry| entry.host.clone()).collect();
-
-        let (backends_ty, backends_def) = emit_backends(host_entries);
-
-        let manifest = emit_manifest(config);
-        let main_options = emit_main_options(config, manifest.is_some());
-
-        Self {
-            mode: config.mode,
-            host_types,
-            backends_ty,
-            backends_def,
-            main_options,
-            manifest,
-        }
-    }
-}
-
-fn emit_backends(host_entries: &[HostEntry]) -> (TokenStream, TokenStream) {
+// the bundle's type, and the items that define it
+pub fn emit_backends(host_entries: &[HostEntry]) -> (TokenStream, TokenStream) {
     // order-preserving dedup: a backend shared by non-adjacent hosts must not
     // emit two fields. fixed rows share by path (parse validation made their
     // options agree); a match shares only with the same match
@@ -67,7 +36,9 @@ fn emit_backends(host_entries: &[HostEntry]) -> (TokenStream, TokenStream) {
         .iter()
         .enumerate()
         .filter_map(|(slot, spec)| match spec {
-            BackendSpec::Match { arms, .. } => Some(emit_match_enum(slot, arms)),
+            BackendSpec::Match { matched, backends } => {
+                Some(emit_match_enum(slot, matched, backends))
+            }
             BackendSpec::Fixed { .. } => None,
         })
         .collect();
@@ -123,26 +94,24 @@ fn field_ty(slot: usize, spec: &BackendSpec) -> TokenStream {
 fn connect_expr(slot: usize, spec: &BackendSpec) -> TokenStream {
     match spec {
         BackendSpec::Fixed { backend, options } => fixed_connect(backend, options.as_ref()),
-        BackendSpec::Match {
-            attrs,
-            scrutinee,
-            arms,
-        } => {
+        BackendSpec::Match { matched, backends } => {
             let name = match_enum(slot);
-            let arms = arms.iter().enumerate().map(|(index, arm)| {
-                let variant = format_ident!("Arm{index}");
-                let attrs = &arm.attrs;
-                let pat = &arm.pat;
-                let guard = arm.guard.as_ref().map(|guard| quote!(if #guard));
-                let connect = fixed_connect(&arm.backend, arm.options.as_ref());
-                quote! {
-                    #(#attrs)*
-                    #pat #guard => #name::#variant(#connect.await?),
-                }
-            });
+            let scrutinee = &matched.expr;
+            let arms = matched.arms.iter().zip(backends).enumerate().map(
+                |(index, (arm, (backend, options)))| {
+                    let variant = format_ident!("Arm{index}");
+                    let attrs = &arm.attrs;
+                    let pat = &arm.pat;
+                    let connect = fixed_connect(backend, options.as_ref());
+                    quote! {
+                        #(#attrs)*
+                        #pat => #name::#variant(#connect.await?),
+                    }
+                },
+            );
             quote! {
                 async {
-                    Ok::<_, omnia::anyhow::Error>(#(#attrs)* match #scrutinee {
+                    Ok::<_, omnia::anyhow::Error>(match #scrutinee {
                         #(#arms)*
                     })
                 }
@@ -160,17 +129,19 @@ fn fixed_connect(backend: &Path, options: Option<&Expr>) -> TokenStream {
 
 // one variant per arm; an arm's `#[cfg]` is copied onto the variant, so a
 // feature that drops the arm drops the variant with it
-fn emit_match_enum(slot: usize, arms: &[MatchArm]) -> TokenStream {
+fn emit_match_enum(
+    slot: usize, matched: &ExprMatch, backends: &[(Path, Option<Expr>)],
+) -> TokenStream {
     let name = match_enum(slot);
-    let variants = arms.iter().enumerate().map(|(index, arm)| {
-        let variant = format_ident!("Arm{index}");
-        let attrs = &arm.attrs;
-        let backend = &arm.backend;
-        quote! {
-            #(#attrs)*
-            #variant(#backend),
-        }
-    });
+    let variants =
+        matched.arms.iter().zip(backends).enumerate().map(|(index, (arm, (backend, _)))| {
+            let variant = format_ident!("Arm{index}");
+            let attrs = &arm.attrs;
+            quote! {
+                #(#attrs)*
+                #variant(#backend),
+            }
+        });
     quote! {
         #[derive(Clone)]
         enum #name {#(
@@ -188,9 +159,9 @@ fn match_enum(slot: usize) -> Ident {
 fn host_impl(host: &Path, field: &Ident, slot: usize, spec: &BackendSpec) -> TokenStream {
     let body = match spec {
         BackendSpec::Fixed { .. } => quote! { &mut self.#field },
-        BackendSpec::Match { arms, .. } => {
+        BackendSpec::Match { matched, .. } => {
             let name = match_enum(slot);
-            let arms = arms.iter().enumerate().map(|(index, arm)| {
+            let arms = matched.arms.iter().enumerate().map(|(index, arm)| {
                 let variant = format_ident!("Arm{index}");
                 let attrs = &arm.attrs;
                 quote! {
@@ -215,7 +186,7 @@ fn host_impl(host: &Path, field: &Ident, slot: usize, spec: &BackendSpec) -> Tok
 }
 
 // `Path` for a `manifest:` expression, `Inline` for the inline keys
-fn emit_manifest(config: &Config) -> Option<TokenStream> {
+pub fn emit_manifest(config: &Config) -> Option<TokenStream> {
     if let Some(expr) = &config.manifest_file {
         return Some(quote! {
             omnia::ManifestSource::Path(::std::path::PathBuf::from(#expr))
@@ -352,7 +323,7 @@ fn emit_grants(grants: &GrantsSpec) -> TokenStream {
 }
 
 // no call is emitted for a key the invocation omits
-fn emit_main_options(config: &Config, has_manifest: bool) -> TokenStream {
+pub fn emit_main_options(config: &Config, has_manifest: bool) -> TokenStream {
     let mode = config.mode.tokens();
     let manifest = has_manifest.then(|| quote! { .manifest(manifest()) });
 

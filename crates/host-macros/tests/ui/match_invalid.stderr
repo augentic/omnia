@@ -21,3 +21,9 @@ error: a `match` row needs an arm; every arm names a backend
    |
 34 |             WasiHttp: match ready() {},
    |                                     ^^
+
+error: a `match` row takes no inner attribute
+  --> tests/ui/match_invalid.rs:43:17
+   |
+43 |                 #![cfg(test)]
+   |                 ^^^^^^^^^^^^^

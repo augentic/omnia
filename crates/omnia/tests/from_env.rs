@@ -1,6 +1,6 @@
 //! The `FromEnv` derive, driven through the loaders it emits: `load_from`
-//! over a scripted lookup, and `load_env` and `with_env` over the variables
-//! cargo sets in every test process.
+//! over a scripted lookup, and `load_env` over the variables cargo sets in
+//! every test process.
 
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -91,6 +91,7 @@ fn bad_variables() {
 
 #[derive(Debug, FromEnv)]
 #[env(crate = omnia)]
+#[expect(dead_code, reason = "the load fails, so nothing reads a field")]
 struct Package {
     #[env(from = "CARGO_PKG_NAME")]
     name: String,
@@ -101,17 +102,8 @@ struct Package {
 // cargo sets `CARGO_PKG_NAME` in every test process, so the process
 // environment is read without being written
 #[test]
-fn with_env() {
+fn load_env() {
     assert!(std::env::var_os("OMNIA_FROM_ENV_UNSET").is_none());
-
-    let package = Package {
-        name: "in code".to_owned(),
-        unset: "in code".to_owned(),
-    }
-    .with_env()
-    .expect("every field has a value");
-    assert_eq!(package.name, env!("CARGO_PKG_NAME"));
-    assert_eq!(package.unset, "in code");
 
     let err = <Package as omnia::FromEnv>::load_env().expect_err("`OMNIA_FROM_ENV_UNSET` is unset");
     assert_eq!(err.to_string(), "`OMNIA_FROM_ENV_UNSET` is required but unset");
@@ -141,9 +133,6 @@ impl Window {
 #[test]
 fn validate() {
     let err = Window::load_from(lookup(&[("WINDOW_MIN", "20")])).expect_err("min exceeds max");
-    assert_eq!(err.to_string(), "WINDOW_MIN (20) exceeds WINDOW_MAX (10)");
-
-    let err = Window { min: 20, max: 10 }.with_env().expect_err("min exceeds max");
     assert_eq!(err.to_string(), "WINDOW_MIN (20) exceeds WINDOW_MAX (10)");
 
     // a value that does not parse fails the load before `validate` runs
@@ -221,18 +210,11 @@ fn code_only() {
     assert_eq!(asked.into_inner(), ["OMNIA_FROM_ENV_MODEL"]);
     assert_eq!(backend.model, "from the environment");
     assert_eq!(backend.url, "https://backend.test");
-
-    let backend = Backend {
-        url: "https://other.test".to_owned(),
-        ..Backend::default()
-    }
-    .with_env()
-    .expect("every field has a value");
-    assert_eq!(backend.url, "https://other.test");
 }
 
 #[derive(Debug, FromEnv)]
 #[env(crate = omnia)]
+#[expect(dead_code, reason = "the default panics, so nothing reads the field")]
 struct Late {
     #[env(from = "LATE_TIMEOUT_MS", default = "soon", with = omnia::env::millis)]
     timeout: Duration,

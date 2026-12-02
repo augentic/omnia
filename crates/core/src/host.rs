@@ -165,9 +165,9 @@ pub trait Connect: Sized + Sync + Send {
 ///
 /// An options struct derives the impl with
 /// [`#[derive(FromEnv)]`](derive@crate::FromEnv), naming each field's
-/// variable in `#[env(..)]`. The derive also emits inherent `load_env`,
-/// `with_env`, and `load_from` loaders, and a [`Default`] where every field
-/// has a `default` or is an `Option`.
+/// variable in `#[env(..)]`. The derive also emits inherent `load_env` and
+/// `load_from` loaders, and a [`Default`] where every field has a `default`
+/// or is an `Option`.
 ///
 /// # Examples
 ///
