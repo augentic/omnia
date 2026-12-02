@@ -46,16 +46,15 @@ The runtime is built around a set of traits that allow services to be plugged in
 
 ## Public API
 
-`omnia` exposes the composition-root surface a deployment author, a host-server crate, or a hand-written runtime needs; dispatch and routing internals stay crate-private.
+`omnia` exposes the composition-root surface a deployment author or a hand-written runtime needs; dispatch and routing internals stay crate-private.
 
 - **Macros:** `runtime!`
 - **Lifecycle:** `run` — takes a built `Deployment`, assembles the `Runtime` (installing pool-metric sampling and the guest loader's policy), then drives command mode or the trigger servers
-- **Runtime + store:** `Runtime`, `Wiring`, `Backends`, `ConnectAll`, `StoreCtx`, `StoreBase`, `Host`, `HostCtx`, `Provides`, `HostView`, `Connect`, `FromEnv` (the trait and its derive), `env` (the parsers a `FromEnv` field's `with` names), `Dispatcher`, `FutureResult`
+- **Runtime + store:** `Runtime`, `Wiring`, `Backends`, `ConnectAll`, `StoreCtx`, `Host`, `HostCtx`, `Provides`, `HostView`, `Connect`, `FromEnv` (the trait and its derive), `env` (the parsers a `FromEnv` field's `with` names), `Dispatcher`, `FutureResult`
 - **Registry pipeline:** `Manifest` (with `GuestEntry`, `Mount`, `RegistryConfig`, `SourceSpec`, route/transport types), `Source` (an entry resolved for loading, at boot for embedded bytes and at first use for a path or package), `DeploymentBuilder`, `Deployment`, `Registry`, `Guest`, `GuestId`, `RuntimeOptions`, `CompileOptions`
-- **Trigger routing (host servers):** `HttpRoutes`, `PatternRoutes`, `Routes`, `TriggerRouter`
 - **Guest-to-guest dispatch (`link` feature):** the `is_host` namespace predicate; every import a guest makes outside the runtime's own `wasi:`/`omnia:` namespaces is relayed to the guest its leading string argument names, nothing declaring the seam
 - **Telemetry:** `Telemetry` (the host's `tracing` subscriber: console logging with OTLP span and metric exporters beneath it), `telemetry::flush`, `telemetry::resource`, `LevelFilter`
-- **Guest loader (`omnia:plugins/loader`, `loader` feature):** `WasiPlugins`, `Plugins`, `PluginLoader`, `Location`, the `RegistryClient` acquirer behind the `RegistrySource` seam (the trait itself lives in `omnia-core`, where the runtime fetches a `source.package` guest through it at first use), the `PackageStore` trait with its `FsStore` and `NoStore` impls and the `Reference` it is keyed by, and `Deployment::registry_source` for a custom acquirer; `RegistryConfig` and `PluginsConfig` are always available as manifest data, and a deployment declaring `plugins` or a package guest requires the feature
+- **Guest loader (`omnia:plugins/loader`, `loader` feature):** `Plugins`, `PluginLoader`, `Location`, the `RegistryClient` acquirer behind the `RegistrySource` seam (the trait itself lives in `omnia-core`, where the runtime fetches a `source.package` guest through it at first use), the `PackageStore` trait with its `FsStore` and `NoStore` impls and the `Reference` it is keyed by, and `Deployment::registry_source` for a custom acquirer; `RegistryConfig` and `PluginsConfig` are always available as manifest data, and a deployment declaring `plugins` or a package guest requires the feature
 - **Signature vocabulary:** `anyhow` (`omnia::anyhow::Result`) because `Connect`, `Wiring`, and the generated runtime module speak it, and `futures` (`omnia::futures::future::BoxFuture`) because the loader store and acquirer seams return it
 
 Most deployments only touch the `runtime!` macro; a hand-written runtime instead implements [`Wiring`], builds a `Deployment`, and calls `run`.

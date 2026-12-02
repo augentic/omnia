@@ -1461,18 +1461,22 @@ async fn home_relative_store() {
     let manifest =
         Manifest::load(scratch.path().join("deploy/omnia.toml")).expect("the manifest loads");
     assert_eq!(manifest.mounts[0].path, PathBuf::from("~/work"), "left for the home to expand");
-    assert_eq!(manifest.store_root(), Some(Path::new("~/store")), "left for the home to expand");
+    assert_eq!(
+        manifest.plugins.as_ref().and_then(|plugins| plugins.store.as_deref()),
+        Some(Path::new("~/store")),
+        "left for the home to expand"
+    );
     let deployment =
         deployment(manifest, &["release", ECHOER_PACKAGE]).await.expect("building deployment");
-    let mounts = deployment.mounts();
-    let work = mounts.entries().iter().find(|mount| mount.name == "work").expect("the mount");
+    let runtime =
+        deployment.assemble(Backends::defaults().await).await.expect("assembling runtime");
+    let work =
+        runtime.mounts().entries().iter().find(|mount| mount.name == "work").expect("the mount");
     assert_eq!(
         work.host_path.canonicalize().expect("the mount exists"),
         scratch.path().join("work").canonicalize().expect("the directory exists"),
         "the mount expanded against the overlaid home"
     );
-    let runtime =
-        deployment.assemble(Backends::defaults().await).await.expect("assembling runtime");
     let status = runtime.run_command().await.expect("deployment runs");
     assert_eq!(status, ExitStatus::SUCCESS, "the release under the expanded store loaded");
     runtime.shutdown();

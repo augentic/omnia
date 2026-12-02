@@ -135,12 +135,6 @@ impl FsStore {
         Self { root: root.into() }
     }
 
-    /// The directory the store files releases in.
-    #[must_use]
-    pub fn root(&self) -> &Path {
-        &self.root
-    }
-
     fn path(&self, reference: &Reference) -> PathBuf {
         self.root.join(reference.file_name())
     }

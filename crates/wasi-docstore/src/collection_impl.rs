@@ -32,7 +32,7 @@ impl CollectionHandle {
     }
 
     fn lookup<T>(accessor: &Accessor<T, WasiDocStore>, resource: &Resource<Self>) -> Result<Self> {
-        Ok(omnia_core::get_cloned(accessor, resource)?)
+        Ok(accessor.with(|mut store| store.get().table.get(resource).cloned())?)
     }
 
     // starts `call` on the deployment's backend, naming this collection

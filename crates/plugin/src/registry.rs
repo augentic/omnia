@@ -10,12 +10,11 @@ use std::io;
 use anyhow::{Context as _, Result};
 use futures::future::BoxFuture;
 use futures::{FutureExt as _, TryStreamExt as _};
-use omnia_core::{AcquireError, Digest, Grants, PACKAGE_MAX_BYTES};
+use omnia_core::{AcquireError, Digest, Grants, PACKAGE_MAX_BYTES, RegistrySource};
 use wasm_pkg_client::{Client, Config, ContentStream, PackageRef, Registry, RegistryMapping};
 use wasmtime::Engine;
 
 use self::named::Named;
-use crate::source::RegistrySource;
 use crate::store::{NoStore, PackageStore, Reference};
 
 /// Registry acquisition using [wasm-pkg-client], through a [`PackageStore`].
@@ -268,14 +267,6 @@ impl<S: PackageStore> RegistryClient<S> {
     fn serves_locally(&self, registry: &Registry) -> bool {
         self.config.registry_config(registry).and_then(|settings| settings.default_backend())
             == Some("local")
-    }
-}
-
-// Routes nothing and stores nothing: the acquirer of a deployment declaring
-// no `plugins`, which refuses every package load naming its namespace.
-impl Default for RegistryClient<NoStore> {
-    fn default() -> Self {
-        Self::new(Config::empty(), NoStore)
     }
 }
 

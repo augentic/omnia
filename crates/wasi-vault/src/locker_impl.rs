@@ -54,7 +54,7 @@ impl<T> HostLockerWithStore<T> for WasiVault {
 fn get_locker<T>(
     accessor: &Accessor<T, WasiVault>, locker: &Resource<LockerProxy>,
 ) -> Result<LockerProxy> {
-    Ok(omnia_core::get_cloned(accessor, locker)?)
+    Ok(accessor.with(|mut store| store.get().table.get(locker).cloned())?)
 }
 
 // A backend lists every name at once, so the host filters, orders, and pages.

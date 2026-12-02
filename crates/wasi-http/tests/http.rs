@@ -881,7 +881,7 @@ async fn stop_in_flight() {
         .await
         .expect("the request is sent");
     in_flight(&runtime).await;
-    runtime.stop();
+    runtime.shutdown();
 
     let mut response = String::new();
     tokio::time::timeout(Duration::from_secs(10), client.read_to_string(&mut response))

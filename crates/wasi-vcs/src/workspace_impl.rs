@@ -54,7 +54,7 @@ impl WorkspaceHandle {
     pub fn lookup<T>(
         accessor: &Accessor<T, WasiVcs>, resource: &Resource<Self>,
     ) -> Result<Self, Error> {
-        let handle = omnia_core::get_cloned(accessor, resource)?;
+        let handle = accessor.with(|mut store| store.get().table.get(resource).cloned())?;
         if handle.removed {
             return Err(Error::NotFound("the workspace was removed".to_owned()));
         }

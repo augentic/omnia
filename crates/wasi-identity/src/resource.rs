@@ -1,4 +1,5 @@
 use std::fmt::{self, Debug};
+use std::sync::Arc;
 
 pub use omnia_core::FutureResult;
 
@@ -36,4 +37,4 @@ impl Debug for AccessToken {
 }
 
 /// Represents an identity resource in the WASI Identity host.
-pub type IdentityProxy = omnia_core::Proxy<dyn Identity>;
+pub type IdentityProxy = Arc<dyn Identity>;

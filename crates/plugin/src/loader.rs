@@ -377,9 +377,8 @@ pub struct Plugin {
 }
 
 impl Plugin {
-    /// The handle of a seated guest.
     #[must_use]
-    pub fn of<B: 'static>(guest: &Guest<B>) -> Self {
+    pub(crate) fn of<B: 'static>(guest: &Guest<B>) -> Self {
         Self {
             id: guest.id().clone(),
             digest: guest.digest(),

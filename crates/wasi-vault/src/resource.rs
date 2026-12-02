@@ -1,4 +1,5 @@
 use std::fmt::Debug;
+use std::sync::Arc;
 
 pub use omnia_core::FutureResult;
 
@@ -35,4 +36,4 @@ pub trait Locker: Debug + Send + Sync + 'static {
 }
 
 /// The host's side of a guest's `locker` handle.
-pub type LockerProxy = omnia_core::Proxy<dyn Locker>;
+pub type LockerProxy = Arc<dyn Locker>;

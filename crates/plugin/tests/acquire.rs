@@ -13,10 +13,8 @@ use std::time::Duration;
 
 use hyper::{Response, StatusCode};
 use omnia::wasmtime::Engine;
-use omnia::{AcquireError, CompileOptions, Digest, Grants};
-use omnia_plugin::{
-    FsStore, NoStore, PackageStore, Reference, RegistryClient, RegistrySource as _,
-};
+use omnia::{AcquireError, CompileOptions, Digest, Grants, RegistrySource as _};
+use omnia_plugin::{FsStore, NoStore, PackageStore, Reference, RegistryClient};
 use serde_json::json;
 use tempfile::TempDir;
 use tokio::task::JoinSet;

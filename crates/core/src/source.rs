@@ -206,27 +206,6 @@ impl Source {
         &self.grants
     }
 
-    /// Read the bytes a [`SourceSpec::Path`] or [`SourceSpec::Bytes`] source
-    /// names.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the file cannot be read, or the source is a
-    /// [`SourceSpec::Package`] — a package is fetched by the runtime's
-    /// package source, never read here.
-    pub async fn read(&self) -> Result<Vec<u8>> {
-        match &self.spec {
-            SourceSpec::Path(path) => tokio::fs::read(path)
-                .await
-                .with_context(|| format!("reading `{}` for guest `{}`", path.display(), self.id)),
-            SourceSpec::Bytes(bytes) => Ok(bytes.to_vec()),
-            SourceSpec::Package(package) => bail!(
-                "guest `{}`: package `{package}` is fetched from a registry, not read",
-                self.id
-            ),
-        }
-    }
-
     /// `bytes` admitted for loading, once they satisfy what this source
     /// declares: they hash to the pin, if any, and a pre-compiled artifact
     /// comes from embedded bytes or a pinned path.
@@ -265,10 +244,21 @@ impl Source {
     ///
     /// # Errors
     ///
-    /// Returns an error if the bytes cannot be [read](Self::read), fail
-    /// [verification](Self::verified), or do not load as a component.
+    /// Returns an error if the source is a [`SourceSpec::Package`], which the
+    /// runtime fetches from a registry instead, its file cannot be read, or
+    /// the bytes fail [verification](Self::verified) or do not load as a
+    /// component.
     pub async fn load(&self, engine: &Engine) -> Result<LoadedGuest> {
-        let bytes = self.read().await?;
+        let bytes = match &self.spec {
+            SourceSpec::Path(path) => tokio::fs::read(path)
+                .await
+                .with_context(|| format!("reading `{}` for guest `{}`", path.display(), self.id))?,
+            SourceSpec::Bytes(bytes) => bytes.to_vec(),
+            SourceSpec::Package(package) => bail!(
+                "guest `{}`: package `{package}` is fetched from a registry, not read",
+                self.id
+            ),
+        };
         let verified = self.verified(bytes)?;
         let digest = verified.digest();
         let component = component(engine, verified)

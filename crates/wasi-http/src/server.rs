@@ -235,7 +235,7 @@ where
     /// After an accept error other than a refused, aborted, or reset
     /// connection, it waits a second before accepting again.
     ///
-    /// Once [`Runtime::stop`] is called, it accepts no more connections and
+    /// Once [`Runtime::shutdown`] is called, it accepts no more connections and
     /// drops `listener`, so a new connection is refused. It shuts each open
     /// connection down gracefully, answering the requests it has read, and
     /// returns once every connection has closed. The limits still apply

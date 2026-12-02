@@ -21,11 +21,10 @@ pub use omnia_compile as compile;
 pub use omnia_core::{
     AcquireError, Backends, Bound, ChainCtx, ChainPolicy, CompileOptions, Connect, Digest,
     Dispatcher, Entered, ExitStatus, Extensions, FromEnv, FutureResult, Grants, Guest, GuestError,
-    GuestId, HasTable, Host, HostCtx, HostView, HttpRoutes, Invocations, Lease, LeaseError,
-    LevelFilter, MountRegistry, NoOptions, PatternRoutes, Policy, PoolExhausted, PoolResource,
-    Provides, Proxy, Registry, RegistrySource, ResolvedPreopen, Routes, Runtime, RuntimeOptions,
-    Source, SourceSpec, Stdio, StoreBase, StoreCtx, Telemetry, TriggerRouter, Verified,
-    WeakRuntime, env, get_cloned, telemetry,
+    GuestId, Host, HostCtx, HostView, Invocations, Lease, LeaseError, LevelFilter, MountRegistry,
+    NoOptions, Policy, PoolExhausted, PoolResource, Provides, Registry, RegistrySource,
+    ResolvedPreopen, Runtime, RuntimeOptions, Source, SourceSpec, Stdio, StoreCtx, Telemetry,
+    Verified, WeakRuntime, env, telemetry,
 };
 #[doc(hidden)]
 pub use omnia_core::{tokio, wasmtime, wasmtime_wasi};
@@ -38,7 +37,7 @@ pub use omnia_link::is_host;
 #[doc(inline)]
 pub use omnia_plugin::{
     FsStore, LoadConflict, LoadError, Location, NoStore, PackageStore, Plugin, PluginLoader,
-    Plugins, Reference, RegistryClient, WasiPlugins, WasiPluginsView,
+    Plugins, Reference, RegistryClient,
 };
 
 pub use self::deployment::{
