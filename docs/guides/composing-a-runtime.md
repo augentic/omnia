@@ -116,7 +116,7 @@ pub struct ConnectOptions {
 }
 ```
 
-A deployment that compiles a backend's options in passes them to `Connect::connect_with`, starting from `ConnectOptions::default()` or applying the environment over them with `with_env()`.
+A deployment that compiles a backend's options in passes them to `Connect::connect_with`, starting from `ConnectOptions::default()`, or from `ConnectOptions::load_env()?` with the fields it sets in code.
 
 Runtime-wide settings (guest timeout, memory limits, instance pooling) are environment variables as well — see [Configuration](../reference/configuration.md).
 
@@ -149,7 +149,7 @@ let manifest = Manifest::new()
 host::run(DeploymentBuilder::new().manifest(manifest))?;
 ```
 
-Without `.manifest(...)`, `run` and `run_with` fail with `no deployment manifest supplied`. Neither reads `OMNIA_MANIFEST`, which only the generated `main` honors.
+Without `.manifest(...)`, `run` fails with `no deployment manifest supplied`. It does not read `OMNIA_MANIFEST`, which only the generated `main` honors.
 
 The [`guest-link-dynamic`](../../examples/guest-link/dynamic.rs) example is a complete host built this way. For still deeper control, implement the `omnia::Wiring` trait yourself, build a `Deployment`, and call `omnia::run(deployment)`, or `deployment.assemble(backends)` to obtain an `omnia::Runtime<B>`. The [`crates/omnia` README](../../crates/omnia/README.md) lists the public API surface; [Architecture](../Architecture.md) explains how the pieces fit together.
 

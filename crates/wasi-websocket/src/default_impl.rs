@@ -80,8 +80,8 @@ pub struct ConnectOptions {
 impl ConnectOptions {
     /// Checks that the server can run under these options.
     ///
-    /// [`load_env`](Self::load_env), [`with_env`](Self::with_env), and
-    /// [`load_from`](Self::load_from) run it on what they load, and
+    /// [`load_env`](Self::load_env) and [`load_from`](Self::load_from) run
+    /// it on what they load, and
     /// [`Connect::connect_with`] and [`WebSocketDefault::with_listener`] run it
     /// on the options they are given.
     ///

@@ -4,7 +4,7 @@ Omnia is configured entirely through environment variables (runtime options and 
 
 ## Runtime environment variables
 
-The [guest limits](#guest-limits), [instance pooling](#instance-pooling), [concurrency gate](#concurrency-gate), and [memory layout](#memory-layout-and-artifacts-compile-affecting) variables are the fields of `RuntimeOptions`, as is [`HTTP_STREAM_TIMEOUT_MS`](#http-trigger). An embedder sets them in code with `DeploymentBuilder::options`, and the deployment then reads none of them from the environment. `RuntimeOptions::with_env` applies the variables an operator sets over options built in code.
+The [guest limits](#guest-limits), [instance pooling](#instance-pooling), [concurrency gate](#concurrency-gate), and [memory layout](#memory-layout-and-artifacts-compile-affecting) variables are the fields of `RuntimeOptions`, as is [`HTTP_STREAM_TIMEOUT_MS`](#http-trigger). An embedder sets them in code with `DeploymentBuilder::options`, and the deployment then reads none of them from the environment. An embedder that keeps the operator's variables and overrides a few sets those fields on what `RuntimeOptions::load_env` returns.
 
 ### General
 
@@ -145,7 +145,7 @@ Two further compile-affecting options trade artifact size against introspection:
 
 A guest names a bucket, collection, database, identity, or locker other than `default` only when the deployment declares it, and the default backends refuse any other name.
 
-`ConfigDefault` reads the variables `CONFIG_KEYS` names once, when it connects. Each entry takes the grammar and matching of [`env.inherit`](#deployment-manifest-omniatoml), so `ORDERS_*` serves every variable it prefixes and `*` alone serves them all. A guest's `get` for any other key answers unset. The first such read of a variable the host does set logs a warning naming the variable, so a key the deployment forgot to serve shows in the log rather than as a silent default. A runtime can compile its keys in instead, as `WasiConfig: ConfigDefault(ConnectOptions { keys: vec![..] })`, and then never reads `CONFIG_KEYS`. Writing `ConnectOptions { keys: vec![..] }.with_env()?` lets a `CONFIG_KEYS` that is set replace the compiled-in keys.
+`ConfigDefault` reads the variables `CONFIG_KEYS` names once, when it connects. Each entry takes the grammar and matching of [`env.inherit`](#deployment-manifest-omniatoml), so `ORDERS_*` serves every variable it prefixes and `*` alone serves them all. A guest's `get` for any other key answers unset. The first such read of a variable the host does set logs a warning naming the variable, so a key the deployment forgot to serve shows in the log rather than as a silent default. A runtime can compile its keys in instead, as `WasiConfig: ConfigDefault(ConnectOptions { keys: vec![..] })`, and then never reads `CONFIG_KEYS`.
 
 Production backend variables (Redis, Kafka, Azure, ...) are listed in [Production Backends](../guides/production-backends.md#configuration) and each backend crate's README.
 

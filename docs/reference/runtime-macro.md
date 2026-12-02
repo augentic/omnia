@@ -184,7 +184,7 @@ Where a package comes from — a `package:` guest at its first use, and a releas
 
 Nothing in the invocation opts into the guest loader. When omnia is built with its non-default `loader` feature (`omnia = { version = "...", features = ["loader"] }`), `Deployment::assemble` links the `omnia:plugins/loader` host beside WASI — worlds that do not import it never see it — and installs the loader's grant — the invocation's guests as the names a `declared` load may ensure are loaded (through the same first-use seam every other use goes through), its read-only `mounts:` as the roots a `path` load may lie beneath, of those the loading guest's grants reach, and its `plugins:` as the store and routing a `release` load is acquired through and the grants a guest loaded by path or release runs under, within its loader's; without the feature a manifest declaring `plugins` or a `package:` guest is refused at startup, and a guest importing the loader fails at instantiation. An embedder wanting a different acquirer — a `RegistryClient` over a `PackageStore` of its own, a source of its own — selects it on the built deployment with `Deployment::registry_source(..)` before `assemble`. The `loader` and `link` features are independent: loading a guest and dispatching to it are two capabilities, and a deployment that does both enables both.
 
-Because mounts, guests, the environment, and the plugins block are deployment data, a test can overlay them without touching the binary's declaration: `omnia_test::host::Deployment::from(runtime::manifest()).mount(scratch.mount(false))` replaces the binary's `.` mount (mounts dedup by name, last wins, before any directory opens) and `runtime::run_with(...)` drives the same generated wiring over in-memory backends — see [Testing omnia code](../guides/testing-omnia-code.md).
+Because mounts, guests, the environment, and the plugins block are deployment data, a test can overlay them without touching the binary's declaration: `omnia_test::host::Deployment::from(runtime::manifest()).mount(scratch.mount(false))` replaces the binary's `.` mount (mounts dedup by name, last wins, before any directory opens) and `.run_with::<runtime::Hooks, _>(..)` drives the same generated wiring over in-memory backends — see [Testing omnia code](../guides/testing-omnia-code.md).
 
 ## Command routing (`command: true`)
 
@@ -244,14 +244,17 @@ omnia::runtime!({
 
 ## Generated items
 
-The invocation expands to a private `runtime` module and re-exports five items from it:
+The invocation expands to a private `runtime` module and re-exports four items from it:
 
 | Item | Shape | Use |
 | ---- | ----- | --- |
 | `main` | `#[tokio::main] fn main() -> ExitCode` | The binary's entry point: connects the declared backends from the environment and drives the compiled-in deployment. |
-| `run` | blocking `fn run(DeploymentBuilder) -> Result<ExitStatus>` | Build the builder, then mount the runtime in-process from a binary with its own argument surface. |
+| `run` | blocking `fn run(DeploymentBuilder) -> Result<ExitStatus>` | Apply the declared `mode:`, build the builder, then mount the runtime in-process from a binary with its own argument surface. |
 | `Hooks` | `pub struct Hooks` implementing `omnia::Wiring<B>` | The generated wiring — `link`, `serve` — generic over any bundle `B` that `Provides` each declared host. |
 | `manifest` | `fn manifest() -> ManifestSource` | The compiled-in deployment (`manifest:` path or inline keys), for a test to overlay. |
-| `run_with` | `async fn run_with<B>(DeploymentBuilder, B) -> Result<ExitStatus>` | Build the builder, then drive the deployment through `Hooks` over a bundle already in hand; nothing connects. |
 
-`main` and `run` use the generated `Backends` bundle. `Hooks`, `manifest`, and `run_with` exist so a test drives the *same* wiring the binary runs — over `omnia_test::host::Backends`, say — without a second `runtime!` declaration in the test tree.
+`main` and `run` use the generated `Backends` bundle. `Hooks` and `manifest` exist so a test drives the *same* wiring the binary runs — over `omnia_test::host::Backends`, say, through `omnia_test::host::Deployment::run_with` — without a second `runtime!` declaration in the test tree.
+
+The bundle has one field per backend, named by position (`backend_0`, `backend_1`, ...), so two backends whose paths end in the same name never share a field. A runtime that declares no backends uses the `()` bundle. Each `hosts:` row adds one `omnia::Provides` impl keyed by its host type, and the host's `HostCtx` carries the borrow's shape, so a third-party host wires the same way an in-tree one does.
+
+Several invocations may share a crate, each in its own module. The re-export allows unused imports, so a module that uses only some of the four items stays warning-clean.

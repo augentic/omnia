@@ -1211,7 +1211,7 @@ mod loader_grammar {
 fn loader_grammar() {
     // Touch the generated entry points so the compile-only module above is
     // reachable for dead-code analysis.
-    let _ = (loader_grammar::main, loader_grammar::run, loader_grammar::run_with::<()>);
+    let _ = (loader_grammar::main, loader_grammar::run);
     let manifest = loader_grammar::manifest().into_manifest().expect("inline source resolves");
     assert_eq!(
         manifest.plugins,

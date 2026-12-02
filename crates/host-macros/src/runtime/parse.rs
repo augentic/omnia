@@ -7,7 +7,7 @@ use quote::ToTokens;
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
-use syn::{Attribute, Expr, Ident, Path, Result, Token};
+use syn::{Expr, ExprMatch, ExprPath, Ident, Path, Result, Token};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mode {
@@ -94,45 +94,51 @@ impl Parse for Config {
         let mut host_entries = Vec::new();
         let mut manifest_file = None;
         let mut manifest = ManifestSpec::default();
-        let mut manifest_span: Option<Span> = None;
-        let mut inline_span: Option<Span> = None;
+        let mut spans = KeySpans::default();
 
-        let settings;
-        syn::braced!(settings in input);
-        let settings = Punctuated::<Opt, Token![,]>::parse_terminated(&settings)?;
-
-        let mut seen: Vec<&'static str> = Vec::new();
-        for setting in settings.into_pairs() {
-            let Opt { name, span, value } = setting.into_value();
-            if seen.contains(&name) {
-                return Err(syn::Error::new(span, format!("duplicate `{name}:` key")));
+        parse_kv_block(input, |key, value| {
+            let span = key.span();
+            match key.to_string().as_str() {
+                "mode" => mode = parse_mode(value)?,
+                "hosts" => host_entries = parse_host_entries(value)?,
+                "manifest" => {
+                    manifest_file = Some(value.parse()?);
+                    spans.manifest = Some(span);
+                }
+                "guests" => {
+                    manifest.guests = parse_bracketed_list(value)?;
+                    spans.inline.get_or_insert(span);
+                }
+                "mounts" => {
+                    manifest.mounts = parse_bracketed_list(value)?;
+                    spans.inline.get_or_insert(span);
+                }
+                "env" => {
+                    manifest.env = Some(value.parse()?);
+                    spans.inline.get_or_insert(span);
+                }
+                "plugins" => {
+                    manifest.plugins = Some(value.parse()?);
+                    spans.inline.get_or_insert(span);
+                }
+                "registries" => {
+                    return Err(syn::Error::new(
+                        span,
+                        "`registries:` moved under `plugins:`; write `plugins: { registries: ... }`",
+                    ));
+                }
+                other => {
+                    return Err(syn::Error::new(
+                        span,
+                        format!(
+                            "unknown runtime key `{other}`; expected `mode`, `hosts`, `manifest`, \
+                             `guests`, `mounts`, `env`, or `plugins`"
+                        ),
+                    ));
+                }
             }
-            seen.push(name);
-            match value {
-                OptValue::Mode(m) => mode = m,
-                OptValue::Hosts(h) => host_entries = h,
-                OptValue::Manifest(m) => {
-                    manifest_file = Some(m);
-                    manifest_span = Some(span);
-                }
-                OptValue::Guests(g) => {
-                    manifest.guests = g;
-                    inline_span.get_or_insert(span);
-                }
-                OptValue::Plugins(p) => {
-                    manifest.plugins = Some(*p);
-                    inline_span.get_or_insert(span);
-                }
-                OptValue::Mounts(m) => {
-                    manifest.mounts = m;
-                    inline_span.get_or_insert(span);
-                }
-                OptValue::Env(e) => {
-                    manifest.env = Some(e);
-                    inline_span.get_or_insert(span);
-                }
-            }
-        }
+            Ok(())
+        })?;
 
         let config = Self {
             mode,
@@ -140,93 +146,16 @@ impl Parse for Config {
             manifest_file,
             manifest,
         };
-        config.validate(&KeySpans {
-            manifest: manifest_span,
-            inline: inline_span,
-        })?;
+        config.validate(&spans)?;
         Ok(config)
     }
 }
 
 // kept out of `Config`, since they matter only for diagnostics
+#[derive(Default)]
 struct KeySpans {
     manifest: Option<Span>,
     inline: Option<Span>,
-}
-
-// the span lets `Config::parse` reject a duplicate with a pointed diagnostic
-struct Opt {
-    name: &'static str,
-    span: Span,
-    value: OptValue,
-}
-
-impl Parse for Opt {
-    fn parse(input: ParseStream) -> Result<Self> {
-        let l = input.lookahead1();
-        let (name, span, value) = if l.peek(kw::mode) {
-            let key = input.parse::<kw::mode>()?;
-            input.parse::<Token![:]>()?;
-            ("mode", key.span, OptValue::Mode(parse_mode(input)?))
-        } else if l.peek(kw::hosts) {
-            let key = input.parse::<kw::hosts>()?;
-            input.parse::<Token![:]>()?;
-            let list;
-            syn::braced!(list in input);
-            ("hosts", key.span, OptValue::Hosts(parse_host_entries(&list)?))
-        } else if l.peek(kw::manifest) {
-            let key = input.parse::<kw::manifest>()?;
-            input.parse::<Token![:]>()?;
-            ("manifest", key.span, OptValue::Manifest(input.parse()?))
-        } else if l.peek(kw::guests) {
-            let key = input.parse::<kw::guests>()?;
-            input.parse::<Token![:]>()?;
-            ("guests", key.span, OptValue::Guests(parse_bracketed_list(input)?))
-        } else if l.peek(kw::plugins) {
-            let key = input.parse::<kw::plugins>()?;
-            input.parse::<Token![:]>()?;
-            ("plugins", key.span, OptValue::Plugins(Box::new(input.parse()?)))
-        } else if l.peek(kw::registries) {
-            // the retired top-level key, refused with its new home
-            let key = input.parse::<kw::registries>()?;
-            return Err(syn::Error::new(
-                key.span,
-                "`registries:` moved under `plugins:`; write `plugins: { registries: ... }`",
-            ));
-        } else if l.peek(kw::mounts) {
-            let key = input.parse::<kw::mounts>()?;
-            input.parse::<Token![:]>()?;
-            ("mounts", key.span, OptValue::Mounts(parse_bracketed_list(input)?))
-        } else if l.peek(kw::env) {
-            let key = input.parse::<kw::env>()?;
-            input.parse::<Token![:]>()?;
-            ("env", key.span, OptValue::Env(input.parse()?))
-        } else {
-            return Err(l.error());
-        };
-        Ok(Self { name, span, value })
-    }
-}
-
-enum OptValue {
-    Mode(Mode),
-    Hosts(Vec<HostEntry>),
-    Manifest(Expr),
-    Guests(Vec<GuestSpec>),
-    Plugins(Box<PluginsSpec>),
-    Mounts(Vec<MountSpec>),
-    Env(EnvSpec),
-}
-
-mod kw {
-    syn::custom_keyword!(mode);
-    syn::custom_keyword!(hosts);
-    syn::custom_keyword!(manifest);
-    syn::custom_keyword!(guests);
-    syn::custom_keyword!(plugins);
-    syn::custom_keyword!(registries);
-    syn::custom_keyword!(mounts);
-    syn::custom_keyword!(env);
 }
 
 fn parse_mode(input: ParseStream) -> Result<Mode> {
@@ -242,7 +171,9 @@ fn parse_mode(input: ParseStream) -> Result<Mode> {
 }
 
 fn parse_host_entries(input: ParseStream) -> Result<Vec<HostEntry>> {
-    Ok(Punctuated::<HostEntry, Token![,]>::parse_terminated(input)?.into_iter().collect())
+    let list;
+    syn::braced!(list in input);
+    Ok(Punctuated::<HostEntry, Token![,]>::parse_terminated(&list)?.into_iter().collect())
 }
 
 fn parse_bracketed_list<T: Parse>(input: ParseStream) -> Result<Vec<T>> {
@@ -261,17 +192,8 @@ pub struct HostEntry {
 
 pub enum BackendSpec {
     Fixed { backend: Path, options: Option<Expr> },
-    Match { attrs: Vec<Attribute>, scrutinee: Expr, arms: Vec<MatchArm> },
-}
-
-pub struct MatchArm {
-    pub attrs: Vec<Attribute>,
-    pub pat: syn::Pat,
-    // `if` guard, split out of `Pat::Guard` so the generated match and the
-    // share key both keep it. The pattern's names stay in scope for `options`.
-    pub guard: Option<Expr>,
-    pub backend: Path,
-    pub options: Option<Expr>,
+    // `backends[i]` is what arm `i` of `matched` names
+    Match { matched: ExprMatch, backends: Vec<(Path, Option<Expr>)> },
 }
 
 impl BackendSpec {
@@ -280,36 +202,7 @@ impl BackendSpec {
     pub fn share_key(&self) -> String {
         match self {
             Self::Fixed { backend, .. } => format!("fixed {}", backend.to_token_stream()),
-            Self::Match {
-                attrs,
-                scrutinee,
-                arms,
-            } => {
-                let mut key = format!("match {}", scrutinee.to_token_stream());
-                for attr in attrs {
-                    key.push(' ');
-                    key.push_str(&attr.to_token_stream().to_string());
-                }
-                for arm in arms {
-                    for attr in &arm.attrs {
-                        key.push(' ');
-                        key.push_str(&attr.to_token_stream().to_string());
-                    }
-                    key.push(' ');
-                    key.push_str(&arm.pat.to_token_stream().to_string());
-                    if let Some(guard) = &arm.guard {
-                        key.push_str(" if ");
-                        key.push_str(&guard.to_token_stream().to_string());
-                    }
-                    key.push(' ');
-                    key.push_str(&arm.backend.to_token_stream().to_string());
-                    if let Some(options) = &arm.options {
-                        key.push(' ');
-                        key.push_str(&options.to_token_stream().to_string());
-                    }
-                }
-                key
-            }
+            Self::Match { matched, .. } => matched.to_token_stream().to_string(),
         }
     }
 }
@@ -330,33 +223,25 @@ fn parse_backend(input: ParseStream) -> Result<BackendSpec> {
         return Ok(BackendSpec::Fixed { backend, options });
     }
 
-    let Expr::Match(matched) = input.parse::<Expr>()? else {
+    let Expr::Match(mut matched) = input.parse::<Expr>()? else {
         return Err(input.error("expected a `match`"));
     };
+    if let Some(attr) = matched.attrs.first() {
+        return Err(syn::Error::new_spanned(attr, "a `match` row takes no inner attribute"));
+    }
     if matched.arms.is_empty() {
         return Err(syn::Error::new(
             matched.brace_token.span.join(),
             "a `match` row needs an arm; every arm names a backend",
         ));
     }
-    let mut arms = Vec::with_capacity(matched.arms.len());
-    for arm in matched.arms {
-        let (backend, options) = arm_backend(&arm.body)?;
-        // syn 3 stores an arm's `if` guard inside its pattern
-        let (pat, guard) = split_guard(arm.pat);
-        arms.push(MatchArm {
-            attrs: arm.attrs,
-            pat,
-            guard,
-            backend,
-            options,
-        });
+    let backends = matched.arms.iter().map(|arm| arm_backend(&arm.body)).collect::<Result<_>>()?;
+
+    // drop arm commas from the share key, which the printer separates itself
+    for arm in &mut matched.arms {
+        arm.comma = None;
     }
-    Ok(BackendSpec::Match {
-        attrs: matched.attrs,
-        scrutinee: *matched.expr,
-        arms,
-    })
+    Ok(BackendSpec::Match { matched, backends })
 }
 
 // `Backend(options)` after a backend path. Empty parentheses are refused:
@@ -380,53 +265,37 @@ fn parse_options(input: ParseStream) -> Result<Option<Expr>> {
     Ok(Some(expr))
 }
 
-// `Pat::Guard` is the arm's `if`. The pattern underneath is what the arm matches.
-fn split_guard(pat: syn::Pat) -> (syn::Pat, Option<Expr>) {
-    match pat {
-        syn::Pat::Guard(guard) => (*guard.pat, Some(*guard.guard)),
-        other => (other, None),
-    }
-}
-
 // an arm body is `Backend` or `Backend(options)`, the same two shapes a row has
 fn arm_backend(body: &Expr) -> Result<(Path, Option<Expr>)> {
-    match body {
-        Expr::Path(path) if path.qself.is_none() => Ok((path.path.clone(), None)),
-        Expr::Call(call) => call_backend(call),
-        other => Err(syn::Error::new(
-            other.span(),
-            "a match arm names a backend: `Backend` or `Backend(options)`",
-        )),
-    }
-}
-
-fn call_backend(call: &syn::ExprCall) -> Result<(Path, Option<Expr>)> {
-    let Expr::Path(path) = &*call.func else {
+    let (func, call) = match body {
+        Expr::Call(call) => (&*call.func, Some(call)),
+        other => (other, None),
+    };
+    let Expr::Path(ExprPath {
+        qself: None, path, ..
+    }) = func
+    else {
         return Err(syn::Error::new(
-            call.func.span(),
+            func.span(),
             "a match arm names a backend: `Backend` or `Backend(options)`",
         ));
     };
-    if path.qself.is_some() {
-        return Err(syn::Error::new(
-            path.span(),
-            "a match arm names a backend: `Backend` or `Backend(options)`",
-        ));
-    }
+    let Some(call) = call else {
+        return Ok((path.clone(), None));
+    };
+
     let mut args = call.args.iter();
-    let Some(options) = args.next() else {
-        return Err(syn::Error::new(
+    match (args.next(), args.next()) {
+        (Some(options), None) => Ok((path.clone(), Some(options.clone()))),
+        (None, _) => Err(syn::Error::new(
             call.paren_token.span.join(),
             "empty connect options; drop the `()` to connect from the environment",
-        ));
-    };
-    if args.next().is_some() {
-        return Err(syn::Error::new(
+        )),
+        (Some(_), Some(_)) => Err(syn::Error::new(
             call.paren_token.span.join(),
             "expected a single connect-options expression",
-        ));
+        )),
     }
-    Ok((path.path.clone(), Some(options.clone())))
 }
 
 // Mirrors the `omnia::Manifest` schema.

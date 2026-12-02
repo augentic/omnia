@@ -36,4 +36,15 @@ mod case_match_no_arms {
     });
 }
 
+mod case_match_inner_attr {
+    omnia_host_macros::runtime!({
+        hosts: {
+            WasiHttp: match ready() {
+                #![cfg(test)]
+                true => Backend,
+            },
+        },
+    });
+}
+
 fn main() {}

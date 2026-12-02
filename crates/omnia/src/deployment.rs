@@ -132,11 +132,8 @@ impl DeploymentBuilder {
     /// environment sets.
     ///
     /// None of the variables [`RuntimeOptions`] maps is read then. To combine
-    /// the two:
-    /// - [`RuntimeOptions::with_env`] applies an operator's variables over
-    ///   options built in code;
-    /// - a field set on what [`RuntimeOptions::load_env`] returns overrides
-    ///   the operator.
+    /// the two, set a field on what [`RuntimeOptions::load_env`] returns, which
+    /// overrides the operator.
     ///
     /// [`guest_timeout`](Self::guest_timeout) and
     /// [`max_dispatch_depth`](Self::max_dispatch_depth) still apply on top.

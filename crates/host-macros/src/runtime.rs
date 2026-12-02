@@ -8,20 +8,15 @@ mod parse;
 use proc_macro2::TokenStream;
 use quote::quote;
 
-use crate::runtime::codegen::Codegen;
+use crate::runtime::codegen::{emit_backends, emit_main_options, emit_manifest};
 pub use crate::runtime::parse::Config;
 
 pub fn expand(config: &Config) -> TokenStream {
-    let Codegen {
-        mode,
-        host_types,
-        backends_ty,
-        backends_def,
-        main_options,
-        manifest,
-    } = Codegen::from(config);
-
-    let mode = mode.tokens();
+    let host_types = config.host_entries.iter().map(|entry| &entry.host).collect::<Vec<_>>();
+    let (backends_ty, backends_def) = emit_backends(&config.host_entries);
+    let manifest = emit_manifest(config);
+    let main_options = emit_main_options(config, manifest.is_some());
+    let mode = config.mode.tokens();
     let manifest = manifest
         .unwrap_or_else(|| quote! { omnia::ManifestSource::Inline(omnia::Manifest::new()) });
 
@@ -36,8 +31,11 @@ pub fn expand(config: &Config) -> TokenStream {
             #backends_def
 
             /// This runtime's host wiring, generic over the bundle carrying
-            /// its hosts' contexts: the compiled-in bundle under `main` and
-            /// `run`, any other under `run_with`.
+            /// its hosts' contexts.
+            ///
+            /// `main` and `run` drive it over the compiled-in bundle. A test
+            /// drives it over its own through
+            /// `omnia_test::host::Deployment::run_with`.
             pub struct Hooks;
 
             impl<B> omnia::Wiring<B> for Hooks
@@ -62,9 +60,10 @@ pub fn expand(config: &Config) -> TokenStream {
                 }
             }
 
-            /// The deployment compiled in here (`manifest:` or the inline
-            /// manifest keys; empty when neither is declared), for an
-            /// embedder to overlay before `run_with`.
+            /// The deployment compiled in here, for a test to overlay.
+            ///
+            /// It is the `manifest:` file or the inline manifest keys, and an
+            /// empty manifest when neither is declared.
             pub fn manifest() -> omnia::ManifestSource {
                 #manifest
             }
@@ -85,22 +84,9 @@ pub fn expand(config: &Config) -> TokenStream {
                 let deployment = builder.mode(#mode).build::<#backends_ty>().await?;
                 omnia::run::<#backends_ty, Hooks>(deployment).await
             }
-
-            /// Run one deployment through this runtime's hosts over a bundle
-            /// already in hand — nothing connects.
-            pub async fn run_with<B>(
-                builder: omnia::DeploymentBuilder, backends: B,
-            ) -> Result<omnia::ExitStatus>
-            where
-                B: omnia::Backends,
-                Hooks: omnia::Wiring<B>,
-            {
-                let deployment = builder.mode(#mode).build::<B>().await?;
-                omnia::run_with::<B, Hooks>(deployment, backends).await
-            }
         }
 
         #[allow(unused_imports, reason = "a nested-module invocation uses only some re-exports")]
-        pub use runtime::{Hooks, main, manifest, run, run_with};
+        pub use runtime::{Hooks, main, manifest, run};
     }
 }

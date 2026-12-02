@@ -99,8 +99,8 @@ pub struct ServerOptions {
 impl ServerOptions {
     /// Checks that the HTTP trigger can serve under these options.
     ///
-    /// [`load_env`](Self::load_env), [`with_env`](Self::with_env), and
-    /// [`load_from`](Self::load_from) run it on what they load, and
+    /// [`load_env`](Self::load_env) and [`load_from`](Self::load_from) run
+    /// it on what they load, and
     /// [`HttpHandler::with_options`] runs it on the options it is given.
     ///
     /// # Errors
