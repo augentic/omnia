@@ -181,15 +181,14 @@ impl Manifest {
     }
 
     /// Validate manifest-level invariants surfaced before the registry is
-    /// built. An `allow_empty` (dynamic) deployment may define no `[[guest]]`
-    /// entry; `features` is what the manifest may declare.
+    /// built. `features` is what the manifest may declare.
     ///
     /// # Errors
     ///
     /// Returns an error if:
     ///
     /// - a `[[guest]]` entry names no guest or repeats a name, or no entry
-    ///   exists when `allow_empty` is false;
+    ///   exists;
     /// - more than one entry is the command guest;
     /// - an `[env] inherit` entry is not a variable name or a prefix of one
     ///   that ends in `*`;
@@ -199,7 +198,7 @@ impl Manifest {
     /// - the transport is not in-process;
     /// - the manifest declares `[plugins]` or a package source that
     ///   `features` lacks the `loader` to serve.
-    pub fn validate(&self, allow_empty: bool, features: Features) -> Result<()> {
+    pub fn validate(&self, features: Features) -> Result<()> {
         let mut names = BTreeSet::new();
         for entry in &self.guests {
             if entry.name.is_empty() {
@@ -213,7 +212,7 @@ impl Manifest {
                 bail!("duplicate [[guest]] name `{}`: guest names must be unique", entry.name);
             }
         }
-        if !allow_empty && self.guests.is_empty() {
+        if self.guests.is_empty() {
             bail!("manifest defines no [[guest]] entry");
         }
         let marked: Vec<&str> =
@@ -737,12 +736,12 @@ mod tests {
             .guest(GuestEntry::new("a", "./a.wasm"))
             .registries("default_registry = \"ghcr.io\"\n");
         let error = manifest
-            .validate(false, Features { loader: false })
+            .validate(Features { loader: false })
             .expect_err("a plugins table needs the loader feature");
         assert!(error.to_string().contains("without the `loader` feature"), "{error}");
 
         let manifest = Manifest::new().guest(GuestEntry::new("a", "./a.wasm")).store("store");
-        manifest.validate(false, Features { loader: false }).expect_err("a store needs it too");
+        manifest.validate(Features { loader: false }).expect_err("a store needs it too");
     }
 
     // A package source is fetched through the guest loader's registry
@@ -752,9 +751,9 @@ mod tests {
         let manifest = Manifest::new()
             .guest(GuestEntry::new("app", "./app.wasm"))
             .guest(GuestEntry::package("acme:tool@1.0.0"));
-        manifest.validate(false, Features { loader: true }).expect("a package validates");
+        manifest.validate(Features { loader: true }).expect("a package validates");
         let error = manifest
-            .validate(false, Features { loader: false })
+            .validate(Features { loader: false })
             .expect_err("a package needs the loader feature");
         assert!(error.to_string().contains("without the `loader` feature"), "{error}");
         assert!(error.to_string().contains("acme:tool"), "{error}");
@@ -768,7 +767,7 @@ mod tests {
         )
         .expect("the table parses");
         assert_eq!(manifest.env.inherit, ["ORDERS_*", "HOME", "*"]);
-        manifest.validate(false, Features { loader: false }).expect("every entry is a pattern");
+        manifest.validate(Features { loader: false }).expect("every entry is a pattern");
 
         let unknown = toml::from_str::<Manifest>("[env]\npass = [\"HOME\"]\n");
         assert!(unknown.is_err(), "an unknown key is refused");
@@ -776,7 +775,7 @@ mod tests {
         let error = Manifest::new()
             .guest(GuestEntry::new("app", "./app.wasm"))
             .inherit(["ORDERS-URL"])
-            .validate(false, Features { loader: false })
+            .validate(Features { loader: false })
             .expect_err("not a variable pattern");
         assert!(error.to_string().contains("`[env] inherit` entry `ORDERS-URL`"), "{error}");
     }
@@ -834,7 +833,7 @@ mod tests {
             manifest.plugins.as_ref().map(|plugins| &plugins.grants),
             Some(&Grants::none().mounts(["data"]).interfaces(["wasi:*"]))
         );
-        manifest.validate(false, Features { loader: true }).expect("the grants are valid");
+        manifest.validate(Features { loader: true }).expect("the grants are valid");
 
         let error = toml::from_str::<Manifest>(
             "[[guest]]\nname = \"app\"\nsource.path = \"app.wasm\"\n\n[guest.grants]\nnetwork = \
@@ -860,7 +859,7 @@ mod tests {
             let error = Manifest::new()
                 .guest(GuestEntry::new("app", "./app.wasm").grants(grants))
                 .inherit(["ORDERS_*"])
-                .validate(false, Features { loader: false })
+                .validate(Features { loader: false })
                 .expect_err("the guest's grants are invalid");
             assert!(format!("{error:#}").contains("guest `app` has invalid grants"), "{error:#}");
             assert!(format!("{error:#}").contains(needle), "{error:#}");
@@ -869,7 +868,7 @@ mod tests {
         let error = Manifest::new()
             .guest(GuestEntry::new("app", "./app.wasm"))
             .plugin_grants(Grants::none().mounts(["data"]))
-            .validate(false, Features { loader: true })
+            .validate(Features { loader: true })
             .expect_err("the loaded guests' grants are invalid");
         assert!(format!("{error:#}").contains("`[plugins.grants]` is invalid"), "{error:#}");
         assert!(format!("{error:#}").contains("`mounts` entry `data` names no mount"), "{error:#}");

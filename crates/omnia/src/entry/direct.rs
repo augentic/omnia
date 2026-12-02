@@ -96,9 +96,6 @@ impl MainOptions {
 /// Plan a direct command: argv belongs to the command guest verbatim, and the
 /// compiled-in manifest is the sole source.
 ///
-/// The plan always carries that manifest, so the builder never falls through
-/// to its own `OMNIA_MANIFEST` lookup.
-///
 /// The host reads the verbosity flags (`-v`, `-q`, and their long forms) out
 /// of argv to select the run's levels, but removes nothing: the guest
 /// declares the same flags in its own grammar, so its help lists them and

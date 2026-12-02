@@ -40,9 +40,9 @@ It's probably running fine — servers are quiet by default. Run with `-v` and l
 
 ### `no guest specified: pass a <wasm> path, or --manifest <omnia.toml>`
 
-The `run` subcommand needs either a positional `.wasm`/`.bin` path or a manifest via `--manifest`/`OMNIA_MANIFEST`. Also check argument order: flags for the *host* go before `--`, guest argv after it.
+The `run` subcommand needs either a positional `.wasm`/`.bin` path or a manifest via `--manifest`/`OMNIA_MANIFEST`. Also check argument order: flags for the _host_ go before `--`, guest argv after it.
 
-The embedder-path variant — `no deployment manifest supplied and OMNIA_MANIFEST is unset` — means a `DeploymentBuilder` was built without `.manifest(...)` and no `OMNIA_MANIFEST` fallback was available.
+The embedder-path variant, `no deployment manifest supplied`, means a `DeploymentBuilder` was built without `.manifest(...)`. The builder reads no `OMNIA_MANIFEST`. Load the file with `Manifest::load(path)?` and pass it.
 
 ### `a server runs no command, so it takes no arguments: ... given`
 
@@ -155,7 +155,7 @@ Whatever would have failed at boot for a compiled-in guest fails at first use fo
 
 ### The manifest loads but paths don't resolve
 
-Manifest-relative resolution: `source.path` and `[[mount]] path` in a manifest *file* resolve against the **manifest's directory**, not the working directory. CLI `--mount` paths and relative paths in a programmatically built `Manifest` resolve against the working directory. Mixing the two is the usual cause of "file not found" after a `cd`.
+Manifest-relative resolution: `source.path` and `[[mount]] path` in a manifest _file_ resolve against the **manifest's directory**, not the working directory. CLI `--mount` paths and relative paths in a programmatically built `Manifest` resolve against the working directory. Mixing the two is the usual cause of "file not found" after a `cd`.
 
 ## Running guests
 
@@ -261,7 +261,7 @@ A `runtime!` binary with `mode: command` and a compiled-in deployment is a [dire
 
 ### A direct-command binary logs nothing (or too much)
 
-One filter governs the host console and every guest: its bare level is a `-v`/`-q` flag in argv, else `RUST_LOG`'s, else the command-mode default `info`, and `RUST_LOG`'s targeted directives (`my_sdk=debug`, `tower=off`) apply on top whichever decided the level (see [Verbosity flags](reference/configuration.md#verbosity-flags)). On the console alone, the runtime's own crates (`omnia`, `omnia_core`, `omnia_link`, `omnia_plugin`) sit one rung below the command's level — a server's ladder, in either mode — so `-v` is where the runtime's `guest loaded` and `wasi:cli/run exited` lines appear and `-vv` where its `debug` does; `RUST_LOG=omnia_core=debug` names one directly under any flag. Argv still reaches the command guest verbatim, so one whose grammar does not flatten `omnia_sdk::command::Verbosity` rejects `-v` as an unknown flag *after* the host has applied the level — declare the flags. A bare run that logs too much has a process `RUST_LOG=debug` (or similar) set: `-q` steps the bare level down and keeps the variable's targets, as does any flag; a run that is still loud under `-q` has a *targeted* directive in `RUST_LOG` doing the talking, which no flag touches. Guest tracing is the guest's own subscriber reading the `RUST_LOG` its WASI environment carries — the decided filter — and nothing in the guest changes it at run time.
+One filter governs the host console and every guest: its bare level is a `-v`/`-q` flag in argv, else `RUST_LOG`'s, else the command-mode default `info`, and `RUST_LOG`'s targeted directives (`my_sdk=debug`, `tower=off`) apply on top whichever decided the level (see [Verbosity flags](reference/configuration.md#verbosity-flags)). On the console alone, the runtime's own crates (`omnia`, `omnia_core`, `omnia_link`, `omnia_plugin`) sit one rung below the command's level — a server's ladder, in either mode — so `-v` is where the runtime's `guest loaded` and `wasi:cli/run exited` lines appear and `-vv` where its `debug` does; `RUST_LOG=omnia_core=debug` names one directly under any flag. Argv still reaches the command guest verbatim, so one whose grammar does not flatten `omnia_sdk::command::Verbosity` rejects `-v` as an unknown flag _after_ the host has applied the level — declare the flags. A bare run that logs too much has a process `RUST_LOG=debug` (or similar) set: `-q` steps the bare level down and keeps the variable's targets, as does any flag; a run that is still loud under `-q` has a _targeted_ directive in `RUST_LOG` doing the talking, which no flag touches. Guest tracing is the guest's own subscriber reading the `RUST_LOG` its WASI environment carries — the decided filter — and nothing in the guest changes it at run time.
 
 ## Model completions
 
@@ -279,7 +279,7 @@ The completion is `denied`: its worker `egress` names a host the guest's `hosts`
 
 ### `no local tree on this node` (cursor backend)
 
-The cursor backend requires a workspace: the host must mount a directory (`[[mount]]`/`--mount`) *and* the guest must lend it via `grants.workspace`. Absent either half, the spawn is refused.
+The cursor backend requires a workspace: the host must mount a directory (`[[mount]]`/`--mount`) _and_ the guest must lend it via `grants.workspace`. Absent either half, the spawn is refused.
 
 ## Compile / AOT
 
