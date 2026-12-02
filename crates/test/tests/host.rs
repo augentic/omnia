@@ -3,6 +3,7 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
+use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
@@ -228,6 +229,46 @@ async fn exhausted_script() {
         .await
         .expect("deployment runs");
     assert_eq!(status, ExitStatus::SUCCESS);
+}
+
+#[test]
+fn unconsumed_script() {
+    // unconsumed turns fail the assertion, and the drop check then stays silent
+    let model = ScriptedModel::answering(["first", "second"]);
+    let asserted = catch_unwind(AssertUnwindSafe(|| model.assert_exhausted()));
+    let text = panic_text(&*asserted.expect_err("unconsumed turns fail assert_exhausted()"));
+    assert!(text.contains("2 unconsumed turn(s)"), "{text}");
+    drop(model);
+
+    // the last handle dropping with a turn left panics
+    let dropped = catch_unwind(|| {
+        let _model = ScriptedModel::answering(["first"]);
+    });
+    let text = panic_text(&*dropped.expect_err("the drop check fails the test"));
+    assert!(text.contains("dropped with 1 unconsumed turn(s)"), "{text}");
+
+    // a panic already unwinding is not masked
+    let unwinding = catch_unwind(|| {
+        let _model = ScriptedModel::answering(["first"]);
+        panic!("the real failure");
+    });
+    assert_eq!(panic_text(&*unwinding.expect_err("the scenario panics")), "the real failure");
+}
+
+#[test]
+fn calling_past_script() {
+    let result =
+        catch_unwind(|| ScriptedModel::answering(["first"]).calling(3, [("lookup", "{}")]));
+    let text = panic_text(&*result.expect_err("no turn is scripted at index 3"));
+    assert!(text.contains("no scripted turn at index 3"), "{text}");
+}
+
+fn panic_text(payload: &(dyn Any + Send)) -> String {
+    payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| payload.downcast_ref::<&str>().map(|text| (*text).to_owned()))
+        .unwrap_or_default()
 }
 
 #[tokio::test]

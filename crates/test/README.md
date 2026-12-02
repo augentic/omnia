@@ -34,13 +34,6 @@ take `contract` on their `wasm32` dependency line instead. Without
 
 ## Reviewing the crate
 
-`mise run ci` checks the shapes a consumer sees, not just `--all-features`:
-
-```sh
-mise run lint          # clippy --all-features then cargo hack clippy --each-feature, natively and for wasm32-wasip3
-mise run test          # cargo nextest run --workspace --all-features
-```
-
 The `build` feature must stay `std`-only so a consumer's `build.rs` does not
 pull the runtime into its build-dependency graph.
 `cargo tree -p omnia-test --no-default-features --features build -e normal`

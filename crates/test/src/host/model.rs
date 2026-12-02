@@ -1,5 +1,7 @@
 //! A FIFO-scripted `ModelClient` recording every request.
 
+mod script;
+
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -11,47 +13,24 @@ use omnia_wasi_model::{
     ToolHost, WorkerGrant,
 };
 
-use crate::{Exchange, Script, Seen, SeenFormat, SeenWorker};
+use self::script::Script;
+use crate::{Exchange, Seen, SeenFormat, SeenWorker};
 
-/// One step a scripted turn drives through the session before answering.
+// one step a scripted turn drives through the session before answering
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Step {
-    /// A declared function tool, answered by the guest's handler.
-    Tool {
-        /// The declared tool name.
-        name: String,
-        /// JSON arguments.
-        arguments: String,
-    },
-    /// The host-injected `read` over the lent workspace.
-    Read {
-        /// Workspace-relative path.
-        path: String,
-    },
-    /// The host-injected `write` over the lent workspace.
-    Write {
-        /// Workspace-relative path.
-        path: String,
-        /// The bytes written.
-        bytes: Vec<u8>,
-    },
-    /// The host-injected `list` over the lent workspace.
-    List {
-        /// Workspace-relative directory path (empty for the root).
-        path: String,
-    },
+enum Step {
+    Tool { name: String, arguments: String },
+    Read { path: String },
+    Write { path: String, bytes: Vec<u8> },
+    // an empty path lists the root
+    List { path: String },
 }
 
-/// One scripted completion: the steps the backend drives through the
-/// session, then the answer.
 #[derive(Clone, Debug)]
-pub struct Completion {
-    /// Tool calls and workspace operations driven, in order, before the
-    /// answer returns.
-    pub steps: Vec<Step>,
-    /// The answer, offered to the guest's `check` first when the request
-    /// asks for one.
-    pub answer: Answer,
+struct Completion {
+    steps: Vec<Step>,
+    // offered to the guest's `check` first when the request asks for one
+    answer: Answer,
 }
 
 impl Completion {
@@ -65,12 +44,11 @@ impl Completion {
 
 /// A FIFO model backend recording every request and session exchange.
 ///
-/// The host-side counterpart of the guest `ScriptedModel` double: answers are
-/// strings (or full [`Answer`]s) the `omnia:model` host hands to the guest
-/// unvalidated, and a turn may drive declared tools and the host-injected
-/// workspace tools through the session before answering. A request with
-/// `check` set plays the backend's loop: each scripted turn is one
-/// candidate offered to the guest's `check` and recorded; a rejection
+/// Answers are strings (or full [`Answer`]s) the `omnia:model` host hands to
+/// the guest unvalidated, and a turn may drive declared tools and the
+/// host-injected workspace tools through the session before answering. A
+/// request with `check` set plays the backend's loop: each scripted turn is
+/// one candidate offered to the guest's `check` and recorded; a rejection
 /// advances to the next turn, and a script exhausted on a rejection is
 /// `exhausted`, its detail the correction. A hard session failure —
 /// undeclared tool, exhausted budget, closed results stream, a workspace op

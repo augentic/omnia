@@ -40,21 +40,8 @@ pub const STATE_BUCKET: &str = "default";
 /// provider in the environment.
 ///
 /// The bundle is deterministic: [`defaults`](Self::defaults) reads no
-/// environment variable and opens no socket. Config answers from the map
-/// seeded by [`config`](Self::config) alone, the websocket backend serves no
-/// listener, and the HTTP client, keyvalue buckets, docstore collections,
-/// `SQLite` databases, identities, vault lockers, and echo models are built
-/// from fixed options rather than `HTTP_CONNECT_TIMEOUT` /
-/// `KEYVALUE_BUCKETS` / `DOCSTORE_COLLECTIONS` / `SQL_DATABASES` /
-/// `IDENTITY_NAMES` / `VAULT_LOCKERS` / `MODEL_NAMES`. The keyvalue backend
-/// declares [`STATE_BUCKET`] alone, the docstore backend the `default`
-/// collection alone, the `SQLite` backend a private `default` database
-/// alone, the identity stub the `default` identity alone, the vault backend
-/// the `default` locker alone, and the echo model backend the `default`
-/// model alone. A scenario that opens another name sets its own backend
-/// with [`keyvalue`](Self::keyvalue), [`docstore`](Self::docstore),
-/// [`sql`](Self::sql), [`identity`](Self::identity),
-/// [`vault`](Self::vault), or [`model`](Self::model).
+/// environment variable and opens no socket, and each named backend serves
+/// the `default` name alone, as [`STATE_BUCKET`] is for keyvalue.
 ///
 /// One type parameter per swappable host, each defaulting to the in-memory
 /// backend, so `Backends` with no arguments is the all-default bundle and a
@@ -221,15 +208,15 @@ impl<M, K, B, D, S, V, G, I, O, C, H, W> Backends<M, K, B, D, S, V, G, I, O, C, 
     }
 }
 
-/// One `Provides` impl per host, each yielding the named field's borrow.
-///
-/// Every impl carries the full set of bounds over the slots that have a
-/// default, so that a bundle holding a non-backend in one of them fails to
-/// link at all, rather than for the one host that reaches the slot. The
-/// `vcs` slot stays unbounded here: it holds [`NoVcs`] by default, and only
-/// the `WasiVcs` impl below asks it for a backend.
+// One `Provides` impl per host, each yielding the named field's borrow.
+//
+// Every impl carries the full set of bounds over the slots that have a
+// default, so that a bundle holding a non-backend in one of them fails to
+// link at all, rather than for the one host that reaches the slot. The `vcs`
+// slot holds `NoVcs` by default, so only the `WasiVcs` row asks it for a
+// backend.
 macro_rules! provides {
-    ($($host:ty => $field:ident),* $(,)?) => {
+    ($($host:ty => $field:ident $(where C: $vcs:path)?),* $(,)?) => {
         $(
             impl<M, K, B, D, S, V, G, I, O, C, H, W> Provides<$host>
                 for Backends<M, K, B, D, S, V, G, I, O, C, H, W>
@@ -243,7 +230,7 @@ macro_rules! provides {
                 G: MessagingClient + Clone,
                 I: IdentityClient + Clone,
                 O: OtelClient + Clone,
-                C: Clone + Send + Sync + 'static,
+                C: Clone + Send + Sync + 'static $(+ $vcs)?,
                 H: HttpBorrow + Clone + Sync + 'static,
                 W: WebSocketClient + Clone,
             {
@@ -267,28 +254,8 @@ provides! {
     WasiOtel => otel,
     WasiSql => sql,
     WasiVault => vault,
+    WasiVcs => vcs where C: VcsClient,
     WasiWebSocket => websocket,
-}
-
-impl<M, K, B, D, S, V, G, I, O, C, H, W> Provides<WasiVcs>
-    for Backends<M, K, B, D, S, V, G, I, O, C, H, W>
-where
-    M: ModelClient + Clone,
-    K: KeyValueClient + Clone,
-    B: BlobStoreClient + Clone,
-    D: DocStoreClient + Clone,
-    S: SqlClient + Clone,
-    V: VaultClient + Clone,
-    G: MessagingClient + Clone,
-    I: IdentityClient + Clone,
-    O: OtelClient + Clone,
-    C: VcsClient + Clone,
-    H: HttpBorrow + Clone + Sync + 'static,
-    W: WebSocketClient + Clone,
-{
-    fn borrow(&mut self) -> <WasiVcs as HostCtx>::Borrow<'_> {
-        &mut self.vcs
-    }
 }
 
 /// The empty `omnia:vcs` slot: no backend, so no deployment links `WasiVcs`

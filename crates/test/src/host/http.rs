@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::future::Future;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use http::{HeaderMap, Method, Request, Response, StatusCode, Uri};
@@ -12,6 +12,8 @@ use omnia::wasmtime::component::ResourceTable;
 use omnia_wasi_http::{
     ErrorCode, HttpBorrow, RequestOptions, WasiBody, WasiHttpCtx, WasiHttpCtxView, WasiHttpHooks,
 };
+
+use super::lock;
 
 /// One request a guest sent, with its body.
 #[derive(Clone, Debug)]
@@ -72,14 +74,14 @@ impl MatchedHttp {
     /// Every request sent, in the order the host received them.
     #[must_use]
     pub fn requests(&self) -> Vec<Recorded> {
-        self.hooks.inner.requests.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        lock(&self.hooks.inner.requests).clone()
     }
 
     fn route(
         self, method: Method, url: String, body: Option<BodyPredicate>, response: Response<Bytes>,
     ) -> Self {
         let (parts, payload) = response.into_parts();
-        self.hooks.inner.routes.lock().unwrap_or_else(PoisonError::into_inner).push(Route {
+        lock(&self.hooks.inner.routes).push(Route {
             method,
             url,
             body,
@@ -146,7 +148,7 @@ impl WasiHttpHooks for Hooks {
             };
             let response = inner.answer(&recorded);
             let unmatched = format!("no route matches {} {}", recorded.method, recorded.uri);
-            inner.requests.lock().unwrap_or_else(PoisonError::into_inner).push(recorded);
+            lock(&inner.requests).push(recorded);
 
             let response = response.ok_or(ErrorCode::InternalError(Some(unmatched)))?;
             let response =
@@ -164,7 +166,7 @@ struct Inner {
 
 impl Inner {
     fn answer(&self, recorded: &Recorded) -> Option<Response<Bytes>> {
-        let routes = self.routes.lock().unwrap_or_else(PoisonError::into_inner);
+        let routes = lock(&self.routes);
         routes.iter().find(|route| route.matches(recorded)).map(Route::response)
     }
 }

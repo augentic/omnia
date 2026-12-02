@@ -18,15 +18,13 @@ pub struct Program {
     /// The generated `pub const` name: the uppercased `name` for an example,
     /// `<GROUP>_<NAME>` for a package.
     pub constant: String,
-    /// The `foreach_<group>!` macro this program belongs to.
-    pub group: String,
-    /// An example's source path relative to the package manifest, or a
-    /// package's name as the nested build is told it.
-    pub source: String,
-    /// Whether the program is an `[[example]]` target — its artifact
-    /// uplifted under `debug/examples/` — rather than a `cdylib` package in
-    /// the profile directory itself.
-    pub example: bool,
+    pub(crate) group: String,
+    // An example's source path relative to the package manifest, or a
+    // package's name as the nested build is told it.
+    pub(crate) source: String,
+    // An `[[example]]` target's artifact is uplifted under `debug/examples/`,
+    // a `cdylib` package's sits in the profile directory itself.
+    pub(crate) example: bool,
 }
 
 /// A nested `wasm32-wasip3` build of guest programs, configured from a
@@ -37,7 +35,6 @@ pub struct Components {
     package: Option<String>,
     features: Vec<String>,
     sources: Vec<Source>,
-    extras: Vec<String>,
     sync: Option<PathBuf>,
     tracked: Vec<PathBuf>,
 }
@@ -52,7 +49,6 @@ impl Components {
             package: None,
             features: Vec::new(),
             sources: Vec::new(),
-            extras: Vec::new(),
             sync: None,
             tracked: Vec::new(),
         }
@@ -111,28 +107,6 @@ impl Components {
         self
     }
 
-    /// Discovers packages as every `<dir>/<name>/Cargo.toml` (relative to
-    /// the workspace root); an entry under `dir` that is not a crate
-    /// directory is a layout error. Otherwise as [`packages`](Self::packages).
-    #[must_use]
-    pub fn scan_packages(mut self, dir: impl AsRef<Path>) -> Self {
-        self.sources.push(Source::ScanPackages {
-            dir: dir.as_ref().to_path_buf(),
-            group: DEFAULT_GROUP.to_owned(),
-        });
-        self
-    }
-
-    /// One more workspace `cdylib` package built alongside the programs and
-    /// given a path constant (its uppercased crate name) but no
-    /// `foreach_<group>!` arm — a driver guest the suite runs against every
-    /// program rather than a fixture under test.
-    #[must_use]
-    pub fn extra_package(mut self, name: impl Into<String>) -> Self {
-        self.extras.push(name.into());
-        self
-    }
-
     /// Rewrites the `[[example]]` stanzas after [`EXAMPLES_MARKER`] in
     /// `manifest` (relative to the workspace root) to match the programs, so
     /// adding a source file is enough.
@@ -143,9 +117,8 @@ impl Components {
     }
 
     /// Names the group of the source added just before it — an
-    /// [`examples`](Self::examples), [`packages`](Self::packages), or
-    /// [`scan_packages`](Self::scan_packages) call; a scanned tree takes its
-    /// groups from its directories.
+    /// [`examples`](Self::examples) or [`packages`](Self::packages) call; a
+    /// scanned tree takes its groups from its directories.
     ///
     /// # Panics
     ///
@@ -168,11 +141,9 @@ impl Components {
     #[must_use]
     pub fn group(mut self, name: impl Into<String>) -> Self {
         match self.sources.last_mut() {
-            Some(
-                Source::Examples { group, .. }
-                | Source::Packages { group, .. }
-                | Source::ScanPackages { group, .. },
-            ) => *group = name.into(),
+            Some(Source::Examples { group, .. } | Source::Packages { group, .. }) => {
+                *group = name.into();
+            }
             Some(Source::Scan(_)) => {
                 panic!("a scanned tree is grouped by its directories; `group` cannot rename it")
             }
@@ -211,7 +182,6 @@ impl Components {
             return Built {
                 header,
                 programs: Vec::new(),
-                extras: Vec::new(),
                 artifacts_dir: PathBuf::new(),
             };
         }
@@ -251,7 +221,6 @@ impl Components {
         let built = Built {
             header,
             programs,
-            extras: self.extras.iter().map(|package| extra_program(package)).collect(),
             artifacts_dir: target_dir.join(WASM_TARGET).join("debug"),
         };
         built.register_inputs();
@@ -284,11 +253,6 @@ impl Components {
                     scan(&dir)
                 }
                 Source::Packages { names, group } => package_programs(group, names.clone()),
-                Source::ScanPackages { dir, group } => {
-                    let dir = root.join(dir);
-                    rerun_if_changed(&dir);
-                    package_programs(group, scan_packages(&dir))
-                }
             })
             .collect()
     }
@@ -302,7 +266,7 @@ impl Components {
                     names.iter().flat_map(|name| ["--example", name.as_str()]).collect()
                 }
                 Source::Scan(_) => vec!["--examples"],
-                Source::Packages { .. } | Source::ScanPackages { .. } => continue,
+                Source::Packages { .. } => continue,
             };
             let mut command = env::nested_build(root, target_dir);
             if let Some(package) = &self.package {
@@ -319,7 +283,6 @@ impl Components {
             .iter()
             .filter(|program| !program.example)
             .map(|program| program.source.as_str())
-            .chain(self.extras.iter().map(String::as_str))
             .collect();
         if !packages.is_empty() {
             let mut command = env::nested_build(root, target_dir);
@@ -344,7 +307,6 @@ enum Source {
     Examples { names: Vec<String>, group: String },
     Scan(PathBuf),
     Packages { names: Vec<String>, group: String },
-    ScanPackages { dir: PathBuf, group: String },
 }
 
 impl Source {
@@ -373,18 +335,6 @@ fn sync(manifest: &Path, programs: &[Program]) {
     if current != next {
         fs::write(manifest, next)
             .unwrap_or_else(|err| panic!("writing {}: {err}", manifest.display()));
-    }
-}
-
-// ungrouped: a constant, no macro arm
-fn extra_program(package: &str) -> Program {
-    let name = package.replace('-', "_");
-    Program {
-        constant: name.to_uppercase(),
-        name,
-        group: String::new(),
-        source: package.to_owned(),
-        example: false,
     }
 }
 
@@ -480,31 +430,12 @@ fn package_programs(group: &str, packages: Vec<String>) -> Vec<Program> {
     programs
 }
 
-// discovers `<dir>/<name>/Cargo.toml`; anything else under `dir` is a layout error
-fn scan_packages(dir: &Path) -> Vec<String> {
-    let mut packages = Vec::new();
-    for entry in read_dir(dir) {
-        let path = entry.path();
-        assert!(
-            path.join("Cargo.toml").is_file(),
-            "`{}` is not a crate directory (`{}` holds crate directories only)",
-            path.display(),
-            dir.display()
-        );
-        packages.push(entry.file_name().into_string().expect("UTF-8 crate directory"));
-    }
-    assert!(!packages.is_empty(), "no crate directories under {}", dir.display());
-    packages
-}
-
 /// The outcome of [`Components::build`]: the programs and where their
 /// artifacts landed.
 #[derive(Clone, Debug)]
 pub struct Built {
     header: String,
     programs: Vec<Program>,
-    // `extra_package` components: a constant each, no group.
-    extras: Vec<Program>,
     // The profile directory; examples are uplifted one level below it.
     artifacts_dir: PathBuf,
 }
@@ -515,13 +446,6 @@ impl Built {
     #[must_use]
     pub fn programs(&self) -> &[Program] {
         &self.programs
-    }
-
-    /// The extra packages built beside the programs (see
-    /// [`Components::extra_package`]); empty under a `wasm32` outer target.
-    #[must_use]
-    pub fn extras(&self) -> &[Program] {
-        &self.extras
     }
 
     /// The compiled component for `program`.
@@ -537,7 +461,7 @@ impl Built {
 
     fn register_inputs(&self) {
         let mut seen = BTreeSet::new();
-        for program in self.programs.iter().chain(&self.extras) {
+        for program in &self.programs {
             let artifact = self.artifact(program);
             assert!(
                 artifact.exists(),
@@ -564,7 +488,7 @@ impl Built {
     }
 
     /// Writes `gen.rs` (or another `file` name) under `OUT_DIR`: one
-    /// `pub const <NAME>: &str` per program and extra package, and one
+    /// `pub const <NAME>: &str` per program, and one
     /// `foreach_<group>!` per group, for the consumer to `include!`.
     ///
     /// # Panics
@@ -575,7 +499,6 @@ impl Built {
         let artifacts: Vec<_> = self
             .programs
             .iter()
-            .chain(&self.extras)
             .map(|program| {
                 let path = self.artifact(program);
                 let path = path.to_str().expect("artifact path is UTF-8").to_owned();

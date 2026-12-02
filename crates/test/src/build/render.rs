@@ -5,15 +5,11 @@ use std::fmt::Write as _;
 
 use super::Program;
 
-/// One built component: the program plus its artifact path.
 pub struct Artifact<'a> {
     pub program: &'a Program,
     pub path: String,
 }
 
-/// Renders `gen.rs`: one `pub const <CONSTANT>: &str` per artifact, then one
-/// `foreach_<group>!` completeness macro per group (an ungrouped artifact —
-/// an extra package — gets a constant and no arm).
 pub fn render_gen(header: &str, artifacts: &[Artifact<'_>]) -> String {
     let mut generated = String::from(header);
     let mut groups: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
@@ -25,9 +21,7 @@ pub fn render_gen(header: &str, artifacts: &[Artifact<'_>]) -> String {
             artifact.program.constant, artifact.path
         )
         .expect("writing to a String");
-        if !artifact.program.group.is_empty() {
-            groups.entry(&artifact.program.group).or_default().push(name);
-        }
+        groups.entry(&artifact.program.group).or_default().push(name);
     }
 
     for (group, names) in groups {
@@ -48,8 +42,7 @@ pub fn render_gen(header: &str, artifacts: &[Artifact<'_>]) -> String {
     generated
 }
 
-/// Renders the manifest with everything after `marker` replaced by one
-/// `[[example]]` stanza per program; `None` when the manifest lacks the marker.
+// `None` when the manifest lacks the marker
 pub fn refresh_examples(current: &str, marker: &str, programs: &[Program]) -> Option<String> {
     let (header, _) = current.split_once(marker)?;
     let mut next = String::from(header);
@@ -65,7 +58,6 @@ pub fn refresh_examples(current: &str, marker: &str, programs: &[Program]) -> Op
     Some(next)
 }
 
-/// The prerequisite paths in a cargo dep-info file, unescaping `\ `.
 pub fn dep_info_paths(contents: &str) -> Vec<String> {
     let mut paths = Vec::new();
     for line in contents.lines() {
@@ -100,8 +92,6 @@ mod tests {
         }
     }
 
-    // A package constant carries its group; an ungrouped extra has a
-    // constant and no `foreach_` arm.
     #[test]
     fn gen_package_constants() {
         let intent = Program {
@@ -111,29 +101,14 @@ mod tests {
             source: "intent".into(),
             example: false,
         };
-        let caller = Program {
-            name: "caller".into(),
-            constant: "CALLER".into(),
-            group: String::new(),
-            source: "caller".into(),
-            example: false,
-        };
-        let artifacts = [
-            Artifact {
-                program: &intent,
-                path: "/out/intent.wasm".into(),
-            },
-            Artifact {
-                program: &caller,
-                path: "/out/caller.wasm".into(),
-            },
-        ];
+        let artifacts = [Artifact {
+            program: &intent,
+            path: "/out/intent.wasm".into(),
+        }];
         let rendered = render_gen("", &artifacts);
         assert!(rendered.contains("pub const SOURCE_INTENT: &str = \"/out/intent.wasm\";"));
-        assert!(rendered.contains("pub const CALLER: &str = \"/out/caller.wasm\";"));
         assert!(rendered.contains("macro_rules! foreach_source"));
         assert!(rendered.contains("use self::intent as _;"));
-        assert!(!rendered.contains("use self::caller as _;"));
         assert_eq!(rendered.matches("macro_rules!").count(), 1);
     }
 

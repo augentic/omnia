@@ -117,9 +117,6 @@ harness = false
 required-features = ["host"]
 
 [[test]]
-name = "script"
-
-[[test]]
 name = "host"
 required-features = ["host"]
 
