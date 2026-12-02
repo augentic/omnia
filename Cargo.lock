@@ -2258,13 +2258,13 @@ dependencies = [
  "omnia-compile",
  "omnia-core",
  "omnia-host-macros",
- "omnia-link",
  "omnia-plugin",
  "serde",
  "test-programs",
  "tokio",
  "toml",
  "tracing",
+ "tracing-subscriber",
  "wasmtime",
 ]
 
@@ -2322,16 +2322,6 @@ dependencies = [
  "quote",
  "syn 3.0.10",
  "trybuild",
-]
-
-[[package]]
-name = "omnia-link"
-version = "0.39.0"
-dependencies = [
- "anyhow",
- "omnia-core",
- "tracing",
- "wasmtime",
 ]
 
 [[package]]

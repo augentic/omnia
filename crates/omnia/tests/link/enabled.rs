@@ -5,50 +5,26 @@
 //! suite proves the shared linker unions per-guest imports at function
 //! granularity — at bootstrap and for late registration.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
 use omnia::wasmtime::Enabled;
 use omnia::wasmtime::component::Val;
 use omnia::{
-    ChainCtx, ChainPolicy, CompileOptions, DeploymentBuilder, Digest, ErrorKind, Grants,
-    GuestEntry, GuestId, Manifest, Mode, Runtime, RuntimeOptions, Transport, TransportKind,
-    Verified,
+    ChainCtx, ChainPolicy, CompileOptions, Digest, ErrorKind, Grants, GuestEntry, GuestId,
+    Manifest, Mode, Runtime, RuntimeOptions, Transport, TransportKind, Verified,
 };
+use tracing_subscriber::layer::{Context, SubscriberExt as _};
+use tracing_subscriber::{EnvFilter, Layer, Registry};
+
+use super::{assemble, boot, boot_with};
 
 // Every guest program in `crates/test-programs` must have a matching test
 // here; a new program without one fails to compile.
 test_programs::foreach_link!();
-
-// each guest is read into bytes so it loads at boot, as a `runtime!`'s
-// embedded guests do; the link seam is read off the components
-async fn boot(guests: &[(&str, &str)]) -> Result<Runtime<()>> {
-    boot_with(guests, |builder| builder).await
-}
-
-async fn boot_with(
-    guests: &[(&str, &str)], configure: impl FnOnce(DeploymentBuilder) -> DeploymentBuilder,
-) -> Result<Runtime<()>> {
-    let mut manifest = Manifest::new();
-    for (name, wasm) in guests {
-        let bytes = std::fs::read(wasm).with_context(|| format!("reading {wasm}"))?;
-        manifest = manifest.guest(GuestEntry::new(*name, bytes));
-    }
-    assemble(manifest, configure).await
-}
-
-async fn assemble(
-    manifest: Manifest, configure: impl FnOnce(DeploymentBuilder) -> DeploymentBuilder,
-) -> Result<Runtime<()>> {
-    let deployment = configure(DeploymentBuilder::new().manifest(manifest))
-        .build::<()>()
-        .await
-        .context("building deployment")?;
-    deployment.assemble(()).await
-}
 
 // instantiates `guest` fresh, loading it first when the deployment declares it
 async fn call(runtime: &Runtime<()>, guest: &str, func: &str, message: &str) -> Result<String> {
@@ -83,16 +59,34 @@ async fn call(runtime: &Runtime<()>, guest: &str, func: &str, message: &str) -> 
 
 #[tokio::test]
 async fn link_echoer() {
+    struct Relays(Arc<AtomicUsize>);
+
+    impl<S: tracing::Subscriber> Layer<S> for Relays {
+        fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+            let meta = event.metadata();
+            if meta.target() == "omnia_link::polyfill" && *meta.level() == tracing::Level::DEBUG {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
     let runtime =
         boot(&[("echoer", test_programs::LINK_ECHOER), ("full", test_programs::LINK_FULL)])
             .await
             .expect("deployment boots");
+
+    let count = Arc::new(AtomicUsize::new(0));
+    let subscriber = Registry::default()
+        .with(EnvFilter::new("omnia_link=debug"))
+        .with(Relays(Arc::clone(&count)));
+    let _guard = tracing::subscriber::set_default(subscriber);
 
     // Both dispatch paths round-trip to the exporter.
     let sync = call(&runtime, "full", "poke", "hi").await.expect("sync dispatch");
     assert_eq!(sync, "echoer pong: hi");
     let concurrent = call(&runtime, "full", "poke-async", "hi").await.expect("async dispatch");
     assert_eq!(concurrent, "echoer pong-async: hi");
+    assert_eq!(count.load(Ordering::Relaxed), 2);
 }
 
 #[tokio::test]

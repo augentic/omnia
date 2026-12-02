@@ -28,11 +28,11 @@ default = ["jit"]
 # raw wasm or `omnia compile` output; compiling the former needs `jit`.
 loader = ["dep:omnia-plugin"]
 
-# Enables guest→guest dispatch (the `omnia-link` crate): every import a guest
+# Enables guest→guest dispatch: every import a guest
 # makes outside the runtime's own namespaces (`wasi:`, `omnia:`) is relayed to
 # the guest exporting it. Without it, such an import is unresolved and the
 # deployment fails at boot.
-link = ["dep:omnia-link"]
+link = []
 
 # Enables just-in-time wasm to machine code compilation. Raw `.wasm` guests
 # and `omnia::compile` exist only with it; without it every guest, at boot or
@@ -46,7 +46,6 @@ futures.workspace = true
 omnia-compile.workspace = true
 omnia-core.workspace = true
 omnia-host-macros.workspace = true
-omnia-link = { workspace = true, optional = true }
 omnia-plugin = { workspace = true, optional = true }
 serde.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "signal", "time"] }
@@ -57,10 +56,11 @@ wasmtime = { workspace = true, features = ["pooling-allocator", "runtime"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 test-programs.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
+tracing-subscriber.workspace = true
 
 [[test]]
 name = "link"
-required-features = ["link", "jit"]
+required-features = ["jit"]
 
 [[test]]
 name = "runtime"

@@ -7,9 +7,8 @@ host's telemetry — the `tracing` subscriber (console logging) with the
 OTLP span and metric exporters beneath it.
 
 The registry always holds a `LinkSeam`. This crate owns the trait and
-the `NoLinks` no-op; the in-process implementation (`InProcessLinks`)
-lives in `omnia-link` and reaches embedders only through the `omnia`
-composition root's `link` feature.
+the `NoLinks` no-op. The `omnia` facade installs its in-process
+implementation when its `link` feature is enabled.
 
 Embedders depend on the `omnia` composition root, which owns the
 deployment pipeline and process lifecycle and re-exports this crate's

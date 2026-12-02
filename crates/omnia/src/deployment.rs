@@ -21,12 +21,12 @@ use omnia_core::{
 };
 #[cfg(feature = "loader")]
 use omnia_core::{Grants, RegistrySource};
-#[cfg(feature = "link")]
-use omnia_link::InProcessLinks;
 #[cfg(feature = "loader")]
 use omnia_plugin::{FsStore, NoStore, Plugins, RegistryClient, WasiPlugins};
 
 use crate::Mode;
+#[cfg(feature = "link")]
+use crate::link::InProcessLinks;
 
 /// Builds a [`Deployment`] from a programmatic [`Manifest`].
 ///
@@ -103,7 +103,7 @@ impl DeploymentBuilder {
         self
     }
 
-    /// Filter the runtime's own crates ([`telemetry::RUNTIME`]) on the host console.
+    /// Filter the runtime's own targets ([`telemetry::RUNTIME`]) on the host console.
     ///
     /// Set, they step from a server default with the same verbosity flags while
     /// guests keep the run's [level](Self::level). Unset, they sit at the process
@@ -269,7 +269,7 @@ impl DeploymentBuilder {
 
         // host-mediated dispatch only with `link`
         let seam: Arc<dyn LinkSeam<B>> = cfg_select! {
-            feature = "link" => Arc::new(InProcessLinks::new()),
+            feature = "link" => Arc::new(InProcessLinks::default()),
             _ => Arc::new(omnia_core::NoLinks),
         };
 

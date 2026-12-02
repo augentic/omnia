@@ -12,46 +12,11 @@ use wasmtime::component::{Linker, Type, Val, types};
 
 use super::is_host;
 
-/// The functions polyfilled onto a linker — the union across guests at
-/// function granularity, since components import only the functions they use
-/// and so per-guest imports of one interface are arbitrary subsets. Keyed by
-/// interface then function name; the value is whether the linker defines the
-/// function as an `async func`, so a later guest whose import disagrees on
-/// asyncness is rejected instead of failing wasmtime's pre-instantiation
-/// typecheck with no cross-guest context.
-pub type WiredLinks = BTreeMap<Box<str>, BTreeMap<Box<str>, bool>>;
+// Guests can import different subsets of an interface. Track asyncness per
+// function so each is wired once and a later disagreement names both views.
+pub(super) type WiredLinks = BTreeMap<Box<str>, BTreeMap<Box<str>, bool>>;
 
-/// Polyfill one component's imports outside the runtime's own namespaces
-/// ([`is_host`]) not already in `wired`.
-///
-/// Each function is linked exactly once (the linker is shared, so the
-/// per-guest imports are unioned function-by-function, reopening an
-/// interface's [`LinkerInstance`](wasmtime::component::LinkerInstance) as
-/// later guests add functions). `wasi:*` and `omnia:*` imports are never
-/// touched here — they are host-satisfied — and a bare function or type
-/// import is not a service, so it is skipped. Runs *before*
-/// pre-instantiation, so a host import nothing links remains unresolved and
-/// fails fast at `instantiate_pre`, and a relayed import that a host also
-/// links collides with that host's definition rather than shadowing it.
-///
-/// Registration matches the import's type-level asyncness: a plain `func` is
-/// polyfilled with `func_new_async`, an `async func` with
-/// `func_new_concurrent` — the sync-typed registration would fail the
-/// pre-instantiation asyncness typecheck. Both share one body ([`relay`]),
-/// whose only read of the caller's store is a snapshot of its identity,
-/// grants, chain context, and dispatcher, taken before the dispatch. A
-/// function an earlier guest wired with the *other* asyncness is a
-/// cross-guest interface disagreement, rejected here with both views named.
-/// A signature carrying a store-bound handle (resource, future, stream,
-/// error-context) is refused before it is wired: only plain values cross the
-/// seam.
-///
-/// # Errors
-///
-/// Returns an error if a function's signature is not plain, two importers
-/// disagree on a function's asyncness, or a function cannot be defined on
-/// the linker.
-pub fn polyfill_component<B: Send + 'static>(
+pub(super) fn polyfill_component<B: Send + 'static>(
     engine: &Engine, linker: &mut Linker<StoreCtx<B>>, id: &GuestId,
     component: &wasmtime::component::Component, wired: &mut WiredLinks,
 ) -> Result<()> {
@@ -202,6 +167,7 @@ async fn relay(
 
     let elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     tracing::debug!(
+        target: "omnia_link::polyfill",
         target = %target,
         interface,
         func,

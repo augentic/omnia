@@ -40,9 +40,6 @@ audit-as-crates-io = false
 [policy.omnia-host-macros]
 audit-as-crates-io = false
 
-[policy.omnia-link]
-audit-as-crates-io = false
-
 [policy.omnia-plugin]
 audit-as-crates-io = false
 
