@@ -12,6 +12,8 @@
 mod deployment;
 mod entry;
 mod lifecycle;
+#[cfg(feature = "link")]
+mod link;
 pub use anyhow;
 pub use futures;
 #[cfg(feature = "jit")]
@@ -29,9 +31,6 @@ pub use omnia_core::{
 pub use omnia_core::{tokio, wasmtime, wasmtime_wasi};
 #[doc(inline)]
 pub use omnia_host_macros::runtime;
-#[cfg(feature = "link")]
-#[doc(inline)]
-pub use omnia_link::is_host;
 #[cfg(feature = "loader")]
 #[doc(inline)]
 pub use omnia_plugin::{
@@ -48,3 +47,5 @@ pub use self::entry::{MainOptions, ManifestSource, main};
 pub use self::lifecycle::{ConnectAll, Mode, Wiring};
 #[doc(hidden)]
 pub use self::lifecycle::{run, run_with};
+#[cfg(feature = "link")]
+pub use self::link::is_host;

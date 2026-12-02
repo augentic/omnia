@@ -5,7 +5,7 @@
 //! process-wide OpenTelemetry providers they publish. The run's filter is its
 //! [`directives`]. It governs the console and the span exporter, never a
 //! metric ([`filter`](Telemetry::filter)), and the console alone may refine
-//! the runtime's own crates beneath it
+//! the runtime's own targets beneath it
 //! ([`runtime_level`](Telemetry::runtime_level)). A signal exports only
 //! when an OTLP endpoint is configured for it, so a run with no collector
 //! exports nothing rather than retrying against one.
@@ -64,12 +64,12 @@ static RESOURCE: OnceLock<Resource> = OnceLock::new();
 static PROVIDERS: OnceLock<Providers> = OnceLock::new();
 static METRICS: OnceLock<Metrics> = OnceLock::new();
 
-/// The runtime's own crate prefixes, which the console may refine apart from
+/// The runtime's own target prefixes, which the console may refine apart from
 /// the run — see [`Telemetry::runtime_level`].
 ///
 /// `omnia::` matches only the composition root, never the bare `omnia` prefix
 /// capability crates share (`omnia_sdk`, `omnia_wasi_http`), which a directive
-/// would match by prefix.
+/// would match by prefix. `omnia_link` selects in-process guest dispatch.
 pub const RUNTIME: [&str; 4] = ["omnia::", "omnia_core", "omnia_link", "omnia_plugin"];
 
 /// Builder for the host's telemetry: the `tracing` subscriber with OTLP
@@ -125,7 +125,7 @@ impl Telemetry {
         self
     }
 
-    /// Shows the runtime's own crates on the console at `level` alone.
+    /// Shows the runtime's own targets on the console at `level` alone.
     ///
     /// The console's filter is the run's with each of [`RUNTIME`] refined to
     /// `level`; a directive the run's filter already carries for one of them

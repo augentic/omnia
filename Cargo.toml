@@ -112,7 +112,6 @@ omnia-compile = { path = "crates/compile", version = "0.39.0", default-features 
 omnia-core = { path = "crates/core", version = "0.39.0", default-features = false }
 omnia-guest-macros = { path = "crates/guest-macros", version = "0.39.0" }
 omnia-host-macros = { path = "crates/host-macros", version = "0.39.0" }
-omnia-link = { path = "crates/link", version = "0.39.0" }
 omnia-plugin = { path = "crates/plugin", version = "0.39.0" }
 omnia-sdk = { path = "crates/sdk", version = "0.39.0", default-features = false }
 omnia-test = { path = "crates/test", version = "0.39.0", default-features = false }

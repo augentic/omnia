@@ -64,11 +64,11 @@ How the runtime tells its own interfaces from the ones guests share: an import o
 
 ### Link seam
 
-The `LinkSeam` trait the registry drives for guest-to-guest dispatch: polyfill every guest import the [namespace rule](#namespace-rule) leaves to guests, and refuse a guest that disagrees with a registered one on a linked function's signature. A runtime built without the [`link` feature](#link-feature) installs `NoLinks` (every method a no-op); one built with it installs `InProcessLinks` from `omnia-link`, whose polyfilled imports call through the calling store's `Dispatcher`.
+The `LinkSeam` trait the registry drives for guest-to-guest dispatch: polyfill every guest import the [namespace rule](#namespace-rule) leaves to guests, and refuse a guest that disagrees with a registered one on a linked function's signature. Without the [`link` feature](#link-feature) the facade installs `NoLinks` (every method a no-op); with it the facade installs its private `InProcessLinks`, whose polyfilled imports call through the calling store's `Dispatcher`.
 
 ### Link feature
 
-Omnia's off-by-default `link` cargo feature: guest-to-guest dispatch via the `omnia-link` crate. Independent of the [`loader` feature](#loader-feature) — compiled-in guests may call each other; loaded guests may be host-only. Without it, an import outside the runtime's namespaces is unresolved and the deployment fails at boot.
+Omnia's off-by-default `link` cargo feature enables in-process guest-to-guest dispatch. Independent of the [`loader` feature](#loader-feature) — compiled-in guests may call each other; loaded guests may be host-only. Without it, an import outside the runtime's namespaces is unresolved and the deployment fails at boot.
 
 ### Loader feature
 
@@ -122,7 +122,7 @@ Same layer as **Layers 1 + 2 (composition root + live-runtime SDK + WASI interfa
 
 ### Facade
 
-The `omnia` crate, the **composition root** and an embedder's only omnia dependency: it owns the host's command-line grammar, deployment assembly and process lifecycle, composes the crates beneath it — `omnia-link` (guest-to-guest dispatch, behind the `link` feature), `omnia-plugin` (the guest loader, behind the `loader` feature), and `omnia-compile` (the ahead-of-time compiler, a leaf crate whose Cranelift backend the `jit` feature turns on) — and re-exports the `omnia-core` live-runtime SDK and the `runtime!` macro under `omnia::…` paths.
+The `omnia` crate, the **composition root** and an embedder's only omnia dependency. It owns the host's command-line grammar, deployment assembly, process lifecycle, and in-process guest dispatch (behind `link`). It composes `omnia-plugin` (the guest loader, behind `loader`) and `omnia-compile` (the ahead-of-time compiler, whose Cranelift backend `jit` enables). It re-exports the `omnia-core` live-runtime SDK and the `runtime!` macro under `omnia::…` paths.
 
 ### Runtime contract
 

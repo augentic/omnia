@@ -61,9 +61,8 @@ This separation allows the same guest to run with different backends — swap th
 │  Examples: wasi-keyvalue, wasi-messaging, wasi-model            │
 ├─────────────────────────────────────────────────────────────────┤
 │  Layer 1: Composition root + live-runtime SDK                   │
-│  omnia — assembly, lifecycle, optional-crate composition        │
+│  omnia — assembly, lifecycle, in-process linking, composition   │
 │  omnia-core — wasmtime engine, registry, dispatch, traits       │
-│  omnia-link — guest-to-guest dispatch (omnia `link` feature)    │
 │  capability crates (omnia-plugin, …) target omnia-core          │
 └─────────────────────────────────────────────────────────────────┘
 ```
@@ -74,19 +73,20 @@ Layers 1 and 2 form the **runtime core** — domain-agnostic infrastructure that
 
 ### Composition root (`omnia`) and live-runtime SDK (`omnia-core`)
 
-`omnia` is the composition root: it owns deployment assembly, process lifecycle, and composition of the optional crates. Embedders depend on it alone (`omnia::…` paths). A deployment's `Cargo.toml` never names `omnia-core`, `omnia-link`, or `omnia-plugin`, and neither does any path the `runtime!` macro emits (it imports even its `Result` as `omnia::anyhow::Result`). Re-exports are `#[doc(inline)]` so the rendered documentation shows `omnia::…` paths too.
+`omnia` is the composition root: it owns deployment assembly, process lifecycle, and composition of the optional crates. Embedders depend on it alone (`omnia::…` paths). A deployment's `Cargo.toml` never names `omnia-core` or `omnia-plugin`, and neither does any path the `runtime!` macro emits (it imports even its `Result` as `omnia::anyhow::Result`). Re-exports are `#[doc(inline)]` so the rendered documentation shows `omnia::…` paths too.
 
 `omnia` provides:
 
 - **Deployment pipeline**: `DeploymentBuilder` builds a `Deployment` from a `Manifest` (loaded from `omnia.toml`, synthesized from a single `.wasm`, or constructed programmatically)
 - **Lifecycle**: `Wiring`, `ConnectAll`, `Mode`; `run` / `run_with` take a built `Deployment`, call `Deployment::assemble`, then drive command mode or the trigger servers
-- **Optional-crate composition**: `omnia-link` (guest-to-guest dispatch — every interface a guest imports outside the runtime's own `wasi:`/`omnia:` namespaces is relayed to the guest exporting it — behind the `link` feature; without it such an import fails at boot), `omnia-plugin` (the guest loader, `omnia:plugins/loader`, behind the `loader` feature; `Deployment::assemble` links its host and hands the runtime the registry client its `source.package` guests are acquired with — the `plugins.store` package store first, the `registries` routing after; a deployment declaring `plugins` or a package guest requires it; a loaded guest is raw wasm, or `omnia compile` output where the source admits it, and compiling the former needs `jit`), and the `runtime!` macro. `link` and `loader` are independent: compiled-in guests may call each other; loaded guests may be host-only.
+- **Guest-to-guest linking**: the private `omnia` link module relays imports outside the runtime's `wasi:`/`omnia:` namespaces. Without the `link` feature such an import fails at boot.
+- **Guest loader**: `Deployment::assemble` links the `omnia-plugin` host (`omnia:plugins/loader`) behind the `loader` feature and hands the runtime the registry client its `source.package` guests are acquired with — the `plugins.store` package store first, the `registries` routing after. A deployment declaring `plugins` or a package guest requires `loader`; a loaded guest is raw wasm, or `omnia compile` output where the source admits it, and compiling the former needs `jit`. `link` and `loader` are independent: compiled-in guests may call each other; loaded guests may be host-only.
 
 `omnia-core` is the live-runtime SDK a capability crate targets. Depend on it directly only when building another capability crate. It provides:
 
 - **Runtime handle**: `Runtime<B>` over `StoreCtx<B>`, which `Deployment::assemble` builds; `Registry` holds pre-instantiated guests beside the declared sources not yet loaded, and `Runtime::guest` is the one seam every use resolves through — a declared guest loads there on its first use
 - **Core traits**: `Host`, `Connect`; `Backends`, the shape of the bundle every runtime type is generic over; `HostCtx`, `Provides`, and the `HostView` a host over one client reaches its backend through, the seam between a host and the bundle that serves it, joined by `StoreCtx::view` (see [Extending Omnia](#extending-omnia))
-- **Link seam**: the `LinkSeam` trait and `NoLinks` no-op the registry drives; guest→guest linking itself lives in `omnia-link` (`InProcessLinks`)
+- **Link seam**: the registry drives the `LinkSeam` trait. The facade selects the in-process implementation or core's `NoLinks` no-op.
 - **Dispatch**: `Dispatcher`, a named-target call on a fresh instance of the target; a host binding calls through it, and so does every guest→guest link call
 - **Telemetry**: `Telemetry`, the host's `tracing` subscriber — console logging with the OTLP span and metric exporters beneath it — `telemetry::{flush, resource}` over the providers it publishes, and `telemetry::{forward_traces, forward_metrics}`, which queue guest telemetry for the exporters' collector over their channel
 - **Admission seam**: `Runtime::admit_bytes` under a `Policy` (`Declared` for the deployment's own entries, `CallerNamed` for bytes a caller names) is the one body every admitter passes — the first-use seam `Runtime::guest`, `Runtime::register`, and the loader — so a declared name is bound by its entry alone wherever bytes arrive, and every guest is seated under the `Grants` its entry or its caller names; `Runtime::acquire` fetches a package through the `RegistrySource` trait, which lives here; `Extensions` is where `omnia-plugin` installs the loader's grant, the runtime's mounts as path roots and the grants a guest loaded by path or package runs under
@@ -167,7 +167,7 @@ A deployment can hold many guests. All of them share one wasmtime `Engine` and o
 - **Route tables** — per-trigger routing (each guest's `routes.http` by longest prefix, `routes.messaging`/`routes.websocket` by NATS-style pattern) selects which guest handles an inbound request.
 - **Grants** — each guest's `Grants` sit beside its `InstancePre`, and admission refuses a component that imports code from a package outside its `interfaces`. Each store the runtime builds for a guest holds only the inherited variables its `env` names and preopens only the mounts its `mounts` name; a guest without grants shares the runtime's own sets. The link relay and the guest loader hold each call and load a guest makes to the guests its `guests` name, before the target loads.
 - **Mounts** — `[[mount]]` entries preopen host directories into every guest sandbox its grants reach (read-only unless marked writable). `MountRegistry::open` canonicalises and opens each directory once, and every store's `wasi:filesystem/preopens` serves those handles, never reopening a path. A mount at or beneath a writable mount's directory is refused at startup. A read-only mount is also a root the guest loader reads a component from when a guest names a path beneath it; a writable mount never is, and one overlapping a read-only mount's directory is refused at startup.
-- **Link seam** — every import a guest makes outside the runtime's own namespaces (`wasi:`, `omnia:`; the predicate is `omnia::is_host`, and it is closed — a native host linked under any other namespace collides with the polyfill at boot, so a third-party host lives under `omnia:` or the predicate grows) is polyfilled onto the shared linker, nothing declaring it; a call goes to the guest its leading string argument names, through the calling store's `Dispatcher`, which runs the export of the same name, matched exactly, on a fresh callee instance on its own task, with nesting bounded by `MAX_DISPATCH_DEPTH`; the callee inherits the caller's chain context — its depth and its wall-clock policy. A call racing a deregister may complete against the departing guest, exactly as an in-flight invocation does. The registry always holds a `LinkSeam`: `InProcessLinks` (in `omnia-link`) under omnia's `link` feature, `NoLinks` (every method a no-op) without it.
+- **Link seam** — every import a guest makes outside the runtime's own namespaces (`wasi:`, `omnia:`; the predicate is `omnia::is_host`, and it is closed — a native host linked under any other namespace collides with the polyfill at boot, so a third-party host lives under `omnia:` or the predicate grows) is polyfilled onto the shared linker, nothing declaring it; a call goes to the guest its leading string argument names, through the calling store's `Dispatcher`, which runs the export of the same name, matched exactly, on a fresh callee instance on its own task, with nesting bounded by `MAX_DISPATCH_DEPTH`; the callee inherits the caller's chain context — its depth and its wall-clock policy. A call racing a deregister may complete against the departing guest, exactly as an in-flight invocation does. The registry always holds a `LinkSeam`: the facade's `InProcessLinks` under omnia's `link` feature, `NoLinks` without it.
 
 All of this is declared in the `omnia.toml` manifest ([reference](reference/configuration.md#deployment-manifest-omniatoml)) or assembled programmatically with the `omnia::Manifest` fluent API; a bare `.wasm` path on the command line remains the zero-config single-guest case.
 
@@ -220,9 +220,8 @@ The consolidated list is in [Configuration](reference/configuration.md); individ
 ```text
 omnia/
 ├── crates/
-│   ├── omnia/                  # Composition root (assembly, lifecycle, optional crates, runtime!)
+│   ├── omnia/                  # Composition root (assembly, lifecycle, guest linking, runtime!)
 │   ├── core/                   # Live-runtime SDK (engine, registry, dispatch, stores, subscriber)
-│   ├── link/                   # Guest-to-guest dispatch (InProcessLinks; installed by omnia behind `link`)
 │   ├── sdk/                    # Guest SDK (Handler/Context/Handlers, HTTP/messaging/command adapters, errors, capabilities, the generated bindings)
 │   ├── guest-macros/           # #[instrument], #[derive(Settings)], #[derive(FromRow)]
 │   ├── host-macros/            # runtime!, #[derive(HostCtx)], #[derive(FromEnv)]

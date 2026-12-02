@@ -7,7 +7,7 @@ use wasmtime::component::types::{self, ComponentExtern, ComponentItem};
 
 use super::is_host;
 
-pub fn check<B: 'static>(guest: &Guest<B>, standing: &[&Guest<B>]) -> Result<()> {
+pub(super) fn check<B: 'static>(guest: &Guest<B>, standing: &[&Guest<B>]) -> Result<()> {
     let engine = guest.component().engine();
     let component = guest.component().component_type();
     let mut funcs = declared(engine, Side::Import, component.imports(engine));
