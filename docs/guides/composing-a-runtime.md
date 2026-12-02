@@ -129,8 +129,8 @@ Runtime-wide settings (guest timeout, memory limits, instance pooling) are envir
 
 Most runtimes never need these. Each solves one specific deployment shape — reach for them when the situation matches, and see the [`runtime!` Macro Reference](../reference/runtime-macro.md) for exact semantics:
 
-| Key | Reach for it when |
-| --- | ----------------- |
+| Key                                                                                                                   | Reach for it when                                                                                                                                                                                                                                                                 |
+| --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`guests:`/`mounts:`/`env:`/`plugins:`](../reference/runtime-macro.md#inline-manifest-keys-guests-mounts-env-plugins) | You want the deployment compiled into the binary instead of a TOML file — the guests embedded, named by their files unless you say otherwise, plus the mounts and host variables they see and the store and registries their `package:` guests are acquired through at first use. |
 
 Shipping a product CLI whose argv belongs entirely to the guest needs no key: a command-mode runtime with a compiled-in deployment is a [direct command](../reference/runtime-macro.md#direct-commands-raw-argv-passthrough) — no host `run` grammar at all.
@@ -148,6 +148,8 @@ let manifest = Manifest::new()
 
 host::run(DeploymentBuilder::new().manifest(manifest))?;
 ```
+
+Without `.manifest(...)`, `run` and `run_with` fail with `no deployment manifest supplied`. Neither reads `OMNIA_MANIFEST`, which only the generated `main` honors.
 
 The [`guest-link-dynamic`](../../examples/guest-link/dynamic.rs) example is a complete host built this way. For still deeper control, implement the `omnia::Wiring` trait yourself, build a `Deployment`, and call `omnia::run(deployment)`, or `deployment.assemble(backends)` to obtain an `omnia::Runtime<B>`. The [`crates/omnia` README](../../crates/omnia/README.md) lists the public API surface; [Architecture](../Architecture.md) explains how the pieces fit together.
 

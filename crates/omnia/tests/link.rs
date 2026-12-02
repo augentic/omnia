@@ -669,18 +669,17 @@ async fn invalid_manifests() {
         assert!(format!("{err:#}").contains(needle), "unexpected error: {err:#}");
     }
 
-    assemble(Manifest::new(), omnia::DeploymentBuilder::dynamic)
+    assemble(Manifest::new().guest(GuestEntry::new("later", "./later.wasm")), |builder| builder)
         .await
-        .expect("a dynamic deployment may start with no guests");
+        .expect("a deployment of first-use guests alone builds");
 }
 
 // The builder's override is validated with the options it lands on, so a
 // zero set in code fails the build as `GUEST_TIMEOUT_MS=0` fails a load.
 #[tokio::test]
 async fn zero_guest_timeout() {
-    let Err(err) =
-        assemble(Manifest::new(), |builder| builder.dynamic().guest_timeout(Duration::ZERO)).await
-    else {
+    let manifest = Manifest::new().guest(GuestEntry::new("only", "./only.wasm"));
+    let Err(err) = assemble(manifest, |builder| builder.guest_timeout(Duration::ZERO)).await else {
         panic!("a zero guest timeout was accepted");
     };
     assert!(format!("{err:#}").contains("GUEST_TIMEOUT_MS"), "unexpected error: {err:#}");
@@ -690,8 +689,8 @@ async fn zero_guest_timeout() {
 // can hold a secret and a server's stderr lands in its logs.
 #[tokio::test]
 async fn server_arguments() {
-    let Err(err) =
-        assemble(Manifest::new(), |builder| builder.dynamic().args(vec!["stray".to_owned()])).await
+    let manifest = Manifest::new().guest(GuestEntry::new("only", "./only.wasm"));
+    let Err(err) = assemble(manifest, |builder| builder.args(vec!["stray".to_owned()])).await
     else {
         panic!("a server took arguments");
     };

@@ -89,9 +89,7 @@ pub struct RuntimeParts<B: 'static> {
     pub routes: Routes,
     /// The guest→guest link seam.
     pub seam: Arc<dyn LinkSeam<B>>,
-    /// Whether a deployment with no guests assembles (a dynamic deployment
-    /// registers them later).
-    pub allow_empty: bool,
+
     /// The argv of the command [`run_command`](Runtime::run_command) drives,
     /// `args[0]` the program name.
     pub args: Vec<String>,
@@ -143,9 +141,8 @@ impl<B: Backends> Runtime<B> {
     ///
     /// # Errors
     ///
-    /// Returns an error if there are no guests at all (unless
-    /// `allow_empty`), a guest was built for WASI 0.2 (`wasm32-wasip2`), a
-    /// guest imports code from a package its grants do not reach, link
+    /// Returns an error if there are no guests at all, a guest was built for
+    /// WASI 0.2 (`wasm32-wasip2`), a guest imports code from a package its grants do not reach, link
     /// imports cannot be polyfilled, a component cannot be pre-instantiated,
     /// an identity repeats, the seam refuses a pair of loaded guests, a
     /// route targets a guest that is neither loaded nor declared, or the
@@ -161,7 +158,6 @@ impl<B: Backends> Runtime<B> {
             declared,
             routes,
             seam,
-            allow_empty,
             args,
             mounts,
             backends,
@@ -171,7 +167,7 @@ impl<B: Backends> Runtime<B> {
             stdio,
             command_guest,
         } = parts;
-        let registry = if loaded.is_empty() && declared.is_empty() && !allow_empty {
+        let registry = if loaded.is_empty() && declared.is_empty() {
             Err(anyhow!("cannot build a guest registry with no guests"))
         } else {
             Registry::assemble(engine, linker, options, loaded, declared, routes, seam)

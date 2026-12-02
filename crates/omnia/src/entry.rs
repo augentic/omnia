@@ -170,6 +170,22 @@ mod tests {
         assert_eq!(manifest.env.inherit, ["HOME", "ORDERS_*"]);
     }
 
+    // `OMNIA_MANIFEST` outranks the compiled-in manifest on the `run` grammar.
+    #[test]
+    fn omnia_manifest() {
+        let path = std::env::temp_dir().join(format!("omnia-manifest-{}.toml", std::process::id()));
+        std::fs::write(&path, "[[guest]]\nname = \"from-env\"\nsource.path = \"from-env.wasm\"\n")
+            .expect("writing the manifest");
+        let compiled_in = Manifest::new().guest(GuestEntry::new("app", "app.wasm"));
+        let planned =
+            materialize(server(compiled_in), argv(&["bin", "run"]), Some(path.clone().into()));
+        std::fs::remove_file(&path).expect("removing the manifest");
+        let Ok(Planned::Run(plan)) = planned else {
+            panic!("`run` under `OMNIA_MANIFEST` plans a run");
+        };
+        assert_eq!(plan.manifest.expect("a manifest").guests[0].name, "from-env");
+    }
+
     // The compiled-in manifest is no source for `compile`, which names its
     // component outright.
     #[test]

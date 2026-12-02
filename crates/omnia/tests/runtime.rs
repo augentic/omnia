@@ -547,6 +547,19 @@ fn shared_backend() {
     assert_eq!(shared_backend::SHARED_CONNECTS.load(Ordering::SeqCst), 1);
 }
 
+// The builder reads no `OMNIA_MANIFEST`; only the generated `main` honors it.
+#[test]
+fn no_manifest() {
+    let err = shared_backend::run(DeploymentBuilder::new()).expect_err("`run` needs a manifest");
+    assert!(format!("{err:#}").contains("no deployment manifest supplied"), "{err:#}");
+
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio");
+    let err = rt
+        .block_on(shared_backend::run_with(DeploymentBuilder::new(), StubBundle(StubClient)))
+        .expect_err("`run_with` needs a manifest");
+    assert!(format!("{err:#}").contains("no deployment manifest supplied"), "{err:#}");
+}
+
 // Each arm, then a value neither arm accepts. The guard decides the arm, the
 // two identical matches connect once, and the failing value connects nothing.
 #[test]

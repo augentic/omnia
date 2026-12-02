@@ -28,10 +28,10 @@ use omnia_plugin::{FsStore, NoStore, Plugins, RegistryClient, WasiPlugins};
 
 use crate::Mode;
 
-/// Builds a [`Deployment`] from an optional programmatic [`Manifest`].
+/// Builds a [`Deployment`] from a programmatic [`Manifest`].
 ///
-/// When no manifest is set, [`build`](Self::build) loads the path in
-/// `OMNIA_MANIFEST`.
+/// [`build`](Self::build) requires a [manifest](Self::manifest). Load a file
+/// with [`Manifest::load`], or build one with [`Manifest::new`].
 ///
 /// ```ignore
 /// let deployment = DeploymentBuilder::new()
@@ -48,7 +48,6 @@ pub struct DeploymentBuilder {
     mode: Mode,
     level: Option<LevelFilter>,
     runtime_level: Option<LevelFilter>,
-    allow_empty: bool,
     program_name: Option<String>,
     options: Option<RuntimeOptions>,
     guest_timeout: Option<Duration>,
@@ -118,20 +117,6 @@ impl DeploymentBuilder {
         self
     }
 
-    /// Mark the deployment as dynamically populated: the guest set may start
-    /// empty and grow at run time via
-    /// [`Runtime::register`](omnia_core::Runtime::register).
-    ///
-    /// This only relaxes the "at least one guest" check — static trigger
-    /// routing (HTTP/messaging/websocket) is built at boot; registered
-    /// guests are reachable via host-mediated link dispatch and host→guest
-    /// [`Dispatcher::invoke`](omnia_core::Dispatcher::invoke).
-    #[must_use]
-    pub const fn dynamic(mut self) -> Self {
-        self.allow_empty = true;
-        self
-    }
-
     /// Set the deployment's program name: the telemetry component name and,
     /// in command mode, the `argv[0]` prepended to the command's arguments.
     ///
@@ -197,7 +182,6 @@ impl DeploymentBuilder {
 
     /// Resolve the manifest into a [`Deployment`] over the backend bundle `B`.
     ///
-    /// If no manifest was supplied, the path in `OMNIA_MANIFEST` is loaded.
     /// Guests the process already holds as bytes load (and compile) here; a
     /// path or package source is declared and loads at its first use. A
     /// leading `~/` on a mount path or the package store expands against
@@ -206,7 +190,8 @@ impl DeploymentBuilder {
     /// # Errors
     ///
     /// Returns an error if a [`Mode::Server`] deployment is given
-    /// [arguments](Self::args), no manifest resolves, the manifest is invalid, the
+    /// [arguments](Self::args), no [manifest](Self::manifest) was supplied, the
+    /// manifest is invalid, the
     /// runtime options do not load or [validate](RuntimeOptions::validate), a
     /// `~/` path has no `$HOME` to expand against, the package store lies
     /// beneath a writable mount, or the deployment cannot be built.
@@ -214,17 +199,10 @@ impl DeploymentBuilder {
         let program_name = self.program_name.unwrap_or_else(|| "omnia".to_owned());
         let args = argv(self.mode, &program_name, self.args)?;
 
-        let mut manifest = if let Some(manifest) = self.manifest {
-            manifest
-        } else if self.allow_empty {
-            // a dynamic deployment may start empty and register guests later
-            Manifest::new()
-        } else {
-            let path = env::var_os("OMNIA_MANIFEST")
-                .context("no deployment manifest supplied and OMNIA_MANIFEST is unset")?;
-            Manifest::load(path)?
+        let Some(mut manifest) = self.manifest else {
+            bail!("no deployment manifest supplied: pass one to `DeploymentBuilder::manifest`");
         };
-        manifest.validate(self.allow_empty, manifest::Features::COMPILED)?;
+        manifest.validate(manifest::Features::COMPILED)?;
         manifest.expand_home()?;
 
         // read once, so a bad configuration fails startup rather than the first load
@@ -310,7 +288,6 @@ impl DeploymentBuilder {
             mounts,
             args: Arc::new(args),
             mode: self.mode,
-            allow_empty: self.allow_empty,
             command_guest: manifest.command_guest(),
             #[cfg(feature = "loader")]
             loader: Loader {
@@ -370,7 +347,6 @@ pub struct Deployment<B: 'static> {
     mounts: Arc<MountRegistry>,
     args: Arc<Vec<String>>,
     mode: Mode,
-    allow_empty: bool,
     command_guest: Option<GuestId>,
     #[cfg(feature = "loader")]
     loader: Loader,
@@ -509,7 +485,6 @@ impl<B: Backends> Deployment<B> {
             declared: deployment.declared,
             routes: deployment.routes,
             seam: deployment.seam,
-            allow_empty: deployment.allow_empty,
             args: deployment.args.to_vec(),
             mounts: deployment.mounts,
             backends,
