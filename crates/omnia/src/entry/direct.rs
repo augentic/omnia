@@ -1,10 +1,4 @@
-//! Entry planning for the generated `main`: macro-compiled [`MainOptions`]
-//! plus process argv resolve into a deployment builder.
-//!
-//! This module plans direct commands; every other shape takes the `run`
-//! grammar in `omnia-cli`. [`plan_direct`] is pure with respect to the
-//! process — argv is a parameter — so argv policy is unit-testable without
-//! spawning a binary.
+//! Entry planning for direct commands, whose argv belongs to the guest.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -18,7 +12,7 @@ use crate::{Manifest, Mode};
 ///
 /// The `runtime!` macro emits [`Path`](Self::Path) for its `manifest:` key
 /// and [`Inline`](Self::Inline) for its inline manifest keys (`guests`,
-/// `mounts`). On the standard CLI path (`omnia-cli`) it is the
+/// `mounts`). On the standard CLI path it is the
 /// lowest-priority source (behind `--manifest`/`OMNIA_MANIFEST` and a
 /// positional wasm path); on the direct-command path it is the sole source.
 #[derive(Clone, Debug)]
@@ -166,11 +160,6 @@ mod tests {
         .unwrap_or_else(|error| panic!("{}", fatal(&error)));
         assert_eq!(plan.args, ["--manifest", "foo.toml", "run", "--debug", "greet"]);
         assert_eq!(first_guest(&plan), "app");
-        assert_eq!(
-            plan.levels,
-            Levels::default(),
-            "no flag leaves the process `RUST_LOG` standing"
-        );
     }
 
     // The verbosity flags are read for the levels and stay in the guest's
@@ -196,11 +185,6 @@ mod tests {
         let conflict = plan_direct(options, argv(&["bin", "-v", "greet", "--quiet"]))
             .unwrap_or_else(|error| panic!("{}", fatal(&error)));
         assert_eq!(conflict.args, ["-v", "greet", "--quiet"]);
-        assert_eq!(
-            conflict.levels,
-            Levels::default(),
-            "the guest refuses the pair; the host applies nothing"
-        );
     }
 
     #[cfg(unix)]

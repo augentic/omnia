@@ -41,8 +41,8 @@ jit = ["omnia-compile/cranelift", "omnia-core/jit"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 anyhow.workspace = true
+clap.workspace = true
 futures.workspace = true
-omnia-cli.workspace = true
 omnia-compile.workspace = true
 omnia-core.workspace = true
 omnia-host-macros.workspace = true

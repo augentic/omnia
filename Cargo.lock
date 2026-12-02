@@ -2253,8 +2253,8 @@ name = "omnia"
 version = "0.39.0"
 dependencies = [
  "anyhow",
+ "clap",
  "futures",
- "omnia-cli",
  "omnia-compile",
  "omnia-core",
  "omnia-host-macros",
@@ -2266,14 +2266,6 @@ dependencies = [
  "toml",
  "tracing",
  "wasmtime",
-]
-
-[[package]]
-name = "omnia-cli"
-version = "0.39.0"
-dependencies = [
- "anyhow",
- "clap",
 ]
 
 [[package]]

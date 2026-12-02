@@ -108,7 +108,6 @@ x509-cert = { version = "0.3.0", default-features = false, features = ["std"] }
 
 # internally referenced crates
 omnia = { path = "crates/omnia", version = "0.39.0" }
-omnia-cli = { path = "crates/cli", version = "0.39.0" }
 omnia-compile = { path = "crates/compile", version = "0.39.0", default-features = false }
 omnia-core = { path = "crates/core", version = "0.39.0", default-features = false }
 omnia-guest-macros = { path = "crates/guest-macros", version = "0.39.0" }

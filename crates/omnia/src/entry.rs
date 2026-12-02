@@ -1,6 +1,7 @@
 //! Generated `main`: direct-command planning and the standard grammar.
 
 mod direct;
+mod grammar;
 mod verbosity;
 
 use std::env;
@@ -8,11 +9,11 @@ use std::ffi::OsString;
 use std::process::ExitCode;
 
 use anyhow::anyhow;
-use omnia_cli::{CompilePlan, Plan, PlanError, RunSource};
 
 pub use self::direct::{MainOptions, ManifestSource};
+use self::grammar::{CompilePlan, Plan, PlanError, RunSource};
 use self::verbosity::Levels;
-use crate::{ConnectAll, DeploymentBuilder, Manifest, Mode, Mount, Wiring};
+use crate::{ConnectAll, DeploymentBuilder, Manifest, Mode, Wiring};
 
 /// Entry point for generated `main` functions.
 ///
@@ -83,7 +84,7 @@ fn materialize(
     omnia_manifest: Option<OsString>,
 ) -> Result<Planned, PlanError> {
     let (mode, compiled_in, program_name) = options.into_parts();
-    let plan = match omnia_cli::plan(argv, omnia_manifest, compiled_in.is_some())? {
+    let plan = match grammar::plan(argv, omnia_manifest, compiled_in.is_some())? {
         Plan::Run(plan) => plan,
         Plan::Compile(plan) => return Ok(Planned::Compile(plan)),
     };
@@ -97,14 +98,9 @@ fn materialize(
         RunSource::Wasm(path) => Manifest::from_wasm(path)?,
         RunSource::CompiledIn => compiled_in.expect("planner checked").into_manifest()?,
     };
-    let mounts = plan.mounts.into_iter().map(|arg| Mount {
-        name: arg.name,
-        path: arg.host_path,
-        writable: arg.writable,
-    });
     Ok(Planned::Run(Box::new(EntryPlan {
         mode,
-        manifest: Some(manifest.mounts(mounts).inherit(plan.env)),
+        manifest: Some(manifest.mounts(plan.mounts).inherit(plan.env)),
         program_name,
         args: plan.args,
         levels: verbosity::levels(mode, plan.verbose, plan.quiet),
@@ -151,13 +147,8 @@ mod tests {
         MainOptions::new(Mode::Server).manifest(ManifestSource::Inline(manifest))
     }
 
-    // `PlanError` is not `Debug`, so each outcome is unpacked by hand
     fn planned(manifest: Manifest, args: &[&str]) -> Planned {
-        match materialize(server(manifest), argv(args), None) {
-            Ok(planned) => planned,
-            Err(PlanError::Usage(error)) => panic!("expected a plan, got usage: {error}"),
-            Err(PlanError::Fatal(error)) => panic!("expected a plan, got fatal: {error:#}"),
-        }
+        materialize(server(manifest), argv(args), None).expect("expected a plan")
     }
 
     #[test]
