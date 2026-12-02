@@ -22,7 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use futures::future::{self, BoxFuture};
 use futures::{FutureExt as _, StreamExt as _, stream};
 use omnia::{
-    AcquireError, ExitStatus, Grants, GuestEntry, GuestId, Host, Provides, RegistrySource, Runtime,
+    ExitStatus, Grants, GuestEntry, GuestId, Host, Provides, RegistrySource, Runtime,
     RuntimeOptions, SourceSpec,
 };
 use omnia_test::host::{Backends, Deployment, precompiled};
@@ -376,7 +376,7 @@ struct SlowRegistry {
 impl RegistrySource for SlowRegistry {
     fn acquire<'a>(
         &'a self, package: &'a str, endpoint: Option<&'a str>, grants: &'a Grants,
-    ) -> BoxFuture<'a, Result<Vec<u8>, AcquireError>> {
+    ) -> BoxFuture<'a, Result<Vec<u8>, omnia::Error>> {
         Box::pin(async move {
             assert_eq!(package, REPLYING_PACKAGE);
             assert_eq!(endpoint, None, "a declared package names no registry of its own");
@@ -445,7 +445,7 @@ struct SilentRegistry {
 impl RegistrySource for SilentRegistry {
     fn acquire<'a>(
         &'a self, package: &'a str, endpoint: Option<&'a str>, grants: &'a Grants,
-    ) -> BoxFuture<'a, Result<Vec<u8>, AcquireError>> {
+    ) -> BoxFuture<'a, Result<Vec<u8>, omnia::Error>> {
         Box::pin(async move {
             assert_eq!(package, STALLED_PACKAGE);
             assert_eq!(endpoint, None, "a declared package names no registry of its own");

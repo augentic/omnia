@@ -7,7 +7,7 @@ use std::sync::Arc;
 use anyhow::{Result, anyhow};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
-use omnia_core::{LeaseError, PatternRoutes, Provides, Runtime, TriggerRouter, telemetry};
+use omnia_core::{ErrorKind, PatternRoutes, Provides, Runtime, TriggerRouter, telemetry};
 use tokio::sync::Semaphore;
 use tracing::{Instrument, info_span, instrument};
 use wasmtime::AsContextMut as _;
@@ -186,13 +186,12 @@ where
             .await;
         match handled {
             Ok(handled) => handled,
-            Err(LeaseError::Enter(error) | LeaseError::PoolFull(error)) => {
-                Err(HandleError::Unavailable(format!("instantiating `{guest_id}`: {error:#}")))
-            }
-            Err(LeaseError::Timeout(limit)) => Err(HandleError::TimedOut(limit)),
-            Err(error) => {
-                Err(HandleError::Unavailable(format!("invoking `{guest_id}`: {error:#}")))
-            }
+            Err(error) => match error.kind() {
+                ErrorKind::Timeout(limit) => Err(HandleError::TimedOut(limit)),
+                _ => {
+                    Err(HandleError::Unavailable(format!("instantiating `{guest_id}`: {error:#}")))
+                }
+            },
         }
     }
 

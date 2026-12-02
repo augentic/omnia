@@ -8,10 +8,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures::future::{BoxFuture, FutureExt as _, Shared, WeakShared};
 use tokio::sync::Notify;
 
-use super::GuestError;
+use crate::error::Error;
 use crate::registry::{Guest, GuestId};
 
-type Loaded<B> = Result<Arc<Guest<B>>, GuestError>;
+type Loaded<B> = Result<Arc<Guest<B>>, Error>;
 type Load<B> = BoxFuture<'static, Loaded<B>>;
 
 // The first-use loads in flight, one per declared guest. Each is held weakly,
@@ -33,7 +33,7 @@ impl<B: 'static> Loads<B> {
             return running;
         }
 
-        let panicked = GuestError::Internal(format!("loading guest `{id}` panicked"));
+        let panicked = Error::other(format!("loading guest `{id}` panicked"));
         let load = AssertUnwindSafe(load)
             .catch_unwind()
             .map(|caught| caught.unwrap_or(Err(panicked)))

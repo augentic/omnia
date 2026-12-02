@@ -12,8 +12,8 @@ use http::header::CONTENT_TYPE;
 use http::{Method, Request, Response, StatusCode};
 use omnia::wasmtime::component::{ResourceTable, Val};
 use omnia::{
-    Digest, ExitStatus, Grants, GuestEntry, GuestId, HostCtx, LeaseError, PoolExhausted,
-    PoolResource, Runtime, RuntimeOptions, SourceSpec,
+    Digest, ErrorKind, ExitStatus, Grants, GuestEntry, GuestId, HostCtx, PoolResource, Runtime,
+    RuntimeOptions, SourceSpec,
 };
 use omnia_test::host::sql::{Field, Row, Value};
 use omnia_test::host::{
@@ -290,13 +290,9 @@ async fn full_pool() {
         let guest = runtime.guest(&GuestId::from("echoer")).await.expect("the guest loads");
 
         let outcome = runtime.lease(guest).await.invoke(async |_, _, _| ()).await;
-        let Err(LeaseError::PoolFull(error)) = outcome else {
-            panic!("no {resource:?} ran out: {outcome:?}");
-        };
-        let exhausted =
-            error.downcast_ref::<PoolExhausted>().expect("the error names the resource");
-        assert_eq!(exhausted.resource(), Some(resource));
-        assert!(format!("{error:#}").contains(resource.variable()), "{error:#}");
+        let error = outcome.expect_err("the pool has no room");
+        assert_eq!(error.kind(), ErrorKind::PoolFull(Some(resource)), "{error}");
+        assert!(error.to_string().contains(resource.variable()), "{error}");
 
         runtime.shutdown();
     }

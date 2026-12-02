@@ -5,7 +5,7 @@ use std::sync::{Arc, Once};
 
 use anyhow::{Context, Result, anyhow};
 use futures::{FutureExt as _, StreamExt};
-use omnia_core::{LeaseError, PatternRoutes, Provides, Runtime, TriggerRouter, telemetry};
+use omnia_core::{ErrorKind, PatternRoutes, Provides, Runtime, TriggerRouter, telemetry};
 use tokio::task::JoinSet;
 use tracing::{Instrument, info_span, instrument};
 use wasmtime::AsContextMut as _;
@@ -219,9 +219,8 @@ where
             .await;
         match handled {
             Ok(handled) => handled,
-            Err(LeaseError::Enter(error) | LeaseError::PoolFull(error)) => Err(error),
-            Err(timeout @ LeaseError::Timeout(_)) => {
-                Err(anyhow::Error::from(timeout).context("websocket handler timed out"))
+            Err(error) if matches!(error.kind(), ErrorKind::Timeout(_)) => {
+                Err(anyhow::Error::from(error).context("websocket handler timed out"))
             }
             Err(error) => Err(error.into()),
         }

@@ -7,6 +7,7 @@ mod digest;
 mod dispatch;
 mod egress;
 pub mod env;
+mod error;
 mod extensions;
 mod grants;
 mod host;
@@ -32,22 +33,21 @@ pub use self::chain::{ChainCtx, ChainPolicy};
 pub use self::digest::Digest;
 pub use self::dispatch::Dispatcher;
 pub use self::egress::host_pattern;
+pub use self::error::{Error, ErrorKind, PoolResource};
 pub use self::extensions::Extensions;
 pub use self::grants::Grants;
 pub use self::host::{
     Backends, Connect, FromEnv, FutureResult, Host, HostCtx, HostView, NoOptions, Provides,
 };
-pub use self::invoke::{InvokeError, PoolExhausted, PoolResource};
 pub use self::mount::{MountRegistry, ResolvedPreopen};
 pub use self::options::{PACKAGE_MAX_BYTES, RuntimeOptions};
 pub use self::registry::{
     Guest, GuestId, HttpRoutes, PatternRoutes, Registry, Routes, TriggerRouter,
 };
 pub use self::runtime::{
-    Bound, Entered, ExitStatus, GuestError, Invocations, Lease, LeaseError, Policy, Runtime,
-    RuntimeParts, WeakRuntime,
+    Bound, Entered, ExitStatus, Invocations, Lease, Policy, Runtime, RuntimeParts, WeakRuntime,
 };
 pub use self::seam::{LinkSeam, NoLinks};
-pub use self::source::{AcquireError, LoadedGuest, RegistrySource, Source, SourceSpec, Verified};
+pub use self::source::{LoadedGuest, RegistrySource, Source, SourceSpec, Verified};
 pub use self::store::{Stdio, StoreCtx};
 pub use self::telemetry::Telemetry;

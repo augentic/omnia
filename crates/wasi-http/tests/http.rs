@@ -31,8 +31,7 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioExecutor;
 use omnia::{
-    AcquireError, ExitStatus, Grants, GuestEntry, GuestId, LevelFilter, RegistrySource, Runtime,
-    RuntimeOptions,
+    ExitStatus, Grants, GuestEntry, GuestId, LevelFilter, RegistrySource, Runtime, RuntimeOptions,
 };
 use omnia_test::host::{Backends, Captured, Deployment, Metrics, Run};
 use omnia_wasi_config::WasiConfig;
@@ -1205,7 +1204,7 @@ struct SlowRegistry {
 impl RegistrySource for SlowRegistry {
     fn acquire<'a>(
         &'a self, package: &'a str, endpoint: Option<&'a str>, grants: &'a Grants,
-    ) -> BoxFuture<'a, Result<Vec<u8>, AcquireError>> {
+    ) -> BoxFuture<'a, Result<Vec<u8>, omnia::Error>> {
         Box::pin(async move {
             assert_eq!(package, ECHO_PACKAGE);
             assert_eq!(endpoint, None, "a declared package names no registry of its own");

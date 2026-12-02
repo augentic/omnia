@@ -32,6 +32,7 @@ use wasmtime::component::Component;
 use crate::Grants;
 use crate::artifact::component;
 use crate::digest::Digest;
+use crate::error::Error;
 use crate::registry::GuestId;
 
 /// A compiled component paired with the identity to register it under.
@@ -280,8 +281,8 @@ impl Source {
 /// [`Grants::all`] for a declared package's first use. A source refuses each
 /// request a fetch from the `endpoint` a load names would make, and each
 /// redirect it would follow, whose host [`Grants::allows_host`] refuses. The
-/// fetch fails with [`AcquireError::Denied`] before anything connects to that
-/// host. A fetch from the registry the deployment's routing picks is the
+/// fetch fails with [`Denied`](crate::ErrorKind::Denied) before anything connects to
+/// that host. A fetch from the registry the deployment's routing picks is the
 /// deployment's word, so the grants do not hold it.
 pub trait RegistrySource: Send + Sync + 'static {
     /// Produce the raw component bytes for the exact `package` reference.
@@ -292,43 +293,24 @@ pub trait RegistrySource: Send + Sync + 'static {
     ///
     /// # Errors
     ///
-    /// - [`AcquireError::NotFound`] when nothing routes the package, or no
-    ///   store or registry holds the release.
-    /// - [`AcquireError::Denied`] when the routing forbids the fetch, such as
-    ///   an `endpoint` other than the registry the namespace is routed to, or
-    ///   when a fetch from `endpoint` leads to a host `grants` do not reach.
-    /// - [`AcquireError::Invalid`] when the reference or the `endpoint` is
-    ///   malformed, or the bytes are not raw wasm.
-    /// - [`AcquireError::Unsupported`] for a valid request this source
-    ///   cannot serve.
-    /// - [`AcquireError::Unavailable`] when the store or the registry did
-    ///   not produce the bytes.
+    /// A source fails with one of these kinds, each built by its
+    /// [`Error`] constructor:
+    ///
+    /// - [`NotFound`](crate::ErrorKind::NotFound) when nothing routes the package,
+    ///   or no store or registry holds the release.
+    /// - [`Denied`](crate::ErrorKind::Denied) when the routing forbids the fetch,
+    ///   such as an `endpoint` other than the registry the namespace is
+    ///   routed to, or when a fetch from `endpoint` leads to a host `grants`
+    ///   do not reach.
+    /// - [`Invalid`](crate::ErrorKind::Invalid) when the reference or the `endpoint`
+    ///   is malformed, or the bytes are not raw wasm.
+    /// - [`Unsupported`](crate::ErrorKind::Unsupported) for a valid request this
+    ///   source cannot serve.
+    /// - [`Unavailable`](crate::ErrorKind::Unavailable) when the store or the
+    ///   registry did not produce the bytes.
     fn acquire<'a>(
         &'a self, package: &'a str, endpoint: Option<&'a str>, grants: &'a Grants,
-    ) -> BoxFuture<'a, Result<Vec<u8>, AcquireError>>;
-}
-
-/// Why a [`RegistrySource`] could not produce a package's bytes.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum AcquireError {
-    /// Nothing routes the package, or no store or registry holds the
-    /// release.
-    #[error("not-found: {0}")]
-    NotFound(String),
-    /// The deployment's routing forbids the fetch, or the fetch leads to a
-    /// host the loading guest's grants do not reach.
-    #[error("denied: {0}")]
-    Denied(String),
-    /// The request is malformed, or the bytes are not raw wasm.
-    #[error("invalid: {0}")]
-    Invalid(String),
-    /// A valid request this source cannot serve.
-    #[error("unsupported: {0}")]
-    Unsupported(String),
-    /// The store or the registry did not produce the bytes. A retry may
-    /// succeed.
-    #[error("unavailable: {0}")]
-    Unavailable(String),
+    ) -> BoxFuture<'a, Result<Vec<u8>, Error>>;
 }
 
 /// Component bytes admitted for loading, with their digest.

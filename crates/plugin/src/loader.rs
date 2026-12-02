@@ -6,11 +6,12 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, bail, ensure};
 use cap_std::fs::Dir;
-use omnia_core::{Backends, Digest, Grants, Guest, GuestError, GuestId, MountRegistry, Runtime};
+use omnia_core::{
+    Backends, Digest, Error, ErrorKind, Grants, Guest, GuestId, MountRegistry, Runtime,
+};
 use wasm_pkg_client::Registry;
 
 use crate::admission::Admission;
-use crate::error::LoadError;
 use crate::source::Location;
 
 /// Host-side `omnia:plugins/loader.load` — embedder sugar over the runtime's
@@ -27,26 +28,35 @@ pub trait PluginLoader {
     ///
     /// # Errors
     ///
-    /// - [`LoadError::Unsupported`] on a runtime with no [`Plugins`]
-    ///   installed.
-    /// - Any other [`LoadError`] as [`Plugins::load`] reports it.
+    /// - [`Unsupported`](ErrorKind::Unsupported) on a runtime with no
+    ///   [`Plugins`] installed.
+    /// - Any other kind [`Plugins::load`] reports.
     fn load(
         &self, from: Location, pin: Option<Digest>,
-    ) -> impl Future<Output = Result<Result<Plugin, LoadConflict>, LoadError>> + Send;
+    ) -> impl Future<Output = Result<Result<Plugin, LoadConflict>, Error>> + Send;
 }
 
 impl<B: Backends> PluginLoader for Runtime<B> {
     fn load(
         &self, from: Location, pin: Option<Digest>,
-    ) -> impl Future<Output = Result<Result<Plugin, LoadConflict>, LoadError>> + Send {
+    ) -> impl Future<Output = Result<Result<Plugin, LoadConflict>, Error>> + Send {
         let plugins = self.extensions().get::<Plugins>();
         async move {
             match plugins {
                 Some(plugins) => plugins.load(from, pin, &Grants::all()).await,
-                None => Err(LoadError::no_plugins(&from)),
+                None => Err(no_plugins(&from)),
             }
         }
     }
+}
+
+// A runtime that linked the loader host but installed no `Plugins`
+// extension, which `Deployment::assemble` always installs.
+pub fn no_plugins(from: &Location) -> Error {
+    Error::unsupported(format!(
+        "this runtime has no guest loader installed; loading `{from}` needs a runtime assembled \
+         by `Deployment::assemble`"
+    ))
 }
 
 /// The deployment's grant over the runtime's seams: the guests it declares,
@@ -139,9 +149,10 @@ impl Plugins {
     ///
     /// # Errors
     ///
-    /// - [`LoadError::NotFound`] for an undeclared name, a path beneath no
-    ///   mount or with no file, or a package nothing routes or holds.
-    /// - [`LoadError::Denied`] for:
+    /// - [`NotFound`](ErrorKind::NotFound) for an undeclared name, a path
+    ///   beneath no mount or with no file, or a package nothing routes or
+    ///   holds.
+    /// - [`Denied`](ErrorKind::Denied) for:
     ///   - a location deriving a name outside `caller`'s
     ///     [`guests`](Grants::guests);
     ///   - a path or package deriving a name the deployment declares, or one
@@ -153,22 +164,23 @@ impl Plugins {
     ///     does not reach;
     ///   - a component importing code from a package its grants do not
     ///     reach.
-    /// - [`LoadError::Invalid`] for a declared name with a pin, a malformed
-    ///   path, package, or registry, or bytes that miss the deployment's
-    ///   pin, are pre-compiled where raw wasm alone is admitted, or are not
-    ///   a loadable component.
-    /// - [`LoadError::Unsupported`] for a package the runtime cannot fetch.
-    /// - [`LoadError::Unavailable`] when the mount, the store, or the
-    ///   registry did not produce the bytes.
-    /// - [`LoadError::Other`] when the registration failed, the runtime has
-    ///   shut down, or a declared guest's load panicked.
+    /// - [`Invalid`](ErrorKind::Invalid) for a declared name with a pin, a
+    ///   malformed path, package, or registry, or bytes that miss the
+    ///   deployment's pin, are pre-compiled where raw wasm alone is admitted,
+    ///   or are not a loadable component.
+    /// - [`Unsupported`](ErrorKind::Unsupported) for a package the runtime
+    ///   cannot fetch.
+    /// - [`Unavailable`](ErrorKind::Unavailable) when the mount, the store,
+    ///   or the registry did not produce the bytes.
+    /// - [`Other`](ErrorKind::Other) when the registration failed, the
+    ///   runtime has shut down, or a declared guest's load panicked.
     pub async fn load(
         &self, from: Location, pin: Option<Digest>, caller: &Grants,
-    ) -> Result<Result<Plugin, LoadConflict>, LoadError> {
+    ) -> Result<Result<Plugin, LoadConflict>, Error> {
         // hold the name the location derives to the caller's guests
         let id = from.id();
         if !caller.allows_guest(id.as_str()) {
-            return Err(LoadError::Denied(format!(
+            return Err(Error::denied(format!(
                 "the loading guest's grants reach no guest `{id}`, which `{from}` names"
             )));
         }
@@ -178,7 +190,7 @@ impl Plugins {
         let bytes = match &from {
             Location::Declared(name) => {
                 if pin.is_some() {
-                    return Err(LoadError::Invalid(format!(
+                    return Err(Error::invalid(format!(
                         "`{name}` is declared by the deployment, which pins it; the load takes \
                          no digest"
                     )));
@@ -203,12 +215,12 @@ impl Plugins {
         // admit under the deployment's grants within the caller's, which a refusal names
         let grants = self.grants.within(caller);
         let admitted = self.admission.admit_bytes(id.clone(), bytes, pin, grants).await;
-        let loaded = admitted.map_err(|error| match error {
-            GuestError::Denied(reason) => LoadError::Denied(format!(
-                "{reason}; a guest loaded by path or package runs under the deployment's \
+        let loaded = admitted.map_err(|error| match error.kind() {
+            ErrorKind::Denied => Error::denied(format!(
+                "{error}; a guest loaded by path or package runs under the deployment's \
                  `[plugins.grants]` within the loading guest's grants"
             )),
-            error => LoadError::from(error),
+            _ => error,
         })?;
         match &loaded {
             Ok(plugin) => tracing::info!(%id, digest = %plugin.digest, "guest loaded"),
@@ -219,44 +231,44 @@ impl Plugins {
 
     // Read the component at `path` through the read-only mount it lies
     // beneath, of those `caller` reaches.
-    async fn read(&self, path: &str, caller: &Grants) -> Result<Vec<u8>, LoadError> {
+    async fn read(&self, path: &str, caller: &Grants) -> Result<Vec<u8>, Error> {
         let (dir, subpath) = self.resolve(path, caller)?;
         let read = tokio::task::spawn_blocking(move || {
             dir.read(&subpath).map_err(|error| {
                 let detail = format!("reading component `{subpath}`: {error}");
                 match error.kind() {
-                    io::ErrorKind::NotFound => LoadError::NotFound(detail),
-                    io::ErrorKind::PermissionDenied => LoadError::Denied(detail),
-                    _ => LoadError::Unavailable(detail),
+                    io::ErrorKind::NotFound => Error::not_found(detail),
+                    io::ErrorKind::PermissionDenied => Error::denied(detail),
+                    _ => Error::unavailable(detail),
                 }
             })
         });
         read.await.unwrap_or_else(|error| {
-            Err(LoadError::Other(format!("the component read task failed: {error}")))
+            Err(Error::other(format!("the component read task failed: {error}")))
         })
     }
 
     // The mount `path` lies beneath, as the loading guest resolves its own
     // opens over the mounts its grants reach, refused before any read when
     // writable; cap-std refuses any escape in the subpath at open time.
-    fn resolve(&self, path: &str, caller: &Grants) -> Result<(Arc<Dir>, String), LoadError> {
+    fn resolve(&self, path: &str, caller: &Grants) -> Result<(Arc<Dir>, String), Error> {
         let reached: Vec<&Root> =
             self.mounts.iter().filter(|root| caller.allows_mount(&root.name)).collect();
         let Some((root, subpath)) = beneath(&reached, path) else {
             let all: Vec<&Root> = self.mounts.iter().collect();
             return Err(match beneath(&all, path) {
-                Some((root, _)) => LoadError::Denied(format!(
+                Some((root, _)) => Error::denied(format!(
                     "path `{path}` is beneath the mount `{}`, which the loading guest's grants \
                      do not reach",
                     root.name
                 )),
-                None => LoadError::NotFound(format!(
+                None => Error::not_found(format!(
                     "path `{path}` is beneath no mount of this deployment"
                 )),
             });
         };
         if root.writable {
-            return Err(LoadError::Denied(format!(
+            return Err(Error::denied(format!(
                 "path `{path}` is beneath the writable mount `{}`; a component loads from a \
                  read-only mount alone",
                 root.name
@@ -269,14 +281,14 @@ impl Plugins {
 
 // The registry a load names is parsed before the caller's `hosts` are read,
 // so a malformed one is invalid whatever that list holds.
-fn check_registry(endpoint: &str, caller: &Grants) -> Result<(), LoadError> {
+fn check_registry(endpoint: &str, caller: &Grants) -> Result<(), Error> {
     let registry = endpoint.parse::<Registry>().map_err(|error| {
-        LoadError::Invalid(format!("registry `{endpoint}` is not a valid name: {error}"))
+        Error::invalid(format!("registry `{endpoint}` is not a valid name: {error}"))
     })?;
     if caller.allows_host(registry.host()) {
         Ok(())
     } else {
-        Err(LoadError::Denied(format!(
+        Err(Error::denied(format!(
             "registry `{endpoint}` is a host the loading guest's grants do not reach"
         )))
     }
@@ -355,13 +367,13 @@ fn roots(mounts: &MountRegistry) -> anyhow::Result<Vec<Root>> {
         .collect())
 }
 
-fn check_subpath(path: &str, subpath: &str) -> Result<(), LoadError> {
+fn check_subpath(path: &str, subpath: &str) -> Result<(), Error> {
     // A leading '/' surfaces as an empty first segment, so the split check
     // also refuses absolute paths.
     let plain = !subpath.contains('\\')
         && subpath.split('/').all(|part| !part.is_empty() && part != "." && part != "..");
     if !plain {
-        return Err(LoadError::Invalid(format!(
+        return Err(Error::invalid(format!(
             "component path `{path}` is not a plain relative path within a mount"
         )));
     }

@@ -23,7 +23,7 @@ use hyper::service::service_fn;
 use hyper_util::rt::TokioExecutor;
 use hyper_util::server::conn::auto;
 use omnia_core::{
-    FromEnv, HttpRoutes, Lease, LeaseError, Provides, Runtime, StoreCtx, TriggerRouter, telemetry,
+    FromEnv, HttpRoutes, Lease, Provides, Runtime, StoreCtx, TriggerRouter, telemetry,
 };
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, oneshot};
@@ -336,7 +336,7 @@ where
     /// - `503`, with `Retry-After: 1`, when every slot of the runtime's
     ///   [concurrency gate](Runtime::try_lease) is held, or when the request
     ///   takes a slot but the instance pool has
-    ///   [no room](omnia_core::LeaseError::PoolFull) for its guest.
+    ///   [no room](omnia_core::ErrorKind::PoolFull) for its guest.
     ///
     /// Every failure is logged and counted on the `processing_errors` counter
     /// before it is returned: each error, and each response of status `500` or
@@ -502,7 +502,7 @@ struct Refused;
 enum Head {
     Sent(hyper::Response<OutgoingBody>),
     Failed(anyhow::Error),
-    PoolFull(anyhow::Error),
+    PoolFull(omnia_core::Error),
     TimedOut,
 }
 
@@ -538,10 +538,12 @@ where
                 Ok(response) = &mut head_rx => Head::Sent(response),
                 ended = &mut invocation => match ended {
                     Ok(Ok(())) => Head::Failed(no_response()),
-                    Ok(Err(error)) | Err(LeaseError::Enter(error)) => Head::Failed(error),
-                    Err(LeaseError::PoolFull(error)) => Head::PoolFull(error),
-                    Err(LeaseError::Timeout(_)) => Head::TimedOut,
-                    Err(error) => Head::Failed(error.into()),
+                    Ok(Err(error)) => Head::Failed(error),
+                    Err(error) => match error.kind() {
+                        omnia_core::ErrorKind::PoolFull(_) => Head::PoolFull(error),
+                        omnia_core::ErrorKind::Timeout(_) => Head::TimedOut,
+                        _ => Head::Failed(error.into()),
+                    },
                 },
             };
             if !matches!(head, Head::Sent(_)) {
@@ -555,19 +557,21 @@ where
             }
 
             // the body, bounded from its head while `HTTP_STREAM_TIMEOUT_MS` is set
-            match invocation.await {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) | Err(LeaseError::Enter(error) | LeaseError::PoolFull(error)) => {
-                    tracing::error!("http guest task error: {error:#}");
-                }
-                Err(LeaseError::Timeout(limit)) => {
-                    tracing::warn!(
-                        ?limit,
-                        "response body outlived HTTP_STREAM_TIMEOUT_MS; cutting it"
-                    );
-                }
-                Err(error) => tracing::error!("http guest task error: {error:#}"),
-            }
+            let failed = match invocation.await {
+                Ok(Ok(())) => return,
+                Ok(Err(error)) => error,
+                Err(error) => match error.kind() {
+                    omnia_core::ErrorKind::Timeout(limit) => {
+                        tracing::warn!(
+                            ?limit,
+                            "response body outlived HTTP_STREAM_TIMEOUT_MS; cutting it"
+                        );
+                        return;
+                    }
+                    _ => error.into(),
+                },
+            };
+            tracing::error!("http guest task error: {failed:#}");
         });
     }
 
@@ -577,7 +581,7 @@ where
     async fn run(
         self, head: oneshot::Sender<hyper::Response<OutgoingBody>>,
         stream_timeout: Option<Duration>,
-    ) -> Result<Result<()>, LeaseError> {
+    ) -> Result<Result<()>, omnia_core::Error> {
         let Self {
             lease,
             indices,

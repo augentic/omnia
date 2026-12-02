@@ -10,7 +10,7 @@ use std::io;
 use anyhow::{Context as _, Result};
 use futures::future::BoxFuture;
 use futures::{FutureExt as _, TryStreamExt as _};
-use omnia_core::{AcquireError, Digest, Grants, PACKAGE_MAX_BYTES, RegistrySource};
+use omnia_core::{Digest, Error, Grants, PACKAGE_MAX_BYTES, RegistrySource};
 use wasm_pkg_client::{Client, Config, ContentStream, PackageRef, Registry, RegistryMapping};
 use wasmtime::Engine;
 
@@ -31,7 +31,7 @@ use crate::store::{NoStore, PackageStore, Reference};
 ///
 /// A fetch from the registry a load names is held to the [`Grants`]
 /// [`acquire`](RegistrySource::acquire) is passed. Each request it would
-/// make fails with [`AcquireError::Denied`], before anything connects, when
+/// make fails with [`Denied`](omnia_core::ErrorKind::Denied), before anything connects, when
 /// the grants do not reach its host:
 ///
 /// - the registry's `/.well-known/wasm-pkg/registry.json` metadata;
@@ -51,7 +51,7 @@ use crate::store::{NoStore, PackageStore, Reference};
 /// the reference is served.
 ///
 /// A response larger than [`max_bytes`](Self::max_bytes) fails the fetch as
-/// [`AcquireError::Invalid`] while it is read. The default is 256 `MiB`. A
+/// [`Invalid`](omnia_core::ErrorKind::Invalid) while it is read. The default is 256 `MiB`. A
 /// registry the deployment routes to is capped on the package. One a load
 /// names is capped on every response.
 ///
@@ -81,7 +81,7 @@ impl<S: PackageStore> RegistryClient<S> {
     /// Cap each response this client reads at `max_bytes`.
     ///
     /// [`new`](Self::new) and [`from_toml`](Self::from_toml) start at 256 `MiB`.
-    /// A response past the cap fails as [`AcquireError::Invalid`] while it
+    /// A response past the cap fails as [`Invalid`](omnia_core::ErrorKind::Invalid) while it
     /// streams, and nothing is written to the store.
     #[must_use]
     pub const fn max_bytes(mut self, max_bytes: usize) -> Self {
@@ -107,27 +107,23 @@ impl<S: PackageStore> RegistryClient<S> {
 
     // A routed package is served by its registry alone; one routed nowhere by
     // the registry the load names, and refused when it names none.
-    fn registry(
-        &self, reference: &Reference, endpoint: Option<&str>,
-    ) -> Result<Origin, AcquireError> {
+    fn registry(&self, reference: &Reference, endpoint: Option<&str>) -> Result<Origin, Error> {
         let package = reference.package();
         let named = endpoint
             .map(|endpoint| {
                 endpoint.parse::<Registry>().map_err(|error| {
-                    AcquireError::Invalid(format!(
-                        "registry `{endpoint}` is not a valid name: {error}"
-                    ))
+                    Error::invalid(format!("registry `{endpoint}` is not a valid name: {error}"))
                 })
             })
             .transpose()?;
         match (self.config.resolve_registry(package), named) {
-            (Some(routed), Some(named)) if *routed != named => Err(AcquireError::Denied(format!(
+            (Some(routed), Some(named)) if *routed != named => Err(Error::denied(format!(
                 "`{package}` is routed to `{routed}` by the deployment's `registries`; it cannot \
                  be fetched from `{named}`"
             ))),
             (Some(routed), _) => Ok(Origin::Routed(routed.clone())),
             (None, Some(named)) => Ok(Origin::Named(named)),
-            (None, None) => Err(AcquireError::NotFound(format!(
+            (None, None) => Err(Error::not_found(format!(
                 "no registry routes `{reference}`: the load names none, the deployment's \
                  `registries` routes neither the `{}` namespace nor a default, and {}",
                 package.namespace(),
@@ -151,17 +147,16 @@ impl<S: PackageStore> RegistryClient<S> {
 
     async fn acquire(
         &self, package: &str, endpoint: Option<&str>, grants: &Grants,
-    ) -> Result<Vec<u8>, AcquireError> {
-        let reference: Reference = package
-            .parse()
-            .map_err(|error: anyhow::Error| AcquireError::Invalid(format!("{error:#}")))?;
+    ) -> Result<Vec<u8>, Error> {
+        let reference: Reference =
+            package.parse().map_err(|error: anyhow::Error| Error::invalid(format!("{error:#}")))?;
 
         // the store answers first, with no network
         let stored = self
             .store
             .get(&reference)
             .await
-            .map_err(|error| AcquireError::Unavailable(format!("{error:#}")))?;
+            .map_err(|error| Error::unavailable(format!("{error:#}")))?;
         if let Some(bytes) = stored {
             tracing::info!(package, digest = %Digest::of(&bytes), "package served from the store");
             return Ok(bytes);
@@ -202,7 +197,7 @@ impl<S: PackageStore> RegistryClient<S> {
     // alone leaves here, so nothing pre-compiled is ever stored.
     async fn fetch(
         &self, reference: &Reference, origin: &Origin, grants: &Grants,
-    ) -> Result<Vec<u8>, AcquireError> {
+    ) -> Result<Vec<u8>, Error> {
         let (bytes, expected) = match origin {
             Origin::Named(registry) if !self.serves_locally(registry) => {
                 Named::new(&self.config, registry, grants, self.max_bytes)?.fetch(reference).await?
@@ -215,13 +210,13 @@ impl<S: PackageStore> RegistryClient<S> {
         let resolved = Digest::of(&bytes);
         if resolved != expected {
             // the registry misdelivered; a retry may serve honest bytes
-            return Err(AcquireError::Unavailable(format!(
+            return Err(Error::unavailable(format!(
                 "package `{reference}` content hashes to {resolved}, not the registry digest \
                  {expected}"
             )));
         }
         if Engine::detect_precompiled(&bytes).is_some() {
-            return Err(AcquireError::Invalid(format!(
+            return Err(Error::invalid(format!(
                 "package `{reference}` is pre-compiled, but a package admits raw wasm alone"
             )));
         }
@@ -231,7 +226,7 @@ impl<S: PackageStore> RegistryClient<S> {
     // Resolve the release and stream its content over wasm-pkg-client.
     async fn pull(
         &self, reference: &Reference, registry: &Registry,
-    ) -> Result<(Vec<u8>, Digest), AcquireError> {
+    ) -> Result<(Vec<u8>, Digest), Error> {
         let package = reference.package();
         let client = self.client(package, registry);
         let release = client
@@ -239,24 +234,25 @@ impl<S: PackageStore> RegistryClient<S> {
             .await
             .map_err(|error| release_error(&error, format!("resolving `{reference}`: {error}")))?;
         let expected: Digest = release.content_digest.to_string().parse().map_err(|error| {
-            AcquireError::Unsupported(format!(
+            Error::unsupported(format!(
                 "the registry digest for `{reference}` is unsupported: {error}"
             ))
         })?;
 
-        let content = client.stream_content(package, &release).await.map_err(|error| {
-            AcquireError::Unavailable(format!("fetching `{reference}`: {error}"))
-        })?;
+        let content = client
+            .stream_content(package, &release)
+            .await
+            .map_err(|error| Error::unavailable(format!("fetching `{reference}`: {error}")))?;
         let bytes = match collect(content, self.max_bytes).await {
             Ok(bytes) => bytes,
             Err(StreamError::TooLarge) => {
-                return Err(AcquireError::Invalid(over_limit(
+                return Err(Error::invalid(over_limit(
                     &format!("package `{reference}`"),
                     self.max_bytes,
                 )));
             }
             Err(StreamError::Read(error)) => {
-                return Err(AcquireError::Unavailable(format!("reading `{reference}`: {error}")));
+                return Err(Error::unavailable(format!("reading `{reference}`: {error}")));
             }
         };
         Ok((bytes, expected))
@@ -273,7 +269,7 @@ impl<S: PackageStore> RegistryClient<S> {
 impl<S: PackageStore> RegistrySource for RegistryClient<S> {
     fn acquire<'a>(
         &'a self, package: &'a str, endpoint: Option<&'a str>, grants: &'a Grants,
-    ) -> BoxFuture<'a, Result<Vec<u8>, AcquireError>> {
+    ) -> BoxFuture<'a, Result<Vec<u8>, Error>> {
         self.acquire(package, endpoint, grants).boxed()
     }
 }
@@ -295,26 +291,24 @@ impl Origin {
 
 // What a registry's answer to a release lookup says: the release is absent,
 // the request is malformed, or the registry failed and a retry may succeed.
-fn release_error(error: &wasm_pkg_client::Error, detail: String) -> AcquireError {
-    use wasm_pkg_client::Error;
+fn release_error(error: &wasm_pkg_client::Error, detail: String) -> Error {
+    use wasm_pkg_client::Error as Pkg;
 
     match error {
-        Error::PackageNotFound | Error::VersionNotFound(_) | Error::NoRegistryForNamespace(_) => {
-            AcquireError::NotFound(detail)
+        Pkg::PackageNotFound | Pkg::VersionNotFound(_) | Pkg::NoRegistryForNamespace(_) => {
+            Error::not_found(detail)
         }
-        Error::RegistryError(source) | Error::RegistryMetadataError(source)
-            if is_not_found(source) =>
-        {
-            AcquireError::NotFound(detail)
+        Pkg::RegistryError(source) | Pkg::RegistryMetadataError(source) if is_not_found(source) => {
+            Error::not_found(detail)
         }
-        Error::IoError(source) if source.kind() == io::ErrorKind::NotFound => {
-            AcquireError::NotFound(detail)
+        Pkg::IoError(source) if source.kind() == io::ErrorKind::NotFound => {
+            Error::not_found(detail)
         }
-        Error::InvalidPackageRef(_)
-        | Error::InvalidVersion(_)
-        | Error::InvalidLabel(_)
-        | Error::InvalidRegistry(_) => AcquireError::Invalid(detail),
-        _ => AcquireError::Unavailable(detail),
+        Pkg::InvalidPackageRef(_)
+        | Pkg::InvalidVersion(_)
+        | Pkg::InvalidLabel(_)
+        | Pkg::InvalidRegistry(_) => Error::invalid(detail),
+        _ => Error::unavailable(detail),
     }
 }
 

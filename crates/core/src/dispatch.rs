@@ -101,6 +101,9 @@ pub trait Dispatcher: Send + Sync + 'static {
     ///   another interface. `None` discovers the unique exported interface
     ///   carrying a function named `func`.
     /// - A store-bound handle in `args` or the results fails the call.
+    /// - The error downcasts to [`Error`](crate::Error) when the target
+    ///   fails to load, or the call fails on it, such as a
+    ///   [`Timeout`](crate::ErrorKind::Timeout).
     fn invoke(
         &self, caller: ChainCtx, target: GuestId, interface: Option<String>, func: String,
         args: Vec<Val>,

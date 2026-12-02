@@ -13,12 +13,12 @@
 //! deployment's `[registry."<name>".oci]` settings are the only credentials a
 //! request carries.
 
-use std::error::Error;
+use std::error::Error as StdError;
 use std::fmt::{self, Display};
 use std::iter;
 
 use http_auth::ChallengeParser;
-use omnia_core::{AcquireError, Digest, Grants};
+use omnia_core::{Digest, Error, ErrorKind, Grants};
 use reqwest::header::{ACCEPT, WWW_AUTHENTICATE};
 use reqwest::{RequestBuilder, Response, StatusCode, Url, redirect};
 use secrecy::ExposeSecret as _;
@@ -48,11 +48,11 @@ pub struct Named<'a> {
 impl<'a> Named<'a> {
     pub fn new(
         config: &Config, registry: &'a Registry, grants: &'a Grants, max_bytes: usize,
-    ) -> Result<Self, AcquireError> {
+    ) -> Result<Self, Error> {
         let settings = config.registry_config(registry);
         let backend = settings.and_then(|settings| settings.default_backend());
         if let Some(backend) = backend.filter(|backend| *backend != "oci") {
-            return Err(AcquireError::Unavailable(format!(
+            return Err(Error::unavailable(format!(
                 "registry `{registry}` is configured with the `{backend}` backend, and a fetch \
                  from a registry a load names speaks `oci` alone"
             )));
@@ -64,7 +64,7 @@ impl<'a> Named<'a> {
             .map(OciRegistryConfig::try_from)
             .transpose()
             .map_err(|error| {
-                AcquireError::Unavailable(format!(
+                Error::unavailable(format!(
                     "reading the `oci` settings of registry `{registry}`: {error}"
                 ))
             })?
@@ -76,7 +76,7 @@ impl<'a> Named<'a> {
             .map(reqwest::Certificate::try_from)
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| {
-                AcquireError::Unavailable(format!(
+                Error::unavailable(format!(
                     "reading the root certificates of registry `{registry}`: {error}"
                 ))
             })?;
@@ -88,7 +88,7 @@ impl<'a> Named<'a> {
             .tls_danger_accept_invalid_certs(client_config.accept_invalid_certificates)
             .build()
             .map_err(|error| {
-                AcquireError::Unavailable(format!(
+                Error::unavailable(format!(
                     "building the client for registry `{registry}`: {error}"
                 ))
             })?;
@@ -105,7 +105,7 @@ impl<'a> Named<'a> {
     }
 
     // The release's one layer and the digest its manifest names for it.
-    pub async fn fetch(&self, reference: &Reference) -> Result<(Vec<u8>, Digest), AcquireError> {
+    pub async fn fetch(&self, reference: &Reference) -> Result<(Vec<u8>, Digest), Error> {
         let (host, prefix) = self.locate().await?;
         let package = reference.package();
         let repository =
@@ -116,7 +116,7 @@ impl<'a> Named<'a> {
         let url = parse(&format!("{base}/manifests/{}", reference.version()))?;
         let (response, auth) = self.manifest(&url, &repository).await?;
         if response.status() == StatusCode::NOT_FOUND {
-            return Err(AcquireError::NotFound(format!(
+            return Err(Error::not_found(format!(
                 "resolving `{reference}`: `{url}` answered {}",
                 response.status()
             )));
@@ -128,12 +128,12 @@ impl<'a> Named<'a> {
             .map_err(|error| error.to_string())
             .and_then(Manifest::layer)
             .map_err(|why| {
-                AcquireError::Unavailable(format!(
+                Error::unavailable(format!(
                     "resolving `{reference}`: `{url}` is not a wasm component's manifest: {why}"
                 ))
             })?;
         let expected: Digest = layer.parse().map_err(|error| {
-            AcquireError::Unsupported(format!(
+            Error::unsupported(format!(
                 "the registry digest for `{reference}` is unsupported: {error}"
             ))
         })?;
@@ -151,7 +151,7 @@ impl<'a> Named<'a> {
     // and the prefix its repositories take. Metadata that is missing or fails
     // to load leaves the defaults, as wasm-pkg-client's does, but a hop the
     // grants refuse fails the fetch, and so does a body past the size limit.
-    async fn locate(&self) -> Result<(String, Option<String>), AcquireError> {
+    async fn locate(&self) -> Result<(String, Option<String>), Error> {
         let scheme = match self.registry.host() {
             "localhost" | "127.0.0.1" => "http",
             _ => "https",
@@ -164,7 +164,7 @@ impl<'a> Named<'a> {
                         serde_json::from_slice::<RegistryMetadata>(&body).ok().unwrap_or_default()
                     }
                     Err(ReadError::TooLarge) => {
-                        return Err(AcquireError::Invalid(super::over_limit(
+                        return Err(Error::invalid(super::over_limit(
                             &format!("`{url}`"),
                             self.max_bytes,
                         )));
@@ -172,7 +172,8 @@ impl<'a> Named<'a> {
                     Err(ReadError::Failed(_)) => RegistryMetadata::default(),
                 }
             }
-            Ok(_) | Err(AcquireError::Unavailable(_)) => RegistryMetadata::default(),
+            Ok(_) => RegistryMetadata::default(),
+            Err(error) if error.kind() == ErrorKind::Unavailable => RegistryMetadata::default(),
             Err(error) => return Err(error),
         };
 
@@ -180,7 +181,7 @@ impl<'a> Named<'a> {
             && let Some(protocol) =
                 metadata.preferred_protocol().filter(|protocol| *protocol != "oci")
         {
-            return Err(AcquireError::Unavailable(format!(
+            return Err(Error::unavailable(format!(
                 "registry `{}` prefers the `{protocol}` protocol, and a fetch from a registry a \
                  load names speaks `oci` alone",
                 self.registry
@@ -189,7 +190,7 @@ impl<'a> Named<'a> {
         let oci = metadata
             .protocol_config::<OciMetadata>("oci")
             .map_err(|error| {
-                AcquireError::Unavailable(format!(
+                Error::unavailable(format!(
                     "reading the metadata of registry `{}`: {error}",
                     self.registry
                 ))
@@ -218,9 +219,7 @@ impl<'a> Named<'a> {
 
     // The manifest, asked for anonymously first. A `401` says how the
     // registry authenticates, and one retry authenticates so.
-    async fn manifest(
-        &self, url: &Url, repository: &str,
-    ) -> Result<(Response, Auth<'_>), AcquireError> {
+    async fn manifest(&self, url: &Url, repository: &str) -> Result<(Response, Auth<'_>), Error> {
         let request = |auth: &Auth| {
             auth.apply(self.client.get(url.clone()).header(ACCEPT, MANIFEST_MEDIA_TYPE))
         };
@@ -238,7 +237,7 @@ impl<'a> Named<'a> {
     // credentials themselves.
     async fn authenticate(
         &self, unauthorized: &Response, repository: &str,
-    ) -> Result<Auth<'_>, AcquireError> {
+    ) -> Result<Auth<'_>, Error> {
         let challenge = unauthorized
             .headers()
             .get(WWW_AUTHENTICATE)
@@ -246,7 +245,7 @@ impl<'a> Named<'a> {
             .and_then(bearer);
         let Some((realm, service)) = challenge else {
             return self.credentials.as_ref().map(Auth::Basic).ok_or_else(|| {
-                AcquireError::Unavailable(format!(
+                Error::unavailable(format!(
                     "registry `{}` asks for credentials, and the deployment sets none for it",
                     self.registry
                 ))
@@ -271,16 +270,16 @@ impl<'a> Named<'a> {
             .ok()
             .and_then(|token| token.token.or(token.access_token))
             .map(Auth::Bearer)
-            .ok_or_else(|| AcquireError::Unavailable(format!("the realm `{url}` issued no token")))
+            .ok_or_else(|| Error::unavailable(format!("the realm `{url}` issued no token")))
     }
 
     // Every request the fetch makes passes here, so its host is held to the
     // grants before anything connects, and the client's policy holds each
     // redirect after.
-    async fn send(&self, request: RequestBuilder) -> Result<Response, AcquireError> {
+    async fn send(&self, request: RequestBuilder) -> Result<Response, Error> {
         let request = request
             .build()
-            .map_err(|error| AcquireError::Unavailable(format!("building a request: {error}")))?;
+            .map_err(|error| Error::unavailable(format!("building a request: {error}")))?;
         let url = request.url().clone();
         let host = url.host_str().unwrap_or_default();
         if !self.grants.allows_host(host) {
@@ -290,15 +289,15 @@ impl<'a> Named<'a> {
             if let Some(host) = redirect_denied(&error) {
                 return self.leads_to(host);
             }
-            AcquireError::Unavailable(format!(
+            Error::unavailable(format!(
                 "fetching `{url}`: {:#}",
                 anyhow::Error::new(error.without_url())
             ))
         })
     }
 
-    fn leads_to(&self, host: &str) -> AcquireError {
-        AcquireError::Denied(format!(
+    fn leads_to(&self, host: &str) -> Error {
+        Error::denied(format!(
             "registry `{}` leads to `{host}`, a host the loading guest's grants do not reach",
             self.registry
         ))
@@ -415,18 +414,15 @@ async fn read(mut response: Response, url: &Url, max_bytes: usize) -> Result<Vec
     Ok(bytes)
 }
 
-fn refused(error: ReadError, url: &Url, max_bytes: usize, context: &str) -> AcquireError {
+fn refused(error: ReadError, url: &Url, max_bytes: usize, context: &str) -> Error {
     match error {
-        ReadError::TooLarge => {
-            AcquireError::Invalid(super::over_limit(&format!("`{url}`"), max_bytes))
-        }
-        ReadError::Failed(detail) => AcquireError::Unavailable(format!("{context}: {detail}")),
+        ReadError::TooLarge => Error::invalid(super::over_limit(&format!("`{url}`"), max_bytes)),
+        ReadError::Failed(detail) => Error::unavailable(format!("{context}: {detail}")),
     }
 }
 
-fn parse(url: &str) -> Result<Url, AcquireError> {
-    Url::parse(url)
-        .map_err(|error| AcquireError::Unavailable(format!("`{url}` is not a URL: {error}")))
+fn parse(url: &str) -> Result<Url, Error> {
+    Url::parse(url).map_err(|error| Error::unavailable(format!("`{url}` is not a URL: {error}")))
 }
 
 // reqwest is built with `rustls-no-provider`, so a process provider must be
@@ -450,7 +446,7 @@ fn held_redirects(grants: Grants) -> redirect::Policy {
 }
 
 fn redirect_denied(error: &reqwest::Error) -> Option<&str> {
-    iter::successors(Some(error as &(dyn Error + 'static)), |&error| error.source())
+    iter::successors(Some(error as &(dyn StdError + 'static)), |&error| error.source())
         .find_map(|error| error.downcast_ref::<RedirectDenied>())
         .map(|denied| denied.0.as_str())
 }
@@ -464,4 +460,4 @@ impl Display for RedirectDenied {
     }
 }
 
-impl Error for RedirectDenied {}
+impl StdError for RedirectDenied {}

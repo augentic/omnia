@@ -22,14 +22,15 @@ use self::admission::{Loads, Seats};
 pub use self::enter::Entered;
 use self::gate::Gate;
 pub use self::gate::{Invocations, Slot};
-pub use self::lease::{Bound, Lease, LeaseError};
+pub use self::lease::{Bound, Lease};
 use crate::artifact::component;
 use crate::digest::Digest;
+use crate::error::Error;
 use crate::extensions::Extensions;
 use crate::mount::MountRegistry;
 use crate::registry::{Guest, GuestId, PublishError, Routes, ensure_granted};
 use crate::seam::LinkSeam;
-use crate::source::{AcquireError, LoadedGuest, RegistrySource, Source, SourceSpec, Verified};
+use crate::source::{LoadedGuest, RegistrySource, Source, SourceSpec, Verified};
 use crate::store::{Stdio, StoreBase};
 use crate::{Backends, ChainCtx, Dispatcher, Grants, Registry, RuntimeOptions, StoreCtx};
 
@@ -225,27 +226,29 @@ impl<B: Backends> Runtime<B> {
     ///
     /// # Errors
     ///
-    /// - [`GuestError::Unregistered`] for an identity the deployment neither
-    ///   registered nor declares.
-    /// - [`GuestError::NotFound`], [`GuestError::Denied`],
-    ///   [`GuestError::Unsupported`], or [`GuestError::Unavailable`] when the
-    ///   source did not produce its bytes, as [`acquire`](Self::acquire)
-    ///   reports.
-    /// - [`GuestError::Denied`] when the component imports code from a
-    ///   package its entry's grants do not reach.
-    /// - [`GuestError::Invalid`] when the bytes miss the pin, are a
-    ///   pre-compiled artifact where raw wasm alone is admitted, do not load
-    ///   as a component, or disagree with a registered guest on a linked
+    /// - [`NotFound`](crate::ErrorKind::NotFound) for an identity the
+    ///   deployment neither registered nor declares.
+    /// - [`NotFound`](crate::ErrorKind::NotFound),
+    ///   [`Denied`](crate::ErrorKind::Denied),
+    ///   [`Invalid`](crate::ErrorKind::Invalid),
+    ///   [`Unsupported`](crate::ErrorKind::Unsupported), or
+    ///   [`Unavailable`](crate::ErrorKind::Unavailable) when the source did
+    ///   not produce its bytes, as [`acquire`](Self::acquire) reports.
+    /// - [`Denied`](crate::ErrorKind::Denied) when the component imports code
+    ///   from a package its entry's grants do not reach.
+    /// - [`Invalid`](crate::ErrorKind::Invalid) when the bytes miss the pin,
+    ///   are a pre-compiled artifact where raw wasm alone is admitted, do not
+    ///   load as a component, or disagree with a registered guest on a linked
     ///   function's signature.
-    /// - [`GuestError::Internal`] when the registration failed, or the load
-    ///   panicked.
-    pub async fn guest(&self, id: &GuestId) -> Result<Arc<Guest<B>>, GuestError> {
+    /// - [`Other`](crate::ErrorKind::Other) when the registration failed, or
+    ///   the load panicked.
+    pub async fn guest(&self, id: &GuestId) -> Result<Arc<Guest<B>>, Error> {
         let registry = self.registry();
         if let Some(guest) = registry.get(id) {
             return Ok(guest);
         }
         if registry.declared(id).is_none() {
-            return Err(GuestError::Unregistered(id.clone()));
+            return Err(unregistered(id));
         }
 
         let (runtime, owned) = (self.clone(), id.clone());
@@ -256,13 +259,13 @@ impl<B: Backends> Runtime<B> {
     // The load every first use of a declared guest joins while it runs. It
     // looks again first, since a load that ended after its caller looked has
     // registered the guest.
-    async fn load_declared(&self, id: &GuestId) -> Result<Arc<Guest<B>>, GuestError> {
+    async fn load_declared(&self, id: &GuestId) -> Result<Arc<Guest<B>>, Error> {
         let registry = self.registry();
         if let Some(guest) = registry.get(id) {
             return Ok(guest);
         }
         let Some(entry) = registry.declared(id) else {
-            return Err(GuestError::Unregistered(id.clone()));
+            return Err(unregistered(id));
         };
         let bytes = self.acquire(entry.spec(), None, &Grants::all()).await?;
         self.admit_bytes(id.clone(), bytes, Policy::Declared(entry)).await
@@ -279,50 +282,52 @@ impl<B: Backends> Runtime<B> {
     ///
     /// Getting a package is capped at
     /// [`package_timeout`](crate::RuntimeOptions::package_timeout). Past the
-    /// cap the load fails as [`GuestError::Unavailable`]. The cap covers the
-    /// package store and the registry, including a [`RegistrySource`] an
-    /// embedder supplies, and not the compile that follows.
+    /// cap the load fails as [`Unavailable`](crate::ErrorKind::Unavailable).
+    /// The cap covers the package store and the registry, including a
+    /// [`RegistrySource`] an embedder supplies, and not the compile that
+    /// follows.
     ///
     /// # Errors
     ///
-    /// - [`GuestError::NotFound`] when no file is at the path, or nothing
-    ///   routes the package or holds its release.
-    /// - [`GuestError::Denied`] or [`GuestError::Invalid`] when the
-    ///   [`RegistrySource`] refuses the package as its [`AcquireError`]
-    ///   names.
-    /// - [`GuestError::Unsupported`] when the runtime has no registry client
-    ///   to fetch a package, or its client cannot serve the request.
-    /// - [`GuestError::Unavailable`] when the file, the store, or the
-    ///   registry did not produce the bytes, or getting the package outlasted
-    ///   its [`package_timeout`](crate::RuntimeOptions::package_timeout).
+    /// - [`NotFound`](crate::ErrorKind::NotFound) when no file is at the
+    ///   path, or nothing routes the package or holds its release.
+    /// - [`Denied`](crate::ErrorKind::Denied) or
+    ///   [`Invalid`](crate::ErrorKind::Invalid) when the [`RegistrySource`]
+    ///   refuses the package.
+    /// - [`Unsupported`](crate::ErrorKind::Unsupported) when the runtime has
+    ///   no registry client to fetch a package, or its client cannot serve
+    ///   the request.
+    /// - [`Unavailable`](crate::ErrorKind::Unavailable) when the file, the
+    ///   store, or the registry did not produce the bytes, or getting the
+    ///   package outlasted its
+    ///   [`package_timeout`](crate::RuntimeOptions::package_timeout).
     pub async fn acquire(
         &self, spec: &SourceSpec, endpoint: Option<&str>, grants: &Grants,
-    ) -> Result<Vec<u8>, GuestError> {
+    ) -> Result<Vec<u8>, Error> {
         match spec {
             SourceSpec::Package(package) => {
                 let limit = self.options().package_timeout;
                 let Some(packages) = &self.inner.packages else {
-                    return Err(GuestError::Unsupported(format!(
+                    return Err(Error::unsupported(format!(
                         "package `{package}` cannot be fetched: this runtime has no registry \
                          client; build omnia with the `loader` feature"
                     )));
                 };
-                match tokio::time::timeout(limit, packages.acquire(package, endpoint, grants)).await
-                {
-                    Ok(Ok(bytes)) => Ok(bytes),
-                    Ok(Err(error)) => Err(guest_error(error)),
-                    Err(_elapsed) => Err(GuestError::Unavailable(format!(
-                        "fetching package `{package}` timed out after {}ms",
-                        limit.as_millis()
-                    ))),
-                }
+                tokio::time::timeout(limit, packages.acquire(package, endpoint, grants))
+                    .await
+                    .unwrap_or_else(|_elapsed| {
+                        Err(Error::unavailable(format!(
+                            "fetching package `{package}` timed out after {}ms",
+                            limit.as_millis()
+                        )))
+                    })
             }
             SourceSpec::Path(path) => tokio::fs::read(path).await.map_err(|error| {
                 let reason = format!("reading `{}`: {error}", path.display());
                 if error.kind() == io::ErrorKind::NotFound {
-                    GuestError::NotFound(reason)
+                    Error::not_found(reason)
                 } else {
-                    GuestError::Unavailable(reason)
+                    Error::unavailable(reason)
                 }
             }),
             SourceSpec::Bytes(bytes) => Ok(bytes.to_vec()),
@@ -339,26 +344,26 @@ impl<B: Backends> Runtime<B> {
     ///
     /// # Errors
     ///
-    /// - [`GuestError::Denied`] for caller-named bytes under a name the
-    ///   deployment declares.
-    /// - [`GuestError::Invalid`] for caller-named grants that do not
-    ///   validate.
-    /// - [`GuestError::Internal`] for a declared policy whose entry is not
-    ///   the deployment's own for `id`.
-    pub fn admits(&self, id: &GuestId, policy: &Policy<'_>) -> Result<(), GuestError> {
+    /// - [`Denied`](crate::ErrorKind::Denied) for caller-named bytes under a
+    ///   name the deployment declares.
+    /// - [`Invalid`](crate::ErrorKind::Invalid) for caller-named grants that
+    ///   do not validate.
+    /// - [`Other`](crate::ErrorKind::Other) for a declared policy whose entry
+    ///   is not the deployment's own for `id`.
+    pub fn admits(&self, id: &GuestId, policy: &Policy<'_>) -> Result<(), Error> {
         match (policy, self.registry().declared(id)) {
             (Policy::Declared(entry), Some(own)) if entry.id() == id && *entry == own => Ok(()),
-            (Policy::Declared(_), _) => Err(GuestError::Internal(format!(
+            (Policy::Declared(_), _) => Err(Error::other(format!(
                 "guest `{id}` was offered under a declared policy whose entry is not this \
                  deployment's own"
             ))),
-            (Policy::CallerNamed { .. }, Some(_)) => Err(GuestError::Denied(format!(
+            (Policy::CallerNamed { .. }, Some(_)) => Err(Error::denied(format!(
                 "`{id}` is a guest this deployment declares, bound by its entry alone; load it \
                  as the declared guest `{id}`, whose source and pin are the deployment's"
             ))),
             (Policy::CallerNamed { grants, .. }, None) => {
                 self.validate_grants(grants).map_err(|error| {
-                    GuestError::Invalid(format!("guest `{id}` has invalid grants: {error:#}"))
+                    Error::invalid(format!("guest `{id}` has invalid grants: {error:#}"))
                 })
             }
         }
@@ -400,22 +405,23 @@ impl<B: Backends> Runtime<B> {
     ///
     /// # Errors
     ///
-    /// - [`GuestError::Denied`] for caller-named bytes under a name the
-    ///   deployment declares or active under other grants, or a component
-    ///   importing code from a package its grants do not reach.
-    /// - [`GuestError::Invalid`] when a declared entry's bytes miss its pin,
-    ///   caller-named grants do not [validate](Grants::validate), or the
-    ///   bytes are a pre-compiled artifact where raw wasm alone is admitted,
-    ///   do not load as a component, or disagree with a registered guest on a
-    ///   linked function's signature.
-    /// - [`GuestError::Conflict`] when caller-named bytes miss the pin, or
-    ///   the name is active under other bytes.
-    /// - [`GuestError::Internal`] for a declared policy whose entry is not
-    ///   the deployment's own, or when a racing admission seated the name and
-    ///   it was deregistered before it could be attested.
+    /// - [`Denied`](crate::ErrorKind::Denied) for caller-named bytes under a
+    ///   name the deployment declares or active under other grants, or a
+    ///   component importing code from a package its grants do not reach.
+    /// - [`Invalid`](crate::ErrorKind::Invalid) when a declared entry's bytes
+    ///   miss its pin, caller-named grants do not
+    ///   [validate](Grants::validate), or the bytes are a pre-compiled
+    ///   artifact where raw wasm alone is admitted, do not load as a
+    ///   component, or disagree with a registered guest on a linked
+    ///   function's signature.
+    /// - [`Conflict`](crate::ErrorKind::Conflict) when caller-named bytes
+    ///   miss the pin, or the name is active under other bytes.
+    /// - [`Other`](crate::ErrorKind::Other) for a declared policy whose entry
+    ///   is not the deployment's own, or when a racing admission seated the
+    ///   name and it was deregistered before it could be attested.
     pub async fn admit_bytes(
         &self, id: GuestId, bytes: Vec<u8>, policy: Policy<'_>,
-    ) -> Result<Arc<Guest<B>>, GuestError> {
+    ) -> Result<Arc<Guest<B>>, Error> {
         self.admits(&id, &policy)?;
         let grants = match policy {
             Policy::Declared(entry) => entry.grants(),
@@ -423,7 +429,7 @@ impl<B: Backends> Runtime<B> {
         };
 
         // verify under the policy
-        let invalid = |error: anyhow::Error| GuestError::Invalid(format!("{error:#}"));
+        let invalid = |error: anyhow::Error| Error::invalid(format!("{error:#}"));
         let verified = match policy {
             Policy::Declared(entry) => entry.verified(bytes).map_err(invalid)?,
             Policy::CallerNamed { pin, .. } => {
@@ -431,12 +437,10 @@ impl<B: Backends> Runtime<B> {
                 if let Some(pin) = pin
                     && pin != found
                 {
-                    return Err(GuestError::Conflict {
+                    return Err(Error::conflict(
                         found,
-                        detail: format!(
-                            "guest `{id}` resolved to {found}, not its declared digest {pin}"
-                        ),
-                    });
+                        format!("guest `{id}` resolved to {found}, not its declared digest {pin}"),
+                    ));
                 }
                 Verified::wasm(bytes).map_err(invalid)?
             }
@@ -448,23 +452,21 @@ impl<B: Backends> Runtime<B> {
             return Ok(guest);
         }
         let standing = self.registry().get(&id).ok_or_else(|| {
-            GuestError::Internal(format!(
+            Error::other(format!(
                 "guest `{id}` was admitted by a racing load and deregistered before it could be \
                  attested"
             ))
         })?;
         match policy {
-            Policy::CallerNamed { .. } if standing.digest() != digest => {
-                Err(GuestError::Conflict {
-                    found: digest,
-                    detail: format!(
-                        "guest `{id}` is active under other bytes ({}, not {digest})",
-                        standing.digest()
-                    ),
-                })
-            }
+            Policy::CallerNamed { .. } if standing.digest() != digest => Err(Error::conflict(
+                digest,
+                format!(
+                    "guest `{id}` is active under other bytes ({}, not {digest})",
+                    standing.digest()
+                ),
+            )),
             Policy::CallerNamed { grants, .. } if standing.grants().as_ref() != grants => {
-                Err(GuestError::Denied(format!(
+                Err(Error::denied(format!(
                     "guest `{id}` is active under other grants than this admission names"
                 )))
             }
@@ -686,17 +688,18 @@ impl<B: Backends> Runtime<B> {
     ///
     /// # Errors
     ///
-    /// - [`GuestError::Denied`] for a name the deployment declares, or a
-    ///   component importing code from a package `grants` do not reach.
-    /// - [`GuestError::Conflict`] for a name already registered, by an
-    ///   earlier or a racing registration.
-    /// - [`GuestError::Invalid`] for `grants` that do not
+    /// - [`Denied`](crate::ErrorKind::Denied) for a name the deployment
+    ///   declares, or a component importing code from a package `grants` do
+    ///   not reach.
+    /// - [`Conflict`](crate::ErrorKind::Conflict) for a name already
+    ///   registered, by an earlier or a racing registration.
+    /// - [`Invalid`](crate::ErrorKind::Invalid) for `grants` that do not
     ///   [validate](Grants::validate), or bytes that do not load as a
     ///   component against the deployment's host set or that disagree with a
     ///   registered guest on a linked function's signature.
     pub async fn admit(
         &self, id: GuestId, verified: Verified, grants: Grants,
-    ) -> Result<(), GuestError> {
+    ) -> Result<(), Error> {
         let policy = Policy::CallerNamed {
             pin: None,
             grants: &grants,
@@ -705,10 +708,7 @@ impl<B: Backends> Runtime<B> {
         let found = verified.digest();
         match self.seat(id.clone(), verified, grants).await? {
             Some(_) => Ok(()),
-            None => Err(GuestError::Conflict {
-                found,
-                detail: format!("guest `{id}` is already registered"),
-            }),
+            None => Err(Error::conflict(found, format!("guest `{id}` is already registered"))),
         }
     }
 
@@ -720,7 +720,7 @@ impl<B: Backends> Runtime<B> {
     // once the other publishes, or seats its own bytes when the other fails.
     async fn seat(
         &self, id: GuestId, verified: Verified, grants: Grants,
-    ) -> Result<Option<Arc<Guest<B>>>, GuestError> {
+    ) -> Result<Option<Arc<Guest<B>>>, Error> {
         let registry = self.registry();
 
         // hold the identity, then check it is free; the publish below re-checks transactionally
@@ -732,12 +732,12 @@ impl<B: Backends> Runtime<B> {
         let digest = verified.digest();
         let component = component(registry.engine(), verified)
             .await
-            .map_err(|error| GuestError::Invalid(format!("validating `{id}`: {error:#}")))?;
+            .map_err(|error| Error::invalid(format!("validating `{id}`: {error:#}")))?;
         ensure_granted(&id, &component, registry.engine(), &grants)
-            .map_err(|error| GuestError::Denied(format!("{error:#}")))?;
+            .map_err(|error| Error::denied(format!("{error:#}")))?;
         let instance_pre = registry
             .instantiate_late(&id, &component)
-            .map_err(|error| GuestError::Invalid(format!("pre-instantiating `{id}`: {error:#}")))?;
+            .map_err(|error| Error::invalid(format!("pre-instantiating `{id}`: {error:#}")))?;
         let guest = Arc::new(Guest::local(id.clone(), instance_pre, digest, grants));
 
         match registry.publish(Arc::clone(&guest)) {
@@ -746,7 +746,7 @@ impl<B: Backends> Runtime<B> {
                 Ok(Some(guest))
             }
             Err(PublishError::Occupied) => Ok(None),
-            Err(PublishError::Skew(error)) => Err(GuestError::Invalid(format!("{error:#}"))),
+            Err(PublishError::Skew(error)) => Err(Error::invalid(format!("{error:#}"))),
         }
     }
 
@@ -882,55 +882,8 @@ pub enum Policy<'a> {
     },
 }
 
-fn guest_error(error: AcquireError) -> GuestError {
-    match error {
-        AcquireError::NotFound(reason) => GuestError::NotFound(reason),
-        AcquireError::Denied(reason) => GuestError::Denied(reason),
-        AcquireError::Invalid(reason) => GuestError::Invalid(reason),
-        AcquireError::Unsupported(reason) => GuestError::Unsupported(reason),
-        AcquireError::Unavailable(reason) => GuestError::Unavailable(reason),
-    }
-}
-
-/// Why the runtime could not produce the guest an identity names, from
-/// [`Runtime::guest`] or [`Runtime::admit_bytes`].
-#[derive(Clone, Debug, thiserror::Error)]
-pub enum GuestError {
-    /// The deployment neither registered nor declares the identity.
-    #[error("guest `{0}` is not registered")]
-    Unregistered(GuestId),
-    /// The source names nothing: no file is at its path, or nothing routes
-    /// its package or holds the release.
-    #[error("{0}")]
-    NotFound(String),
-    /// The deployment does not grant the bytes, such as caller-named bytes
-    /// under a name it declares.
-    #[error("{0}")]
-    Denied(String),
-    /// The request or the bytes are invalid. The bytes miss the
-    /// deployment's pin, are a pre-compiled artifact where raw wasm alone is
-    /// admitted, do not load as a component against the deployment's host
-    /// set, or disagree with a registered guest on a linked function's
-    /// signature.
-    #[error("{0}")]
-    Invalid(String),
-    /// The runtime cannot serve the request, such as a package with no
-    /// registry client to fetch it.
-    #[error("{0}")]
-    Unsupported(String),
-    /// The source could not produce its bytes. A retry may succeed.
-    #[error("{0}")]
-    Unavailable(String),
-    /// Caller-named bytes missed their pin, or the name is active under
-    /// other bytes.
-    #[error("{detail}")]
-    Conflict {
-        /// The digest of the bytes offered.
-        found: Digest,
-        /// What did not hold.
-        detail: String,
-    },
-    /// The registration itself failed, or a first-use load panicked.
-    #[error("{0}")]
-    Internal(String),
+// A guest that loads an undeclared name through `omnia:plugins` reads this
+// detail as it stands.
+fn unregistered(id: &GuestId) -> Error {
+    Error::not_found(format!("no guest `{id}` is declared by this deployment or registered"))
 }

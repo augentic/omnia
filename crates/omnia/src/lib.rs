@@ -19,12 +19,11 @@ pub use futures;
 pub use omnia_compile as compile;
 #[doc(inline)]
 pub use omnia_core::{
-    AcquireError, Backends, Bound, ChainCtx, ChainPolicy, CompileOptions, Connect, Digest,
-    Dispatcher, Entered, ExitStatus, Extensions, FromEnv, FutureResult, Grants, Guest, GuestError,
-    GuestId, Host, HostCtx, HostView, Invocations, Lease, LeaseError, LevelFilter, MountRegistry,
-    NoOptions, Policy, PoolExhausted, PoolResource, Provides, Registry, RegistrySource,
-    ResolvedPreopen, Runtime, RuntimeOptions, Source, SourceSpec, Stdio, StoreCtx, Telemetry,
-    Verified, WeakRuntime, env, telemetry,
+    Backends, Bound, ChainCtx, ChainPolicy, CompileOptions, Connect, Digest, Dispatcher, Entered,
+    Error, ErrorKind, ExitStatus, Extensions, FromEnv, FutureResult, Grants, Guest, GuestId, Host,
+    HostCtx, HostView, Invocations, Lease, LevelFilter, MountRegistry, NoOptions, Policy,
+    PoolResource, Provides, Registry, RegistrySource, ResolvedPreopen, Runtime, RuntimeOptions,
+    Source, SourceSpec, Stdio, StoreCtx, Telemetry, Verified, WeakRuntime, env, telemetry,
 };
 #[doc(hidden)]
 pub use omnia_core::{tokio, wasmtime, wasmtime_wasi};
@@ -36,8 +35,8 @@ pub use omnia_link::is_host;
 #[cfg(feature = "loader")]
 #[doc(inline)]
 pub use omnia_plugin::{
-    FsStore, LoadConflict, LoadError, Location, NoStore, PackageStore, Plugin, PluginLoader,
-    Plugins, Reference, RegistryClient,
+    FsStore, LoadConflict, Location, NoStore, PackageStore, Plugin, PluginLoader, Plugins,
+    Reference, RegistryClient,
 };
 
 pub use self::deployment::{
