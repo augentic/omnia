@@ -1,10 +1,9 @@
-//! Where one load's bytes come from — the host form of the `omnia:plugins`
-//! `source` variant — and the registry seam that fetches a package.
+//! Where one load's bytes come from: the host form of the `omnia:plugins`
+//! `source` variant.
 
 use std::fmt;
 
 use omnia_core::GuestId;
-pub use omnia_core::RegistrySource;
 
 /// Where a load's component bytes come from, and the name the guest
 /// registers under.

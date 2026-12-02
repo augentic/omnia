@@ -3,6 +3,7 @@
 
 use std::fmt::Debug;
 use std::pin::Pin;
+use std::sync::Arc;
 
 use futures::{FutureExt as _, Stream, future};
 use omnia_core::FutureResult;
@@ -61,7 +62,7 @@ fn unsupported<T: Send + 'static>(what: &str) -> FutureResult<T> {
 }
 
 /// Proxy for a WebSocket server endpoint.
-pub type ClientProxy = omnia_core::Proxy<dyn Endpoint>;
+pub type ClientProxy = Arc<dyn Endpoint>;
 
 /// A WebSocket event crossing the boundary.
 ///

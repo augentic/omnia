@@ -2,8 +2,7 @@
 
 use wasmtime::component::Val;
 
-/// Names the kind of the first store-bound handle a value carries, if any.
-/// Recursive.
+// the kind of the first store-bound handle a value carries, if any
 #[must_use]
 pub fn handle_kind(value: &Val) -> Option<&'static str> {
     match value {

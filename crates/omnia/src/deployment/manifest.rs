@@ -42,17 +42,16 @@ use omnia_core::{
 };
 use serde::Deserialize;
 
-/// The optional capabilities this build compiled in; a manifest may only
-/// declare what the build serves.
+// the optional capabilities this build compiled in; a manifest may only
+// declare what the build serves
 #[derive(Clone, Copy, Debug)]
-pub struct Features {
-    /// The `loader` feature (the `[plugins]` table and package sources).
-    pub loader: bool,
+pub(super) struct Features {
+    // the `[plugins]` table and package sources
+    pub(super) loader: bool,
 }
 
 impl Features {
-    /// The features this build was compiled with.
-    pub const COMPILED: Self = Self {
+    pub(super) const COMPILED: Self = Self {
         loader: cfg!(feature = "loader"),
     };
 }
@@ -148,13 +147,6 @@ impl Manifest {
         self
     }
 
-    /// Set the `[plugins]` table: the package store and the registry routing.
-    #[must_use]
-    pub fn plugins(mut self, config: PluginsConfig) -> Self {
-        self.plugins = Some(config);
-        self
-    }
-
     /// Set where the wasm-pkg client configuration comes from (the manifest's
     /// `[plugins] registries`): the routing of every package.
     #[must_use]
@@ -180,25 +172,9 @@ impl Manifest {
         self
     }
 
-    /// Validate manifest-level invariants surfaced before the registry is
-    /// built. `features` is what the manifest may declare.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if:
-    ///
-    /// - a `[[guest]]` entry names no guest or repeats a name, or no entry
-    ///   exists;
-    /// - more than one entry is the command guest;
-    /// - an `[env] inherit` entry is not a variable name or a prefix of one
-    ///   that ends in `*`;
-    /// - a guest's grants, or `[plugins.grants]`, do not
-    ///   [validate](Grants::validate) against the deployment's `[[mount]]`s
-    ///   and `[env] inherit`;
-    /// - the transport is not in-process;
-    /// - the manifest declares `[plugins]` or a package source that
-    ///   `features` lacks the `loader` to serve.
-    pub fn validate(&self, features: Features) -> Result<()> {
+    // the invariants checked before the registry is built; `features` is what
+    // the manifest may declare
+    pub(super) fn validate(&self, features: Features) -> Result<()> {
         let mut names = BTreeSet::new();
         for entry in &self.guests {
             if entry.name.is_empty() {
@@ -319,14 +295,9 @@ impl Manifest {
         }
     }
 
-    /// Expand a leading `~/` in every mount path and the package store
-    /// against `$HOME` — `~/` alone, never `~user/` — so a deployment names
-    /// the operator's home without knowing it.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if a path starts with `~/` and `$HOME` is unset.
-    pub fn expand_home(&mut self) -> Result<()> {
+    // `~/` alone, never `~user/`, so a deployment names the operator's home
+    // without knowing it
+    pub(super) fn expand_home(&mut self) -> Result<()> {
         let mut home = None;
         let mut expand = |path: &mut PathBuf| -> Result<()> {
             let Ok(rest) = path.strip_prefix("~") else {
@@ -351,13 +322,9 @@ impl Manifest {
         Ok(())
     }
 
-    /// The wasm-pkg client configuration as TOML text: a `Path` read now, or
-    /// the `Contents` as carried; `None` when the manifest declares none.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the configuration is a `Path` that cannot be read.
-    pub fn registry_config(&self) -> Result<Option<String>> {
+    // the wasm-pkg client configuration as TOML text, a `Path` read now
+    #[cfg(feature = "loader")]
+    pub(super) fn registry_config(&self) -> Result<Option<String>> {
         self.plugins
             .as_ref()
             .and_then(|plugins| plugins.registries.as_ref())
@@ -370,25 +337,19 @@ impl Manifest {
             .transpose()
     }
 
-    /// The package store's directory, as the manifest names it; `None` when
-    /// it names none, where a fetched package is kept nowhere.
+    #[cfg(feature = "loader")]
     #[must_use]
-    pub fn store_root(&self) -> Option<&Path> {
+    pub(super) fn store_root(&self) -> Option<&Path> {
         self.plugins.as_ref().and_then(|plugins| plugins.store.as_deref())
     }
 
-    /// Resolve every `[[guest]]` into its loadable source, in declaration
-    /// order; the deployment loads the embedded ones at boot and the rest at
-    /// first use.
     #[must_use]
-    pub fn sources(&self) -> Vec<Source> {
+    pub(super) fn sources(&self) -> Vec<Source> {
         self.guests.iter().map(source).collect()
     }
 
-    /// Per-trigger route tables aggregated from each guest's `routes` lists,
-    /// in guest declaration order.
     #[must_use]
-    pub fn routes(&self) -> Routes {
+    pub(super) fn routes(&self) -> Routes {
         let pairs = |select: fn(&GuestRoutes) -> &Vec<String>| {
             self.guests.iter().flat_map(move |guest| {
                 select(&guest.routes)
@@ -402,16 +363,21 @@ impl Manifest {
         Routes::new(http, messaging, websocket)
     }
 
-    /// The identity of the guest marked `command = true`, if any.
     #[must_use]
-    pub fn command_guest(&self) -> Option<GuestId> {
+    pub(super) fn command_guest(&self) -> Option<GuestId> {
         self.guests.iter().find(|e| e.command).map(|e| GuestId::from(e.name.as_str()))
     }
 
-    /// Resolve every `[[mount]]` into a [`ResolvedPreopen`].
     #[must_use]
-    pub fn preopens(&self) -> Vec<ResolvedPreopen> {
-        self.mounts.iter().map(|entry| entry.resolve(Path::new("."))).collect()
+    pub(super) fn preopens(&self) -> Vec<ResolvedPreopen> {
+        self.mounts
+            .iter()
+            .map(|mount| ResolvedPreopen {
+                name: mount.name.clone(),
+                host_path: Path::new(".").join(&mount.path),
+                writable: mount.writable,
+            })
+            .collect()
     }
 }
 
@@ -553,17 +519,6 @@ pub struct Mount {
     pub writable: bool,
 }
 
-impl Mount {
-    /// Resolve this mount into a [`ResolvedPreopen`], joining a relative host
-    /// path against `base` (an absolute path passes through unchanged).
-    #[must_use]
-    pub fn resolve(&self, base: &Path) -> ResolvedPreopen {
-        let host_path =
-            if self.path.is_absolute() { self.path.clone() } else { base.join(&self.path) };
-        ResolvedPreopen::new(self.name.clone(), host_path, self.writable)
-    }
-}
-
 /// A single registry population entry.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -689,14 +644,6 @@ pub struct GuestRoutes {
     pub messaging: Vec<String>,
     /// WebSocket route patterns (same syntax as messaging).
     pub websocket: Vec<String>,
-}
-
-impl GuestRoutes {
-    /// Whether no trigger routes to the guest.
-    #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.http.is_empty() && self.messaging.is_empty() && self.websocket.is_empty()
-    }
 }
 
 /// Transport configuration for host-mediated calls.

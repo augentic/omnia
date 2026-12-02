@@ -254,7 +254,7 @@ async fn stop_in_flight() {
     let stop = async {
         peer.send(Message::text("slow")).await.expect("the peer sends");
         in_flight(&runtime).await;
-        runtime.stop();
+        runtime.shutdown();
         refused(addr).await;
         assert_eq!(runtime.invocations().in_flight, 1, "the guest still handles the event");
         peer.send(Message::text("late")).await.expect("the peer sends");
@@ -331,7 +331,7 @@ async fn stop_inert() {
     quiet(&mut peer).await;
     assert_eq!(warnings.routes(), []);
 
-    runtime.stop();
+    runtime.shutdown();
     refused(addr).await;
     runtime.shutdown();
 }

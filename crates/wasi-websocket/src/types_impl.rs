@@ -17,7 +17,7 @@ const MAX_REASON_LEN: usize = 123;
 pub fn get_client<T>(
     accessor: &Accessor<T, WasiWebSocket>, self_: &Resource<ClientProxy>,
 ) -> Result<ClientProxy> {
-    Ok(omnia_core::get_cloned(accessor, self_)?)
+    Ok(accessor.with(|mut store| store.get().table.get(self_).cloned())?)
 }
 
 impl<T> HostClientWithStore<T> for WasiWebSocket {
@@ -28,8 +28,7 @@ impl<T> HostClientWithStore<T> for WasiWebSocket {
             )));
         }
         let client = accessor.with(|mut store| store.get().client.endpoint()).await?;
-        let proxy = omnia_core::Proxy(client);
-        Ok(accessor.with(|mut store| store.get().table.push(proxy))?)
+        Ok(accessor.with(|mut store| store.get().table.push(client))?)
     }
 
     fn drop(mut accessor: Access<'_, T, Self>, rep: Resource<ClientProxy>) -> wasmtime::Result<()> {

@@ -30,10 +30,8 @@ use crate::mount::MountRegistry;
 use crate::registry::{Guest, GuestId, PublishError, Routes, ensure_granted};
 use crate::seam::LinkSeam;
 use crate::source::{AcquireError, LoadedGuest, RegistrySource, Source, SourceSpec, Verified};
-use crate::store::Stdio;
-use crate::{
-    Backends, ChainCtx, Dispatcher, Grants, Registry, RuntimeOptions, StoreBase, StoreCtx,
-};
+use crate::store::{Stdio, StoreBase};
+use crate::{Backends, ChainCtx, Dispatcher, Grants, Registry, RuntimeOptions, StoreCtx};
 
 /// Guest exit code. [`code_u8`](Self::code_u8) and [`ExitCode`](std::process::ExitCode)
 /// keep only the low byte (POSIX semantics).
@@ -480,10 +478,8 @@ impl<B: Backends> Runtime<B> {
         &self.inner.name
     }
 
-    /// The command-mode guest identity (the manifest entry marked
-    /// `command = true`), if any.
     #[must_use]
-    pub fn command_guest(&self) -> Option<&GuestId> {
+    pub(crate) fn command_guest(&self) -> Option<&GuestId> {
         self.inner.command_guest.as_ref()
     }
 
@@ -769,20 +765,14 @@ impl<B: Backends> Runtime<B> {
         Ok(())
     }
 
-    /// Signal long-lived trigger servers to stop accepting new work and drain.
-    pub fn stop(&self) {
-        self.shutdown();
-    }
-
-    /// Resolves once [`stop`](Self::stop) or [`shutdown`](Self::shutdown) has
-    /// been called, whether before or after this call.
+    /// Resolves once [`shutdown`](Self::shutdown) has been called, whether
+    /// before or after this call.
     pub async fn stopped(&self) {
         let mut rx = self.inner.stop.subscribe();
         let _ = rx.wait_for(|&stopped| stopped).await;
     }
 
-    /// Signal long-lived trigger servers to stop accepting new work and
-    /// drain, the same as [`stop`](Self::stop).
+    /// Signal long-lived trigger servers to stop accepting new work and drain.
     pub fn shutdown(&self) {
         self.inner.stop.send_replace(true);
     }

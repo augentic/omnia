@@ -38,7 +38,7 @@ impl ContainerHandle {
     }
 
     fn lookup<T>(accessor: &Accessor<T, WasiBlobStore>, resource: &Resource<Self>) -> Result<Self> {
-        Ok(omnia_core::get_cloned(accessor, resource)?)
+        Ok(accessor.with(|mut store| store.get().table.get(resource).cloned())?)
     }
 
     fn info(&self) -> Result<wit::ContainerMetadata> {

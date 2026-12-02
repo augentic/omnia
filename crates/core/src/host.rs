@@ -3,14 +3,12 @@
 //! Each host crate provides a `WasiXxx` type implementing [`Host`] plus a
 //! default backend type implementing [`Connect`].
 
-use std::fmt::Debug;
 use std::future::Future;
-use std::ops::Deref;
 use std::sync::Arc;
 
 use anyhow::Result;
 use futures::future::BoxFuture;
-use wasmtime::component::{Accessor, HasData, Linker, Resource, ResourceTable, ResourceTableError};
+use wasmtime::component::{HasData, Linker, ResourceTable};
 
 use crate::grants::Grants;
 use crate::runtime::Runtime;
@@ -48,7 +46,7 @@ pub trait Host<B: Backends>: Send + Sync {
 
     /// Run the host until shutdown.
     ///
-    /// A trigger server takes no new work once [`Runtime::stop`] is called.
+    /// A trigger server takes no new work once [`Runtime::shutdown`] is called.
     /// It waits for the work it already holds, then returns. A capability
     /// host returns at once.
     ///
@@ -128,15 +126,6 @@ pub trait Provides<H: HostCtx>: Backends {
     fn borrow(&mut self) -> H::Borrow<'_>;
 }
 
-/// Access to the store's resource table from a WASI view.
-///
-/// [`HostView`] implements it for every client, enabling the generic
-/// [`get_cloned`] table lookup.
-pub trait HasTable {
-    /// The store's resource table.
-    fn table(&mut self) -> &mut ResourceTable;
-}
-
 /// The linker-facing view of a host over one client: its backend and the
 /// store's resource table.
 ///
@@ -146,6 +135,8 @@ pub trait HasTable {
 /// through [`client`](Self::client) and WIT resources through
 /// [`table`](Self::table). [`StoreCtx::view`] assembles the view for each
 /// borrow.
+///
+/// [`Accessor::with`]: wasmtime::component::Accessor::with
 // `C: 'a` is not redundant: it makes `HostView<'a, dyn XClient>` default the
 // object lifetime to `'a`, the same as the `&'a dyn XClient` it is built
 // from, for a client trait with or without a `'static` bound.
@@ -154,12 +145,6 @@ pub struct HostView<'a, C: ?Sized + 'a> {
     pub client: &'a C,
     /// The store's resource table.
     pub table: &'a mut ResourceTable,
-}
-
-impl<C: ?Sized> HasTable for HostView<'_, C> {
-    fn table(&mut self) -> &mut ResourceTable {
-        self.table
-    }
 }
 
 /// Connect a host backend resource during runtime startup.
@@ -235,48 +220,4 @@ impl FromEnv for NoOptions {
     fn load_env() -> Result<Self> {
         Ok(Self)
     }
-}
-
-/// Resource-table proxy over a shared backend handle.
-///
-/// WASI host crates alias this per resource (e.g.
-/// `type LockerProxy = Proxy<dyn Locker>`) to bridge WIT resources to their
-/// backend trait objects.
-pub struct Proxy<T: ?Sized>(pub Arc<T>);
-
-impl<T: ?Sized> Clone for Proxy<T> {
-    fn clone(&self) -> Self {
-        Self(Arc::clone(&self.0))
-    }
-}
-
-impl<T: ?Sized + Debug> Debug for Proxy<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("Proxy").field(&self.0).finish()
-    }
-}
-
-impl<T: ?Sized> Deref for Proxy<T> {
-    type Target = Arc<T>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-/// Clone `resource`'s host-side entry out of the store's resource table.
-///
-/// # Errors
-///
-/// Returns the table error when the handle is stale or belongs to another
-/// store.
-pub fn get_cloned<T, D, R>(
-    accessor: &Accessor<T, D>, resource: &Resource<R>,
-) -> Result<R, ResourceTableError>
-where
-    D: HasData,
-    for<'a> D::Data<'a>: HasTable,
-    R: Clone + Send + 'static,
-{
-    accessor.with(|mut store| store.get().table().get(resource).cloned())
 }

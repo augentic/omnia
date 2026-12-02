@@ -38,7 +38,7 @@ impl TransactionHandle {
     }
 
     fn lookup<T>(accessor: &Accessor<T, WasiSql>, resource: &Resource<Self>) -> Result<Self> {
-        Ok(omnia_core::get_cloned(accessor, resource)?)
+        Ok(accessor.with(|mut store| store.get().table.get(resource).cloned())?)
     }
 
     // The call queues before the first await, so calls run in the order the

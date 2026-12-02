@@ -60,7 +60,7 @@ pub trait Endpoint: Debug + Send + Sync + 'static {
 }
 
 /// Proxy for a messaging endpoint.
-pub type ClientProxy = omnia_core::Proxy<dyn Endpoint>;
+pub type ClientProxy = Arc<dyn Endpoint>;
 
 /// What a backend delivers each incoming message to.
 ///

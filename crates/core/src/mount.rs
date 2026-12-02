@@ -47,18 +47,6 @@ pub struct ResolvedPreopen {
     pub writable: bool,
 }
 
-impl ResolvedPreopen {
-    /// Build a resolved preopen: read-only unless `writable`.
-    #[must_use]
-    pub const fn new(name: String, host_path: PathBuf, writable: bool) -> Self {
-        Self {
-            name,
-            host_path,
-            writable,
-        }
-    }
-}
-
 /// A single resolved mount: one record in the [`MountRegistry`].
 ///
 /// Holds the cap-std [`Dir`] for bounded `read`/`list`/`write` confined to the
@@ -201,29 +189,16 @@ impl MountRegistry {
         self.entries.iter().find(|entry| entry.identity == (dev, ino))
     }
 
-    /// The writable mount `path` lies at or beneath, if any — told by
-    /// directory identity, not by spelling, so a second path to one
-    /// directory is the same directory here.
-    ///
-    /// A path that does not exist yet is placed by its nearest existing
-    /// ancestor, so a directory a guest could create through a writable
-    /// mount is beneath it before it is there.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if no ancestor of `path` exists, or one cannot be
-    /// identified.
-    pub fn beneath_writable(&self, path: &Path) -> Result<Option<&Mount>> {
-        Ok(self.beneath(path, |mount| mount.writable)?.map(|(mount, _)| mount))
-    }
-
     /// The nearest mount `keep` admits that `path` lies at or beneath, with
     /// the rest of `path` below that mount's root.
     ///
-    /// Told by directory identity, as
-    /// [`beneath_writable`](Self::beneath_writable) is. A symlink in `path`
-    /// is followed, so one that leads into another mount places `path` there.
-    /// What lies below `path`'s nearest existing ancestor is kept as spelled.
+    /// Told by directory identity, not by spelling, so a second path to one
+    /// directory is the same directory here. A symlink in `path` is
+    /// followed, so one that leads into another mount places `path` there.
+    /// A path that does not exist yet is placed by its nearest existing
+    /// ancestor, so a directory a guest could create through a writable
+    /// mount is beneath it before it is there. What lies below that ancestor
+    /// is kept as spelled.
     ///
     /// # Errors
     ///

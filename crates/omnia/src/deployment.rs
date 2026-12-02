@@ -247,7 +247,7 @@ impl DeploymentBuilder {
         #[cfg(feature = "loader")]
         let store = match manifest.store_root() {
             Some(root) => {
-                if let Some(mount) = mounts.beneath_writable(root)? {
+                if let Some((mount, _)) = mounts.beneath(root, |mount| mount.writable)? {
                     bail!(
                         "the package store {} lies beneath the writable mount `{}` at {}: a \
                          guest could rewrite what the deployment loads",
@@ -386,31 +386,10 @@ impl<B: Backends> Deployment<B> {
         self
     }
 
-    /// The deployment name carried onto the runtime for trigger servers and
-    /// the bootstrap log.
-    #[must_use]
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// The mount registry built from the deployment's preopens.
-    #[must_use]
-    pub fn mounts(&self) -> Arc<MountRegistry> {
-        Arc::clone(&self.mounts)
-    }
-
     /// Deployment drive mode.
     #[must_use]
     pub const fn mode(&self) -> Mode {
         self.mode
-    }
-
-    /// Borrow the argv the command run receives, `argv[0]` the program name.
-    ///
-    /// Empty for a [`Mode::Server`] deployment.
-    #[must_use]
-    pub fn args(&self) -> &[String] {
-        &self.args
     }
 
     /// Assemble this deployment into a [`Runtime`]: the guest loader host

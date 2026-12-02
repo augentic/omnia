@@ -178,7 +178,7 @@ where
                         component = runtime.name(),
                         "waiting for in-flight tasks to exit; send another signal to quit immediately"
                     );
-                    runtime.stop();
+                    runtime.shutdown();
                     tokio::select! {
                         result = &mut serve => result,
                         () = shutdown_signal() => Ok(()),
@@ -196,7 +196,7 @@ where
         idle.abort();
     }
 
-    runtime.stop();
+    runtime.shutdown();
 
     // batch-queued telemetry must survive a fast command-mode exit
     telemetry::flush();

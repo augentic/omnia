@@ -18,7 +18,7 @@ use std::path::Path;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use anyhow::{Context as _, Result, bail, ensure};
-pub use routing::{HttpRoutes, PatternRoutes, Resolver, Routes, TriggerRouter};
+pub use routing::{HttpRoutes, PatternRoutes, Routes, TriggerRouter};
 use wasmtime::Engine;
 use wasmtime::component::types::ComponentItem;
 use wasmtime::component::{Component, InstancePre, Linker};
@@ -306,9 +306,8 @@ impl<B: 'static> Registry<B> {
         &self.engine
     }
 
-    /// Returns the runtime options.
     #[must_use]
-    pub const fn options(&self) -> &RuntimeOptions {
+    pub(crate) const fn options(&self) -> &RuntimeOptions {
         &self.options
     }
 
@@ -320,25 +319,21 @@ impl<B: 'static> Registry<B> {
         self.guests.read().unwrap_or_else(PoisonError::into_inner).get(id).cloned()
     }
 
-    /// The source a declared guest loads from at first use, whether or not it
-    /// is loaded now.
+    // the source a declared guest loads from at first use, whether or not it
+    // is loaded now
     #[must_use]
-    pub fn declared(&self, id: &GuestId) -> Option<&Source> {
+    pub(crate) fn declared(&self, id: &GuestId) -> Option<&Source> {
         self.declared.get(id)
     }
 
-    /// Whether the deployment declares `id` as a guest loaded at first use.
     #[must_use]
-    pub fn is_declared(&self, id: &GuestId) -> bool {
+    pub(crate) fn is_declared(&self, id: &GuestId) -> bool {
         self.declared.contains_key(id)
     }
 
-    /// Snapshot every registered guest in a deterministic, identity-sorted
-    /// order so per-trigger capability and ambiguity errors are stable across
-    /// runs.
-    ///
-    /// The order falls out of the [`BTreeMap`] keying; no per-call sort.
-    pub fn guests(&self) -> impl ExactSizeIterator<Item = Arc<Guest<B>>> {
+    // identity-sorted by the `BTreeMap`, so per-trigger capability and
+    // ambiguity errors are stable across runs
+    pub(crate) fn guests(&self) -> impl ExactSizeIterator<Item = Arc<Guest<B>>> {
         let snapshot: Vec<Arc<Guest<B>>> = {
             let guests = self.guests.read().unwrap_or_else(PoisonError::into_inner);
             guests.values().cloned().collect()

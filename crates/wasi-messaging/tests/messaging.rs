@@ -664,7 +664,7 @@ async fn stop_in_flight() {
         let first = request("slow", b"first", Some("slow.reply"));
         broker.send("slow".to_owned(), first).await.expect("published");
         in_flight(&runtime).await;
-        runtime.stop();
+        runtime.shutdown();
         let second = request("slow", b"second", Some("slow.reply"));
         broker.send("slow".to_owned(), second).await.expect("published");
     };

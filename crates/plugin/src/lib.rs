@@ -33,10 +33,11 @@
 //! written to the store once. The runtime core keeps zero storage and network
 //! dependencies.
 //!
+//! [`RegistrySource`]: omnia_core::RegistrySource
 //! [`SourceSpec::Package`]: omnia_core::SourceSpec::Package
 //!
-//! Embedders — deployments and store implementors alike — reach all of this
-//! through the `omnia` facade's re-exports, never by depending on this crate
+//! Embedders — deployments and store implementors alike — reach what they
+//! use of this through the `omnia` facade's re-exports, never by depending on this crate
 //! or on `omnia-core` directly; those are dependencies for building another
 //! capability crate.
 
@@ -54,5 +55,5 @@ pub use self::error::LoadError;
 pub use self::host::{WasiPlugins, WasiPluginsView};
 pub use self::loader::{LoadConflict, Plugin, PluginLoader, Plugins};
 pub use self::registry::RegistryClient;
-pub use self::source::{Location, RegistrySource};
+pub use self::source::Location;
 pub use self::store::{FsStore, NoStore, PackageStore, Reference};

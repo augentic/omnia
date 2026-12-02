@@ -78,20 +78,20 @@ pub struct Telemetry {
     name: String,
     endpoint: Option<String>,
     filter: Option<String>,
-    fallback: LevelFilter,
     runtime: Option<LevelFilter>,
 }
 
 impl Telemetry {
-    /// Create a builder identifying the process as service `name`, at the
-    /// `WARN` console fallback.
+    /// Create a builder identifying the process as service `name`.
+    ///
+    /// Without a [`filter`](Self::filter), the run follows `RUST_LOG`, at
+    /// `WARN` when that is unset.
     #[must_use]
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
             endpoint: None,
             filter: None,
-            fallback: LevelFilter::WARN,
             runtime: None,
         }
     }
@@ -122,17 +122,6 @@ impl Telemetry {
     #[must_use]
     pub fn filter(mut self, directives: impl Into<String>) -> Self {
         self.filter = Some(directives.into());
-        self
-    }
-
-    /// Sets the level the run falls back to when the environment sets no
-    /// `RUST_LOG`.
-    ///
-    /// `WARN` when not called. Explicit [`filter`](Self::filter) directives
-    /// take precedence over both.
-    #[must_use]
-    pub const fn fallback(mut self, level: LevelFilter) -> Self {
-        self.fallback = level;
         self
     }
 
@@ -170,8 +159,9 @@ impl Telemetry {
             return Ok(());
         }
 
-        let directives =
-            self.filter.unwrap_or_else(|| directives(None, self.fallback, rust_log().as_deref()));
+        let directives = self
+            .filter
+            .unwrap_or_else(|| directives(None, LevelFilter::WARN, rust_log().as_deref()));
 
         // console to stderr, since stdout is the guest's; plain text off a terminal or under `NO_COLOR`
         let console = console(&directives, self.runtime, std::io::stderr, ansi())?;

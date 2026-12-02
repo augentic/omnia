@@ -113,13 +113,13 @@ pub struct RuntimeOptions {
     /// Maximum core instances held by the pooling allocator (`POOL_TOTAL_CORE_INSTANCES`, unset: four per `POOL_MAX_INSTANCES`); see [`total_core_instances`](Self::total_core_instances).
     #[env(from = "POOL_TOTAL_CORE_INSTANCES")]
     pub pool_total_core_instances: Option<u32>,
-    /// Maximum linear memories held by the pooling allocator (`POOL_TOTAL_MEMORIES`, unset: `POOL_MAX_INSTANCES` plus the [decommit margin](Self::decommit_margin)); see [`total_memories`](Self::total_memories).
+    /// Maximum linear memories held by the pooling allocator (`POOL_TOTAL_MEMORIES`, unset: `POOL_MAX_INSTANCES` plus the [decommit margin](Self::pool_decommit_batch_size)); see [`total_memories`](Self::total_memories).
     #[env(from = "POOL_TOTAL_MEMORIES")]
     pub pool_total_memories: Option<u32>,
-    /// Maximum tables held by the pooling allocator (`POOL_TOTAL_TABLES`, unset: four per `POOL_MAX_INSTANCES` plus the [decommit margin](Self::decommit_margin)); see [`total_tables`](Self::total_tables).
+    /// Maximum tables held by the pooling allocator (`POOL_TOTAL_TABLES`, unset: four per `POOL_MAX_INSTANCES` plus the [decommit margin](Self::pool_decommit_batch_size)); see [`total_tables`](Self::total_tables).
     #[env(from = "POOL_TOTAL_TABLES")]
     pub pool_total_tables: Option<u32>,
-    /// Maximum async stacks held by the pooling allocator (`POOL_TOTAL_STACKS`, unset: two per `POOL_MAX_INSTANCES`, plus the [decommit margin](Self::decommit_margin) while `ASYNC_STACK_ZEROING` is on); see [`total_stacks`](Self::total_stacks).
+    /// Maximum async stacks held by the pooling allocator (`POOL_TOTAL_STACKS`, unset: two per `POOL_MAX_INSTANCES`, plus the [decommit margin](Self::pool_decommit_batch_size) while `ASYNC_STACK_ZEROING` is on); see [`total_stacks`](Self::total_stacks).
     #[env(from = "POOL_TOTAL_STACKS")]
     pub pool_total_stacks: Option<u32>,
     /// Max core instances per component (`POOL_MAX_CORE_INSTANCES_PER_COMPONENT`, unset: Wasmtime default).
@@ -143,7 +143,9 @@ pub struct RuntimeOptions {
     /// Max metadata size per component instance, in bytes (`POOL_MAX_COMPONENT_INSTANCE_SIZE`, unset: Wasmtime default 1 `MiB`).
     #[env(from = "POOL_MAX_COMPONENT_INSTANCE_SIZE")]
     pub pool_max_component_instance_size: Option<usize>,
-    /// Freed pool slots queued before they are reset together, in one `process_madvise` on Linux 6.14+ where seccomp allows it (`POOL_DECOMMIT_BATCH_SIZE`, default 1); above 1, the unset pool totals add the [decommit margin](Self::decommit_margin).
+    /// Freed pool slots queued before they are reset together, in one `process_madvise` on Linux 6.14+ where seccomp allows it (`POOL_DECOMMIT_BATCH_SIZE`, default 1).
+    ///
+    /// Above 1, the unset pool totals add the decommit margin: the freed slots wasmtime may hold back from reuse while it batches their resets. wasmtime keeps one queue for each core, up to 16, and each holds back up to `POOL_DECOMMIT_BATCH_SIZE` − 1 slots.
     #[env(from = "POOL_DECOMMIT_BATCH_SIZE", default = "1")]
     pub pool_decommit_batch_size: usize,
     /// Use the Linux `PAGEMAP_SCAN` ioctl for cheaper memory reset (`POOL_PAGEMAP_SCAN`, `auto`/`yes`/`no`, default `no`).
@@ -304,7 +306,7 @@ impl RuntimeOptions {
     }
 
     /// The linear memories the pool holds: `POOL_TOTAL_MEMORIES`, or one for
-    /// each of `POOL_MAX_INSTANCES` plus the [decommit margin](Self::decommit_margin).
+    /// each of `POOL_MAX_INSTANCES` plus the [decommit margin](Self::pool_decommit_batch_size).
     #[must_use]
     pub fn total_memories(&self) -> u32 {
         self.pool_total_memories
@@ -312,7 +314,7 @@ impl RuntimeOptions {
     }
 
     /// The tables the pool holds: `POOL_TOTAL_TABLES`, or four for each of
-    /// `POOL_MAX_INSTANCES` plus the [decommit margin](Self::decommit_margin).
+    /// `POOL_MAX_INSTANCES` plus the [decommit margin](Self::pool_decommit_batch_size).
     #[must_use]
     pub fn total_tables(&self) -> u32 {
         self.pool_total_tables.unwrap_or_else(|| {
@@ -327,7 +329,7 @@ impl RuntimeOptions {
     ///
     /// A stack's reset waits in the decommit queue only while
     /// [`async_stack_zeroing`](Self::async_stack_zeroing) is on, so only then
-    /// does an unset total add the [decommit margin](Self::decommit_margin).
+    /// does an unset total add the [decommit margin](Self::pool_decommit_batch_size).
     #[must_use]
     pub fn total_stacks(&self) -> u32 {
         self.pool_total_stacks.unwrap_or_else(|| {
@@ -340,13 +342,8 @@ impl RuntimeOptions {
         })
     }
 
-    /// The freed pool slots wasmtime may hold back from reuse while it batches their resets.
-    ///
-    /// wasmtime keeps one queue of freed slots for each core, up to 16, and
-    /// each queue holds up to `POOL_DECOMMIT_BATCH_SIZE - 1` before it resets
-    /// them. The margin is 0 at a batch of 1.
     #[must_use]
-    pub fn decommit_margin(&self) -> u32 {
+    pub(crate) fn decommit_margin(&self) -> u32 {
         let queues =
             std::thread::available_parallelism().map_or(1, NonZeroUsize::get).min(DECOMMIT_QUEUES);
         let held = queues.saturating_mul(self.pool_decommit_batch_size.saturating_sub(1));

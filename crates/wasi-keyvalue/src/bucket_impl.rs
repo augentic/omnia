@@ -30,7 +30,7 @@ impl BucketHandle {
     pub fn lookup<T>(
         accessor: &Accessor<T, WasiKeyValue>, resource: &Resource<Self>,
     ) -> Result<Self> {
-        Ok(omnia_core::get_cloned(accessor, resource)?)
+        Ok(accessor.with(|mut store| store.get().table.get(resource).cloned())?)
     }
 
     pub async fn keys(&self) -> Result<Vec<String>> {

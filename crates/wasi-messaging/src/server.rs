@@ -47,7 +47,7 @@ where
 /// The server hands one to the backend's [`Endpoint::consume`] as the
 /// [`Handler`]; tests drive it directly with a constructed [`Message`],
 /// bypassing the broker. Its [`stopped`](Handler::stopped) resolves once the
-/// runtime [stops](Runtime::stop).
+/// runtime [shuts down](Runtime::shutdown).
 #[derive(Clone)]
 pub struct MessagingHandler<B>
 where
