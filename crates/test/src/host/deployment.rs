@@ -2,7 +2,7 @@
 
 use std::io;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
@@ -18,6 +18,8 @@ use tracing::instrument::WithSubscriber as _;
 use tracing_subscriber::filter::Targets;
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::SubscriberExt as _;
+
+use super::lock;
 
 /// One command-mode deployment: guests, mounts, the environment they
 /// inherit, arguments, the package store and registries, the tracing level,
@@ -408,20 +410,6 @@ impl Captured {
         Ok(self.collect(status))
     }
 
-    /// [`Deployment::run_with`], answering the streams beside the status.
-    ///
-    /// # Errors
-    ///
-    /// Same as [`Deployment::run_with`].
-    pub async fn run_with<H, B>(&self, backends: B) -> Result<Run>
-    where
-        H: Wiring<B>,
-        B: Backends,
-    {
-        let status = self.record(self.deployment.run_with::<H, B>(backends)).await?;
-        Ok(self.collect(status))
-    }
-
     /// Drives `future` with the host's logs captured, as a run is.
     ///
     /// A test that boots [`deployment`](Self::deployment) by hand drives a
@@ -493,14 +481,14 @@ impl Logs {
     }
 
     fn text(&self) -> String {
-        let bytes = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let bytes = lock(&self.0);
         String::from_utf8_lossy(&bytes).into_owned()
     }
 }
 
 impl io::Write for Logs {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).extend_from_slice(buf);
+        lock(&self.0).extend_from_slice(buf);
         Ok(buf.len())
     }
 

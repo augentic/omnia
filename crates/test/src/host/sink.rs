@@ -1,7 +1,7 @@
 //! Messaging and WebSocket backends recording everything a guest sends, and
 //! an identity backend answering fixed tokens.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::future::ready;
@@ -9,6 +9,8 @@ use futures::{FutureExt as _, stream};
 use omnia_wasi_identity::{AccessToken, Identity, IdentityClient};
 use omnia_wasi_messaging::{self as messaging, Handler, Message, MessagingClient};
 use omnia_wasi_websocket::{self as websocket, Event, Events, WebSocketClient};
+
+use super::lock;
 
 /// One WebSocket send a guest made.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -196,9 +198,4 @@ impl Identity for Named {
         };
         ready(Ok(token)).boxed()
     }
-}
-
-// a panicking assertion elsewhere must not hide what the run recorded
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
