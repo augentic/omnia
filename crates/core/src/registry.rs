@@ -180,29 +180,6 @@ enum Target<B: 'static> {
     Local(InstancePre<StoreCtx<B>>),
 }
 
-/// Inputs to [`Registry::assemble`], over the backend bundle `B`.
-#[doc(hidden)]
-pub struct RegistryParts<B: 'static> {
-    /// The shared engine.
-    pub engine: Engine,
-    /// The linker every guest pre-instantiates against, hosts linked.
-    pub linker: Linker<StoreCtx<B>>,
-    /// Runtime options.
-    pub options: RuntimeOptions,
-    /// The guests loaded at boot.
-    pub loaded: Vec<LoadedGuest>,
-    /// The deployment's other guests, each loaded from its source at first
-    /// use.
-    pub declared: Vec<Source>,
-    /// Per-trigger inbound route tables.
-    pub routes: Routes,
-    /// The guest→guest link seam.
-    pub seam: Arc<dyn LinkSeam<B>>,
-    /// Whether a deployment with no guests assembles (a dynamic deployment
-    /// registers them later).
-    pub allow_empty: bool,
-}
-
 /// One [`Engine`] + one `Linker` over the backend bundle `B`; many
 /// pre-instantiated guests keyed by identity.
 ///
@@ -237,37 +214,11 @@ pub struct Registry<B: 'static> {
 }
 
 impl<B: 'static> Registry<B> {
-    /// Assemble a registry from a linked deployment's parts: polyfill link
-    /// imports through the seam, pre-instantiate every loaded guest, check
-    /// their linked signatures against each other, table the declared ones,
-    /// validate that routes name guests, freeze the static set, and start
-    /// the epoch ticker.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if there are no guests at all (unless `allow_empty`),
-    /// a guest was built for WASI 0.2 (`wasm32-wasip2`), a guest imports code
-    /// from a package its grants do not reach, link imports cannot be
-    /// polyfilled, a component cannot be pre-instantiated, an identity
-    /// repeats, the seam's [`check`](LinkSeam::check) refuses a pair of
-    /// loaded guests, a route targets a guest that is neither loaded nor
-    /// declared, or the epoch ticker's thread cannot be started.
-    #[doc(hidden)]
-    pub fn assemble(parts: RegistryParts<B>) -> Result<Self> {
-        let RegistryParts {
-            engine,
-            mut linker,
-            options,
-            loaded,
-            declared,
-            routes,
-            seam,
-            allow_empty,
-        } = parts;
-        if loaded.is_empty() && declared.is_empty() && !allow_empty {
-            bail!("cannot build a guest registry with no guests");
-        }
-
+    pub(crate) fn assemble(
+        engine: Engine, mut linker: Linker<StoreCtx<B>>, options: RuntimeOptions,
+        loaded: Vec<LoadedGuest>, declared: Vec<Source>, routes: Routes,
+        seam: Arc<dyn LinkSeam<B>>,
+    ) -> Result<Self> {
         for guest in &loaded {
             ensure_wasi_03(&guest.id, &guest.component, &engine)?;
             ensure_granted(&guest.id, &guest.component, &engine, &guest.grants)?;

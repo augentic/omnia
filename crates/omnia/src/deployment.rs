@@ -16,9 +16,8 @@ pub use manifest::{
 use omnia_core::wasmtime::component::Linker;
 use omnia_core::wasmtime::{Config, Engine};
 use omnia_core::{
-    Backends, GuestId, Host, LevelFilter, LinkSeam, LoadedGuest, MountRegistry, Registry,
-    RegistryParts, Routes, Runtime, RuntimeOptions, RuntimeParts, Source, SourceSpec, Stdio,
-    StoreCtx, Telemetry, telemetry,
+    Backends, GuestId, Host, LevelFilter, LinkSeam, LoadedGuest, MountRegistry, Routes, Runtime,
+    RuntimeOptions, RuntimeParts, Source, SourceSpec, Stdio, StoreCtx, Telemetry, telemetry,
 };
 #[cfg(feature = "loader")]
 use omnia_core::{Grants, RegistrySource};
@@ -502,20 +501,27 @@ impl<B: Backends> Deployment<B> {
         }
 
         let runtime = Runtime::from_parts(RuntimeParts {
-            name: Arc::from(deployment.name.as_str()),
+            name: Arc::from(deployment.name),
+            engine: deployment.engine,
+            linker: deployment.linker,
+            options: deployment.options,
+            loaded: deployment.guests,
+            declared: deployment.declared,
+            routes: deployment.routes,
+            seam: deployment.seam,
+            allow_empty: deployment.allow_empty,
             args: deployment.args.to_vec(),
-            mounts: Arc::clone(&deployment.mounts),
+            mounts: deployment.mounts,
+            backends,
             packages: cfg_select! {
                 feature = "loader" => Some(registry),
                 _ => None,
             },
-            rust_log: deployment.rust_log.clone(),
-            inherit: deployment.inherit.clone(),
-            stdio: deployment.stdio.clone(),
-            command_guest: deployment.command_guest.clone(),
-            backends,
-            registry: Arc::new(deployment.into_registry().context("assembling registry")?),
-        });
+            rust_log: deployment.rust_log,
+            inherit: deployment.inherit,
+            stdio: deployment.stdio,
+            command_guest: deployment.command_guest,
+        })?;
 
         #[cfg(feature = "loader")]
         Plugins::install(&runtime, loader.grants).context("installing the guest loader")?;
@@ -529,19 +535,6 @@ impl<B: Backends> Deployment<B> {
         self.host::<WasiPlugins>().context("linking the guest loader host")?;
         let loader = std::mem::take(&mut self.loader);
         Ok((self, loader))
-    }
-
-    fn into_registry(self) -> Result<Registry<B>> {
-        Registry::assemble(RegistryParts {
-            engine: self.engine,
-            linker: self.linker,
-            options: self.options,
-            loaded: self.guests,
-            declared: self.declared,
-            routes: self.routes,
-            seam: self.seam,
-            allow_empty: self.allow_empty,
-        })
     }
 }
 

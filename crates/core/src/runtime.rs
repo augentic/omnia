@@ -12,9 +12,11 @@ use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Once, Weak};
 
-use anyhow::Result;
+use anyhow::{Context as _, Result, anyhow};
 use tokio::sync::watch;
-use wasmtime::Store;
+use wasmtime::component::Linker;
+use wasmtime::{Engine, Store, StoreLimitsBuilder};
+use wasmtime_wasi::{ResourceTable, WasiCtxBuilder};
 
 use self::admission::{Loads, Seats};
 pub use self::enter::Entered;
@@ -24,11 +26,11 @@ pub use self::lease::{Bound, Lease, LeaseError};
 use crate::artifact::component;
 use crate::digest::Digest;
 use crate::extensions::Extensions;
-use crate::invoke::StoreFactory;
 use crate::mount::MountRegistry;
-use crate::registry::{Guest, GuestId, PublishError, ensure_granted};
-use crate::source::{AcquireError, RegistrySource, Source, SourceSpec, Verified};
-use crate::store::{Stdio, StoreConfig};
+use crate::registry::{Guest, GuestId, PublishError, Routes, ensure_granted};
+use crate::seam::LinkSeam;
+use crate::source::{AcquireError, LoadedGuest, RegistrySource, Source, SourceSpec, Verified};
+use crate::store::Stdio;
 use crate::{
     Backends, ChainCtx, Dispatcher, Grants, Registry, RuntimeOptions, StoreBase, StoreCtx,
 };
@@ -72,8 +74,24 @@ impl From<ExitStatus> for std::process::ExitCode {
 pub struct RuntimeParts<B: 'static> {
     /// Deployment name read by trigger servers and the bootstrap log.
     pub name: Arc<str>,
-    /// Assembled guest registry.
-    pub registry: Arc<Registry<B>>,
+    /// The shared engine.
+    pub engine: Engine,
+    /// The linker every guest pre-instantiates against, hosts linked.
+    pub linker: Linker<StoreCtx<B>>,
+    /// Runtime options.
+    pub options: RuntimeOptions,
+    /// The guests loaded at boot.
+    pub loaded: Vec<LoadedGuest>,
+    /// The deployment's other guests, each loaded from its source at first
+    /// use.
+    pub declared: Vec<Source>,
+    /// Per-trigger inbound route tables.
+    pub routes: Routes,
+    /// The guest→guest link seam.
+    pub seam: Arc<dyn LinkSeam<B>>,
+    /// Whether a deployment with no guests assembles (a dynamic deployment
+    /// registers them later).
+    pub allow_empty: bool,
     /// The argv of the command [`run_command`](Runtime::run_command) drives,
     /// `args[0]` the program name.
     pub args: Vec<String>,
@@ -121,33 +139,63 @@ impl<B: Backends> Runtime<B> {
         Self { inner, dispatcher }
     }
 
-    /// Build a runtime from already-assembled parts.
+    /// Assemble a runtime from a linked deployment's parts.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if there are no guests at all (unless
+    /// `allow_empty`), a guest was built for WASI 0.2 (`wasm32-wasip2`), a
+    /// guest imports code from a package its grants do not reach, link
+    /// imports cannot be polyfilled, a component cannot be pre-instantiated,
+    /// an identity repeats, the seam refuses a pair of loaded guests, a
+    /// route targets a guest that is neither loaded nor declared, or the
+    /// epoch ticker's thread cannot be started.
     #[doc(hidden)]
-    #[must_use]
-    pub fn from_parts(parts: RuntimeParts<B>) -> Self {
+    pub fn from_parts(parts: RuntimeParts<B>) -> Result<Self> {
+        let RuntimeParts {
+            name,
+            engine,
+            linker,
+            options,
+            loaded,
+            declared,
+            routes,
+            seam,
+            allow_empty,
+            args,
+            mounts,
+            backends,
+            packages,
+            rust_log,
+            inherit,
+            stdio,
+            command_guest,
+        } = parts;
+        let registry = if loaded.is_empty() && declared.is_empty() && !allow_empty {
+            Err(anyhow!("cannot build a guest registry with no guests"))
+        } else {
+            Registry::assemble(engine, linker, options, loaded, declared, routes, seam)
+        }
+        .context("assembling registry")?;
+
         // the environment as it stands; a non-UTF-8 pair cannot cross `wasi:cli`
         let host = std::env::vars_os().filter_map(|(name, value)| {
             Some((name.into_string().ok()?, value.into_string().ok()?))
         });
-        let env = crate::store::guest_env(
-            host,
-            &parts.inherit,
-            &parts.rust_log,
-            crate::telemetry::ansi(),
-        );
-        let gate = parts.registry.options().concurrent_invocations();
+        let env = crate::store::guest_env(host, &inherit, &rust_log, crate::telemetry::ansi());
+        let gate = registry.options().concurrent_invocations();
 
-        Self::with_inner(Arc::new(RuntimeInner {
-            name: parts.name,
-            registry: parts.registry,
-            args: Arc::new(parts.args),
-            mounts: parts.mounts,
-            backends: parts.backends,
-            packages: parts.packages,
-            command_guest: parts.command_guest,
-            env: Arc::new(env),
-            inherit: parts.inherit,
-            stdio: parts.stdio,
+        Ok(Self::with_inner(Arc::new(RuntimeInner {
+            name,
+            registry,
+            args,
+            mounts,
+            backends,
+            packages,
+            command_guest,
+            env,
+            inherit,
+            stdio,
             extensions: Extensions::new(),
             stores_built: AtomicU64::new(0),
             gate: Gate::new(gate as usize),
@@ -155,7 +203,7 @@ impl<B: Backends> Runtime<B> {
             seats: Seats::default(),
             hop_warning: Once::new(),
             stop: watch::channel(false).0,
-        }))
+        })))
     }
 
     /// The deployment's mounts. Each store preopens those its guest's grants
@@ -506,29 +554,43 @@ impl<B: Backends> Runtime<B> {
     // directives and `NO_COLOR` set when the console the guest shares does
     // not colour its lines. Its preopens are the mounts its grants reach. Its
     // argv is `args`, which only the command run passes.
-    fn store_ctx(
-        &self, guest: &Guest<B>, chain: ChainCtx, args: Option<Arc<Vec<String>>>,
+    pub(crate) fn store_ctx(
+        &self, guest: &Guest<B>, chain: ChainCtx, args: Option<&[String]>,
     ) -> StoreCtx<B> {
         let grants = guest.grants();
-        let (mounts, env) = if grants.is_all() {
-            (Arc::clone(&self.inner.mounts), Arc::clone(&self.inner.env))
+        let options = self.options();
+        let mut wasi = WasiCtxBuilder::new();
+        let mounts = if grants.is_all() {
+            wasi.envs(&self.inner.env);
+            Arc::clone(&self.inner.mounts)
         } else {
-            let mounts = self.inner.mounts.only(|mount| grants.allows_mount(&mount.name));
-            (Arc::new(mounts), Arc::new(crate::store::granted_env(&self.inner.env, grants)))
+            wasi.envs(&crate::store::granted_env(&self.inner.env, grants));
+            Arc::new(self.inner.mounts.only(|mount| grants.allows_mount(&mount.name)))
         };
+        wasi.inherit_stdin();
+        match self.inner.stdio.clone() {
+            Some(stdio) => wasi.stdout(stdio.stdout).stderr(stdio.stderr),
+            None => wasi.stdout(tokio::io::stdout()).stderr(tokio::io::stderr()),
+        };
+        if let Some(args) = args {
+            wasi.args(args);
+        }
+        if let Some(size) = options.wasi_max_io_size {
+            wasi.max_io_size(size);
+        }
+
         StoreCtx {
-            base: StoreBase::new(StoreConfig {
+            base: StoreBase {
                 guest: guest.id().clone(),
                 grants: Arc::clone(grants),
-                options: self.options(),
+                table: ResourceTable::new(),
+                wasi: wasi.build(),
+                limits: StoreLimitsBuilder::new().memory_size(options.max_memory_bytes).build(),
                 dispatcher: Arc::clone(&self.dispatcher),
                 chain,
-                args,
                 mounts,
-                env,
-                stdio: self.inner.stdio.clone(),
                 extensions: self.inner.extensions.clone(),
-            }),
+            },
             backends: self.inner.backends.clone(),
         }
     }
@@ -536,7 +598,7 @@ impl<B: Backends> Runtime<B> {
     // A store with epoch deadline, optional fuel, and memory limiter
     // installed. Panics when `MAX_FUEL` is set but the engine was built
     // without fuel metering, which would otherwise run guests unmetered.
-    fn build_store(&self, data: StoreCtx<B>) -> Store<StoreCtx<B>> {
+    pub(crate) fn build_store(&self, data: StoreCtx<B>) -> Store<StoreCtx<B>> {
         self.inner.stores_built.fetch_add(1, Ordering::Relaxed);
         let options = self.options();
         let mut store = Store::new(self.registry().engine(), data);
@@ -551,14 +613,6 @@ impl<B: Backends> Runtime<B> {
 
         store.limiter(|ctx| &mut ctx.base.limits);
         store
-    }
-
-    // what each dispatched call instantiates `guest` on
-    #[must_use]
-    pub(crate) fn store_factory(&self, guest: &Arc<Guest<B>>) -> StoreFactory<B> {
-        let runtime = self.clone();
-        let guest = Arc::clone(guest);
-        Arc::new(move |chain| runtime.build_store(runtime.store_ctx(&guest, chain, None)))
     }
 
     // A hop's instance takes no slot, so a gate as wide as the pool lets hops
@@ -721,11 +775,11 @@ impl<B: Backends> Runtime<B> {
 
     /// Signal long-lived trigger servers to stop accepting new work and drain.
     pub fn stop(&self) {
-        let _ = self.inner.stop.send(true);
+        self.shutdown();
     }
 
     /// Resolves once [`stop`](Self::stop) or [`shutdown`](Self::shutdown) has
-    /// been called.
+    /// been called, whether before or after this call.
     pub async fn stopped(&self) {
         let mut rx = self.inner.stop.subscribe();
         let _ = rx.wait_for(|&stopped| stopped).await;
@@ -734,7 +788,7 @@ impl<B: Backends> Runtime<B> {
     /// Signal long-lived trigger servers to stop accepting new work and
     /// drain, the same as [`stop`](Self::stop).
     pub fn shutdown(&self) {
-        self.stop();
+        self.inner.stop.send_replace(true);
     }
 }
 
@@ -751,16 +805,16 @@ impl<B: Backends> Clone for Runtime<B> {
 struct RuntimeInner<B: 'static> {
     // carried state, never a process environment variable
     name: Arc<str>,
-    registry: Arc<Registry<B>>,
+    registry: Registry<B>,
     // the command's argv, which only the command run's store is given
-    args: Arc<Vec<String>>,
+    args: Vec<String>,
     mounts: Arc<MountRegistry>,
     backends: B,
     packages: Option<Arc<dyn RegistrySource>>,
     // absent, command mode routes to the sole static `wasi:cli/run` exporter
     command_guest: Option<GuestId>,
     // every store's environment, taken once at assembly
-    env: Arc<Vec<(String, String)>>,
+    env: Vec<(String, String)>,
     // what caller-named grants' `env` entries are checked against
     inherit: Vec<String>,
     stdio: Option<Stdio>,

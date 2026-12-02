@@ -10,21 +10,19 @@ use std::time::Duration;
 use anyhow::Context as _;
 use tokio::task::JoinHandle;
 use tracing::Instrument as _;
-use wasmtime::component::{ComponentExportIndex, InstancePre, Val};
+use wasmtime::component::{ComponentExportIndex, Val};
 use wasmtime::{PoolConcurrencyLimitError, Store};
 
 use crate::chain::ChainCtx;
-use crate::runtime::Slot;
+use crate::host::Backends;
+use crate::registry::Guest;
+use crate::runtime::{Runtime, Slot};
 use crate::store::StoreCtx;
 use crate::value::handle_kind;
 
-// builds a fresh, fully configured store for one guest at the chain context
-// its call runs at
-pub type StoreFactory<B> = Arc<dyn Fn(ChainCtx) -> Store<StoreCtx<B>> + Send + Sync>;
-
 pub struct FreshCall<B: 'static> {
-    pub factory: StoreFactory<B>,
-    pub instance_pre: InstancePre<StoreCtx<B>>,
+    pub runtime: Runtime<B>,
+    pub guest: Arc<Guest<B>>,
     pub export: ComponentExportIndex,
     pub results: usize,
 }
@@ -71,26 +69,32 @@ impl std::error::Error for InvokeError {
 // chain, and drops when the call ends (instance-per-call). A root call's
 // `slot` admits it for as long as that store lives, however the callee task
 // ends.
-pub async fn call_fresh<B: Send + 'static>(
+pub async fn call_fresh<B: Backends>(
     call: FreshCall<B>, slot: Option<Slot>, args: Vec<Val>, ctx: ChainCtx, bound: Option<Duration>,
 ) -> Result<Vec<Val>, InvokeError> {
     // own task, so the caller cannot starve the callee and an abandoned caller
     // aborts it; the bound wraps the whole call, as wasmtime's `run_concurrent`
     // docs recommend; the span `spawn` drops is re-entered for otel parenting
     let callee = async move {
+        let FreshCall {
+            runtime,
+            guest,
+            export,
+            results,
+        } = call;
         let mut callee = Callee {
-            store: (call.factory)(ctx),
+            store: runtime.build_store(runtime.store_ctx(&guest, ctx, None)),
             _slot: slot,
         };
-        let instance = call
-            .instance_pre
+        let instance = guest
+            .instance_pre()
             .instantiate_async(&mut callee.store)
             .await
             .map_err(explain_full_pool)?;
         let func = instance
-            .get_func(&mut callee.store, call.export)
+            .get_func(&mut callee.store, export)
             .context("export resolved before instantiation vanished")?;
-        let mut out = vec![Val::Bool(false); call.results];
+        let mut out = vec![Val::Bool(false); results];
         func.call_async(&mut callee.store, &args, &mut out).await.map_err(explain_full_pool)?;
         Ok::<_, anyhow::Error>(out)
     }
