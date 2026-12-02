@@ -14,8 +14,8 @@ use anyhow::{Context as _, Result, bail};
 use omnia::wasmtime::Enabled;
 use omnia::wasmtime::component::Val;
 use omnia::{
-    ChainCtx, ChainPolicy, CompileOptions, DeploymentBuilder, Digest, Grants, GuestEntry,
-    GuestError, GuestId, Manifest, Mode, Runtime, RuntimeOptions, Transport, TransportKind,
+    ChainCtx, ChainPolicy, CompileOptions, DeploymentBuilder, Digest, ErrorKind, Grants,
+    GuestEntry, GuestId, Manifest, Mode, Runtime, RuntimeOptions, Transport, TransportKind,
     Verified,
 };
 
@@ -115,7 +115,10 @@ async fn unserved_import() {
     let runtime = boot(&[("full", test_programs::LINK_FULL)]).await.expect("deployment boots");
 
     let err = call(&runtime, "full", "poke", "hi").await.expect_err("no guest serves `ops`");
-    assert!(format!("{err:#}").contains("`echoer` is not registered"), "unexpected error: {err:#}");
+    assert!(
+        format!("{err:#}").contains("no guest `echoer` is declared"),
+        "unexpected error: {err:#}"
+    );
 }
 
 // A path guest loads at its first use, and a link call is one: the call loads
@@ -340,7 +343,9 @@ async fn racing_registration() {
     let admitted = outcomes.iter().filter(|outcome| outcome.is_ok()).count();
     let conflicts = outcomes
         .iter()
-        .filter(|outcome| matches!(outcome, Err(GuestError::Conflict { .. })))
+        .filter(|outcome| {
+            outcome.as_ref().is_err_and(|error| matches!(error.kind(), ErrorKind::Conflict { .. }))
+        })
         .count();
     assert_eq!((admitted, conflicts), (1, 1), "{outcomes:?}");
     assert_eq!(seated(), Some(full_digest));
@@ -399,6 +404,33 @@ async fn link_sleeper() {
     // The target is still reachable after the timed-out call was abandoned.
     let answer = call(&runtime, "full", "poke", "awake").await.expect("dispatch after timeout");
     assert_eq!(answer, "echoer woke: awake");
+}
+
+// A host dispatch's error reaches its caller as the facade's own error type,
+// under the kind its caller matches on.
+#[tokio::test]
+async fn facade_paths() {
+    const LIMIT: Duration = Duration::from_millis(50);
+
+    let runtime = boot_with(&[("echoer", test_programs::LINK_SLEEPER)], |builder| {
+        builder.guest_timeout(LIMIT)
+    })
+    .await
+    .expect("deployment boots");
+
+    let err = runtime
+        .dispatcher()
+        .invoke(
+            ChainCtx::server(),
+            GuestId::from("echoer"),
+            Some("omnia-test:link/ops".into()),
+            "ping-async".into(),
+            vec![Val::String("echoer".into()), Val::String("sleep".into())],
+        )
+        .await
+        .expect_err("the callee outlives the bound");
+    let error = err.downcast_ref::<omnia::Error>().expect("the error is omnia's");
+    assert_eq!(error.kind(), ErrorKind::Timeout(LIMIT), "{err:#}");
 }
 
 // An unset gate is as wide as the pool, so a hop takes no slot yet can find
@@ -494,7 +526,7 @@ async fn link_skewed() {
 async fn refused_seat(runtime: &Runtime<()>, id: &str, bytes: &[u8]) -> String {
     let verified = Verified::wasm(bytes.to_vec()).expect("the guest is raw wasm");
     match runtime.admit(GuestId::from(id), verified, Grants::all()).await {
-        Err(GuestError::Invalid(reason)) => reason,
+        Err(error) if error.kind() == ErrorKind::Invalid => error.to_string(),
         outcome => panic!("`{id}` was not refused as invalid: {outcome:?}"),
     }
 }

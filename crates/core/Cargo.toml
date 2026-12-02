@@ -39,7 +39,6 @@ opentelemetry_sdk = { workspace = true, features = ["metrics", "trace"] }
 prost.workspace = true
 serde.workspace = true
 sha2.workspace = true
-thiserror.workspace = true
 tonic = { workspace = true, features = ["channel"] }
 tracing.workspace = true
 tracing-opentelemetry = { workspace = true, features = ["metrics"] }

@@ -16,8 +16,8 @@ use wasmtime::component::Instance;
 use super::Runtime;
 use super::enter::Entered;
 use super::gate::{Invocations, Slot};
+use crate::error::Error;
 use crate::host::Backends;
-use crate::invoke::{PoolExhausted, explain_full_pool};
 use crate::registry::Guest;
 use crate::telemetry;
 
@@ -134,17 +134,18 @@ impl<B: Backends> Lease<B> {
     ///
     /// # Errors
     ///
-    /// - [`LeaseError::Enter`] when the guest cannot be instantiated.
-    /// - [`LeaseError::PoolFull`] when the instance pool has no room for the
-    ///   guest's instance.
-    /// - [`LeaseError::Timeout`] when the deadline passes before `call`
-    ///   returns.
+    /// - [`Trap`](crate::ErrorKind::Trap) when the guest cannot be
+    ///   instantiated.
+    /// - [`PoolFull`](crate::ErrorKind::PoolFull) when the instance pool has
+    ///   no room for the guest's instance.
+    /// - [`Timeout`](crate::ErrorKind::Timeout) when the deadline passes
+    ///   before `call` returns.
     ///
     /// # Panics
     ///
     /// Panics if `MAX_FUEL` is set but the engine was built without fuel
     /// metering.
-    pub async fn invoke<F, Fut, R>(self, call: F) -> Result<R, LeaseError>
+    pub async fn invoke<F, Fut, R>(self, call: F) -> Result<R, Error>
     where
         F: FnOnce(Entered<B>, Instance, Bound) -> Fut + Send,
         Fut: Future<Output = R> + Send,
@@ -179,7 +180,7 @@ impl<B: Backends> Lease<B> {
                 outcome = &mut run => return outcome,
                 Ok(()) = unconstrained(armed.changed()) => {}
                 Some(limit) = unconstrained(OptionFuture::from(expiry)) => {
-                    return Err(LeaseError::Timeout(limit));
+                    return Err(Error::timeout(limit));
                 }
             }
         }
@@ -245,37 +246,8 @@ impl Bound {
     /// Re-arm the invocation's deadline to `limit` from now, or lift it with `None`.
     ///
     /// The deadline armed before stops counting at once. A
-    /// [`LeaseError::Timeout`] that follows names `limit`.
+    /// [`Timeout`](crate::ErrorKind::Timeout) that follows names `limit`.
     pub fn reset(&self, limit: Option<Duration>) {
         self.0.send_replace(limit.map(Arm::now));
-    }
-}
-
-/// Why a leased invocation did not return its call's output.
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum LeaseError {
-    /// The guest could not be instantiated.
-    #[error(transparent)]
-    Enter(anyhow::Error),
-    /// The instance pool had no room for the guest's instance.
-    ///
-    /// The concurrency gate admitted the invocation, but the pool had no free
-    /// slot of a kind the instance takes. A retry can succeed once another
-    /// invocation ends. The error downcasts to [`PoolExhausted`], which names
-    /// the resource the pool ran out of.
-    #[error(transparent)]
-    PoolFull(anyhow::Error),
-    /// The deadline passed before the call returned.
-    ///
-    /// It carries the limit the deadline was armed with last.
-    #[error("timed out after {0:?}")]
-    Timeout(Duration),
-}
-
-impl LeaseError {
-    pub(super) fn from_instantiation(error: wasmtime::Error) -> Self {
-        let error = explain_full_pool(error);
-        if error.is::<PoolExhausted>() { Self::PoolFull(error) } else { Self::Enter(error) }
     }
 }

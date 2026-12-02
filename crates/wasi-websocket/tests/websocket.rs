@@ -20,8 +20,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use futures::future::BoxFuture;
 use futures::{FutureExt as _, SinkExt as _, StreamExt as _};
 use omnia::{
-    AcquireError, Connect as _, ExitStatus, FutureResult, Grants, GuestEntry, GuestId, Host,
-    Provides, RegistrySource, Runtime, RuntimeOptions,
+    Connect as _, ExitStatus, FutureResult, Grants, GuestEntry, GuestId, Host, Provides,
+    RegistrySource, Runtime, RuntimeOptions,
 };
 use omnia_test::host::{Deployment, Metrics};
 use omnia_wasi_otel::{OtelClient, OtelDefault, WasiOtel};
@@ -425,7 +425,7 @@ struct SlowRegistry {
 impl RegistrySource for SlowRegistry {
     fn acquire<'a>(
         &'a self, package: &'a str, endpoint: Option<&'a str>, grants: &'a Grants,
-    ) -> BoxFuture<'a, Result<Vec<u8>, AcquireError>> {
+    ) -> BoxFuture<'a, Result<Vec<u8>, omnia::Error>> {
         Box::pin(async move {
             assert_eq!(package, DEADLINE_ECHO_PACKAGE);
             assert_eq!(endpoint, None, "a declared package names no registry of its own");

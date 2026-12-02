@@ -27,8 +27,8 @@ use omnia::futures::poll;
 use omnia::wasmtime::Engine;
 use omnia::wasmtime::component::Val;
 use omnia::{
-    AcquireError, ChainCtx, CompileOptions, DeploymentBuilder, Digest, ExitStatus, Grants,
-    GuestEntry, GuestId, LoadConflict, LoadError, Location, Manifest, Mode, Mount, NoStore, Plugin,
+    ChainCtx, CompileOptions, DeploymentBuilder, Digest, Error, ErrorKind, ExitStatus, Grants,
+    GuestEntry, GuestId, LoadConflict, Location, Manifest, Mode, Mount, NoStore, Plugin,
     PluginLoader as _, Plugins, PluginsConfig, RegistryClient, RegistryConfig, RegistrySource,
     Runtime, RuntimeOptions, SourceSpec,
 };
@@ -1093,7 +1093,7 @@ async fn pinned_reload() {
     let stale =
         runtime.load(declared("plugin"), None).await.expect_err("the staged bytes miss the pin");
     assert!(
-        matches!(&stale, LoadError::Invalid(detail) if detail.contains("not its declared digest")),
+        stale.kind() == ErrorKind::Invalid && stale.to_string().contains("not its declared digest"),
         "{stale:?}"
     );
     assert_eq!(recorded(&runtime, "plugin"), Registered::Absent, "nothing was admitted");
@@ -1168,7 +1168,7 @@ async fn racing_paths() {
 // loads `paths` at once, each from a task of its own
 async fn race(
     runtime: &Runtime<Backends>, paths: [&str; 2],
-) -> [Result<Result<Plugin, LoadConflict>, LoadError>; 2] {
+) -> [Result<Result<Plugin, LoadConflict>, Error>; 2] {
     let [first, second] = paths.map(|path| {
         let runtime = runtime.clone();
         let from = Location::Path(path.to_owned());
@@ -1581,7 +1581,7 @@ impl Faulting {
 impl RegistrySource for Faulting {
     fn acquire<'a>(
         &'a self, package: &'a str, endpoint: Option<&'a str>, _grants: &'a Grants,
-    ) -> BoxFuture<'a, Result<Vec<u8>, AcquireError>> {
+    ) -> BoxFuture<'a, Result<Vec<u8>, Error>> {
         Box::pin(async move {
             assert_eq!(endpoint, None, "the loads name no registry");
             self.asked.lock().expect("the record is whole").push(package.to_owned());
@@ -1589,11 +1589,11 @@ impl RegistrySource for Faulting {
             let case = package.strip_prefix("fault:").and_then(|rest| rest.strip_suffix("@1.0.0"));
             let detail = case.unwrap_or_default().to_owned();
             match case {
-                Some("not-found") => Err(AcquireError::NotFound(detail)),
-                Some("denied") => Err(AcquireError::Denied(detail)),
-                Some("invalid") => Err(AcquireError::Invalid(detail)),
-                Some("unsupported") => Err(AcquireError::Unsupported(detail)),
-                Some("unavailable") => Err(AcquireError::Unavailable(detail)),
+                Some("not-found") => Err(Error::not_found(detail)),
+                Some("denied") => Err(Error::denied(detail)),
+                Some("invalid") => Err(Error::invalid(detail)),
+                Some("unsupported") => Err(Error::unsupported(detail)),
+                Some("unavailable") => Err(Error::unavailable(detail)),
                 Some("hang") => std::future::pending().await,
                 Some("panic") => panic!("the source panicked"),
                 _ if package == ECHOER_PACKAGE => {
@@ -1633,7 +1633,8 @@ async fn racing_failure() {
 
     let loads: [_; 2] = tokio::join!(load(), load()).into();
     for loaded in loads {
-        assert!(matches!(&loaded, Err(LoadError::Unavailable(_))), "{loaded:?}");
+        let error = loaded.expect_err("the source fails the load");
+        assert_eq!(error.kind(), ErrorKind::Unavailable, "{error}");
     }
     assert_eq!(source.asked(), [PACKAGE], "the racing loads shared one acquisition");
 
@@ -1667,10 +1668,9 @@ async fn racing_panic() {
 
     let loads: [_; 2] = tokio::join!(load(), load()).into();
     for loaded in loads {
-        assert!(
-            matches!(&loaded, Err(LoadError::Other(detail)) if detail.contains("panicked")),
-            "{loaded:?}"
-        );
+        let error = loaded.expect_err("the source panics");
+        assert_eq!(error.kind(), ErrorKind::Other, "{error}");
+        assert!(error.to_string().contains("panicked"), "{error}");
     }
     assert_eq!(source.asked(), [PACKAGE], "the racing loads shared one acquisition");
 

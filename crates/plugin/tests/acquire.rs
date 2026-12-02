@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use hyper::{Response, StatusCode};
 use omnia::wasmtime::Engine;
-use omnia::{AcquireError, CompileOptions, Digest, Grants, RegistrySource as _};
+use omnia::{CompileOptions, Digest, Error, ErrorKind, Grants, RegistrySource as _};
 use omnia_plugin::{FsStore, NoStore, PackageStore, Reference, RegistryClient};
 use serde_json::json;
 use tempfile::TempDir;
@@ -161,7 +161,7 @@ async fn off_reference_names() {
     let error =
         acquirer.acquire(PACKAGE, None, &Grants::all()).await.expect_err("nothing stored answers");
     assert!(
-        matches!(&error, AcquireError::NotFound(detail) if detail.contains("no registry routes") && detail.contains(STORED)),
+        matches!(failed_as(&error, ErrorKind::NotFound), Some(detail) if detail.contains("no registry routes") && detail.contains(STORED)),
         "the refusal names the file the store would read: {error:?}"
     );
 }
@@ -184,7 +184,7 @@ async fn unrouted_package() {
         .expect_err("nothing routes the package");
     let root = store.path().display().to_string();
     assert!(
-        matches!(&error, AcquireError::NotFound(detail) if detail.contains("no registry routes") && detail.contains("`test` namespace") && detail.contains(&root) && detail.contains(STORED)),
+        matches!(failed_as(&error, ErrorKind::NotFound), Some(detail) if detail.contains("no registry routes") && detail.contains("`test` namespace") && detail.contains(&root) && detail.contains(STORED)),
         "refusal names the namespace, the store, and the file: {error:?}"
     );
     assert!(!store.path().join(STORED).exists(), "nothing was written");
@@ -195,7 +195,7 @@ async fn unrouted_package() {
         .await
         .expect_err("nothing routes the package");
     assert!(
-        matches!(&error, AcquireError::NotFound(detail) if detail.contains("no store is attached")),
+        matches!(failed_as(&error, ErrorKind::NotFound), Some(detail) if detail.contains("no store is attached")),
         "refusal says no store could hold it: {error:?}"
     );
 }
@@ -213,7 +213,7 @@ async fn precompiled_release() {
     let error =
         acquirer.acquire(PACKAGE, None, &Grants::all()).await.expect_err("pre-compiled is refused");
     assert!(
-        matches!(&error, AcquireError::Invalid(detail) if detail.contains("pre-compiled")),
+        matches!(failed_as(&error, ErrorKind::Invalid), Some(detail) if detail.contains("pre-compiled")),
         "refusal: {error:?}"
     );
     assert!(!store.path().join(STORED).exists(), "nothing was written");
@@ -236,7 +236,7 @@ async fn unreadable_store() {
         .acquire(PACKAGE, None, &Grants::all())
         .await
         .expect_err("the store cannot be read");
-    assert!(matches!(error, AcquireError::Unavailable(_)), "unavailable: {error:?}");
+    assert_eq!(error.kind(), ErrorKind::Unavailable, "unavailable: {error:?}");
 }
 
 // `put` never replaces: a release already stored stays as it is, and a
@@ -294,7 +294,7 @@ async fn network_failure() {
         .await
         .expect_err("the registry is unreachable");
     assert!(
-        matches!(&error, AcquireError::Unavailable(detail) if detail.contains("resolving")),
+        matches!(failed_as(&error, ErrorKind::Unavailable), Some(detail) if detail.contains("resolving")),
         "resolution failure: {error:?}"
     );
 }
@@ -365,7 +365,7 @@ async fn named_endpoint() {
         .await
         .expect_err("the named registry routed nothing beyond its load");
     assert!(
-        matches!(&unnamed, AcquireError::NotFound(detail) if detail.contains("no registry routes")),
+        matches!(failed_as(&unnamed, ErrorKind::NotFound), Some(detail) if detail.contains("no registry routes")),
         "refusal: {unnamed:?}"
     );
     let routed = acquirer
@@ -373,7 +373,7 @@ async fn named_endpoint() {
         .await
         .expect_err("a routed namespace is not re-routed");
     assert!(
-        matches!(&routed, AcquireError::Denied(detail) if detail.contains("routed to `acme.test`") && detail.contains("`named.test`")),
+        matches!(failed_as(&routed, ErrorKind::Denied), Some(detail) if detail.contains("routed to `acme.test`") && detail.contains("`named.test`")),
         "refusal names both registries: {routed:?}"
     );
     let same = acquirer
@@ -389,7 +389,7 @@ async fn named_endpoint() {
         .await
         .expect_err("a malformed registry name is refused");
     assert!(
-        matches!(&malformed, AcquireError::Invalid(detail) if detail.contains("not a valid name")),
+        matches!(failed_as(&malformed, ErrorKind::Invalid), Some(detail) if detail.contains("not a valid name")),
         "refusal: {malformed:?}"
     );
 
@@ -402,7 +402,7 @@ async fn named_endpoint() {
         .await
         .expect_err("a default registry routes every namespace");
     assert!(
-        matches!(&error, AcquireError::Denied(detail) if detail.contains("routed to `registry.test`")),
+        matches!(failed_as(&error, ErrorKind::Denied), Some(detail) if detail.contains("routed to `registry.test`")),
         "refusal: {error:?}"
     );
 }
@@ -433,7 +433,7 @@ async fn registry_hops() {
         if refused.is_some() {
             let needle = format!("registry `{named}` leads to `{ADDRESS}`");
             assert!(
-                matches!(&fetched, Err(AcquireError::Denied(detail)) if detail.contains(&needle)),
+                matches!(fetched.as_ref().err().and_then(|error| failed_as(error, ErrorKind::Denied)), Some(detail) if detail.contains(&needle)),
                 "{fetch:?} is refused at the hop to the address: {fetched:?}"
             );
         } else {
@@ -653,7 +653,7 @@ async fn endless_response() {
         .expect("the routed fetch ends")
         .expect_err("an endless package is refused");
     assert!(
-        matches!(&error, AcquireError::Invalid(detail) if detail.contains("byte limit")),
+        matches!(failed_as(&error, ErrorKind::Invalid), Some(detail) if detail.contains("byte limit")),
         "routed package: {error:?}"
     );
     loopback.finish();
@@ -670,7 +670,7 @@ async fn endless_response() {
         .expect("the named fetch ends")
         .expect_err("an endless package is refused");
     assert!(
-        matches!(&error, AcquireError::Invalid(detail) if detail.contains("byte limit")),
+        matches!(failed_as(&error, ErrorKind::Invalid), Some(detail) if detail.contains("byte limit")),
         "named package: {error:?}"
     );
     loopback.finish();
@@ -681,7 +681,7 @@ async fn endless_response() {
         .expect("the metadata fetch ends")
         .expect_err("endless metadata is refused");
     assert!(
-        matches!(&error, AcquireError::Invalid(detail) if detail.contains("byte limit")),
+        matches!(failed_as(&error, ErrorKind::Invalid), Some(detail) if detail.contains("byte limit")),
         "named metadata: {error:?}"
     );
     loopback.finish();
@@ -700,7 +700,7 @@ async fn unresolvable_packages() {
         .await
         .expect_err("exact version is mandatory");
     assert!(
-        matches!(&unversioned, AcquireError::Invalid(detail) if detail.contains("exact version")),
+        matches!(failed_as(&unversioned, ErrorKind::Invalid), Some(detail) if detail.contains("exact version")),
         "refusal: {unversioned:?}"
     );
 
@@ -709,7 +709,7 @@ async fn unresolvable_packages() {
         .await
         .expect_err("nothing resolves latest");
     assert!(
-        matches!(&latest, AcquireError::Invalid(detail) if detail.contains("exact semver version")),
+        matches!(failed_as(&latest, ErrorKind::Invalid), Some(detail) if detail.contains("exact semver version")),
         "refusal: {latest:?}"
     );
 
@@ -717,8 +717,14 @@ async fn unresolvable_packages() {
         .acquire("test:absent@1.0.0", None, &Grants::all())
         .await
         .expect_err("an absent package fails");
-    assert!(
-        matches!(absent, AcquireError::NotFound(_)),
+    assert_eq!(
+        absent.kind(),
+        ErrorKind::NotFound,
         "an authoritative miss is not found: {absent:?}"
     );
+}
+
+// the detail of an error of `kind`, `None` for any other
+fn failed_as(error: &Error, kind: ErrorKind) -> Option<String> {
+    (error.kind() == kind).then(|| error.to_string())
 }

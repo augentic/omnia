@@ -44,14 +44,12 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 mod admission;
-mod error;
 mod host;
 mod loader;
 mod registry;
 mod source;
 mod store;
 
-pub use self::error::LoadError;
 pub use self::host::{WasiPlugins, WasiPluginsView};
 pub use self::loader::{LoadConflict, Plugin, PluginLoader, Plugins};
 pub use self::registry::RegistryClient;
