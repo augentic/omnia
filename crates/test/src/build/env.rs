@@ -8,8 +8,6 @@ use std::process::Command;
 
 pub const WASM_TARGET: &str = "wasm32-wasip3";
 
-/// A cargo-provided variable, or a panic naming it: the pipeline only runs
-/// under `cargo` as a build script.
 pub fn var(name: &str) -> OsString {
     env::var_os(name).unwrap_or_else(|| panic!("`{name}` is set by cargo for build scripts"))
 }
@@ -18,29 +16,24 @@ pub fn path_var(name: &str) -> PathBuf {
     PathBuf::from(var(name))
 }
 
-/// Whether the outer build targets `wasm32`, where nesting a fixture build
-/// would recurse.
 pub fn outer_target_is_wasm32() -> bool {
     env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32")
 }
 
-/// Whether the outer `RUSTFLAGS` deny warnings, the one flag propagated into
-/// the nested build.
+// the one outer flag the nested build inherits
 pub fn denies_warnings(rustflags: Option<&str>) -> bool {
     rustflags.is_some_and(|flags| flags.contains("-Dwarnings") || flags.contains("-D warnings"))
 }
 
-/// Where the nested build lands, given the consumer's `OUT_DIR`.
-///
-/// Cargo lays a build script's `OUT_DIR` out as
-/// `<target>/<profile>/build/<package>-<hash>/out` (layout v1) or
-/// `<target>/<profile>/build/<package>/<hash>/out` (layout v2), and the hash
-/// changes with the package version, the toolchain, and the build
-/// dependencies — each change would leave the previous fixture tree behind,
-/// never reused and never removed. The nested build therefore goes to
-/// `<target>/wasm32-fixtures`, one directory shared by every outer
-/// configuration, with its own lock so it never waits on the outer build.
-/// An `OUT_DIR` of another shape falls back to `<out_dir>/fixtures`.
+// Cargo lays a build script's `OUT_DIR` out as
+// `<target>/<profile>/build/<package>-<hash>/out` (layout v1) or
+// `<target>/<profile>/build/<package>/<hash>/out` (layout v2), and the hash
+// changes with the package version, the toolchain, and the build
+// dependencies. Each change would leave the previous fixture tree behind,
+// never reused and never removed. The nested build therefore goes to
+// `<target>/wasm32-fixtures`, one directory shared by every outer
+// configuration, with its own lock so it never waits on the outer build. An
+// `OUT_DIR` of another shape falls back to `<out_dir>/fixtures`.
 pub fn nested_dir(out_dir: &Path) -> PathBuf {
     // v1: `build` is two levels above `out`; v2 inserts `<package>/<hash>`.
     [2usize, 3]
@@ -58,8 +51,8 @@ pub fn nested_dir(out_dir: &Path) -> PathBuf {
 // a sibling of the outer profile directory
 const NESTED_TARGET: &str = "wasm32-fixtures";
 
-/// The nested `cargo build` for the fixture components, sanitised and pointed
-/// at its own target directory.
+// The outer build's `CARGO_*` and `RUST*` variables are stripped, so host
+// flags do not leak into the wasm32 build.
 pub fn nested_build(root: &Path, target_dir: &Path) -> Command {
     // Reuse the outer cargo to stay on its toolchain; read before sanitising.
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
@@ -81,8 +74,7 @@ pub fn nested_build(root: &Path, target_dir: &Path) -> Command {
     command
 }
 
-// Strips the outer build's `CARGO_*` and `RUST*` variables so host flags do
-// not leak into the wasm32 build; returns what was removed.
+// returns the variables removed
 fn sanitise(command: &mut Command, keys: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut removed: Vec<String> = keys.into_iter().filter(|key| should_strip(key)).collect();
 

@@ -1,14 +1,15 @@
 //! A predicate-matched `omnia:sql` backend recording every statement.
 
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use futures::FutureExt as _;
 use futures::future::{BoxFuture, ready};
 use omnia_wasi_sql::{Connection, Error, FutureResult, Row, SqlClient, Statement, Value};
 
-/// A statement predicate over the SQL text and its bound parameters.
-pub type Predicate = Arc<dyn Fn(&str, &[Value]) -> bool + Send + Sync>;
+use super::lock;
+
+type Predicate = Arc<dyn Fn(&str, &[Value]) -> bool + Send + Sync>;
 
 /// One statement a guest ran.
 #[derive(Clone, Debug)]
@@ -251,9 +252,4 @@ impl fmt::Debug for Session {
 
 fn settle<T: Send + 'static>(outcome: Result<T, Error>) -> BoxFuture<'static, anyhow::Result<T>> {
     ready(outcome.map_err(anyhow::Error::from)).boxed()
-}
-
-// a panicking assertion elsewhere must not hide what the run recorded
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
