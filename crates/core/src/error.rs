@@ -14,7 +14,8 @@ use crate::digest::Digest;
 /// - It displays its detail alone. A guest loading through `omnia:plugins`
 ///   receives that detail under the kind's WIT case.
 /// - A [`Trap`](ErrorKind::Trap) carries the rest of the guest's failure as
-///   its [`source`](std::error::Error::source).
+///   its [`source`](std::error::Error::source). The alternate form, `{:#}`,
+///   displays that whole chain.
 ///
 /// It is `Clone`, so every first use that shares a failed load receives the
 /// failure.
@@ -128,6 +129,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.detail {
             Detail::Message(message) => f.write_str(message),
+            Detail::Trap(error) if f.alternate() => write!(f, "{error:#}"),
             Detail::Trap(error) => write!(f, "{error}"),
         }
     }
@@ -247,11 +249,20 @@ impl PoolResource {
 // reaches no boundary.
 #[cfg(test)]
 mod tests {
-    use super::PoolResource;
+    use super::{Error, PoolResource};
 
     #[test]
     fn unsized_kind() {
         let message = "maximum concurrent limit of 3 for GC heaps reached";
         assert_eq!(PoolResource::from_message(message), None);
+    }
+
+    // a trigger logs a trap with `{:#}`, so the alternate form carries its causes
+    #[test]
+    fn trap_chain() {
+        let error = Error::trap(anyhow::anyhow!("out of fuel").context("instantiating"));
+        assert_eq!(error.to_string(), "instantiating");
+        assert_eq!(format!("{error:#}"), "instantiating: out of fuel");
+        assert_eq!(format!("{:#}", anyhow::Error::from(error)), "instantiating: out of fuel");
     }
 }
