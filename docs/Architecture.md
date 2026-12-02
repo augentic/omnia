@@ -74,7 +74,7 @@ Layers 1 and 2 form the **runtime core** — domain-agnostic infrastructure that
 
 ### Composition root (`omnia`) and live-runtime SDK (`omnia-core`)
 
-`omnia` is the composition root: it owns deployment assembly, process lifecycle, and composition of the optional crates. Embedders depend on it alone (`omnia::…` paths). A deployment's `Cargo.toml` never names `omnia-core`, `omnia-link`, `omnia-plugin`, or `omnia-cli`, and neither does any path the `runtime!` macro emits (it imports even its `Result` as `omnia::anyhow::Result`). Re-exports are `#[doc(inline)]` so the rendered documentation shows `omnia::…` paths too.
+`omnia` is the composition root: it owns deployment assembly, process lifecycle, and composition of the optional crates. Embedders depend on it alone (`omnia::…` paths). A deployment's `Cargo.toml` never names `omnia-core`, `omnia-link`, or `omnia-plugin`, and neither does any path the `runtime!` macro emits (it imports even its `Result` as `omnia::anyhow::Result`). Re-exports are `#[doc(inline)]` so the rendered documentation shows `omnia::…` paths too.
 
 `omnia` provides:
 
@@ -91,7 +91,7 @@ Layers 1 and 2 form the **runtime core** — domain-agnostic infrastructure that
 - **Telemetry**: `Telemetry`, the host's `tracing` subscriber — console logging with the OTLP span and metric exporters beneath it — `telemetry::{flush, resource}` over the providers it publishes, and `telemetry::{forward_traces, forward_metrics}`, which queue guest telemetry for the exporters' collector over their channel
 - **Admission seam**: `Runtime::admit_bytes` under a `Policy` (`Declared` for the deployment's own entries, `CallerNamed` for bytes a caller names) is the one body every admitter passes — the first-use seam `Runtime::guest`, `Runtime::register`, and the loader — so a declared name is bound by its entry alone wherever bytes arrive, and every guest is seated under the `Grants` its entry or its caller names; `Runtime::acquire` fetches a package through the `RegistrySource` trait, which lives here; `Extensions` is where `omnia-plugin` installs the loader's grant, the runtime's mounts as path roots and the grants a guest loaded by path or package runs under
 
-`omnia-cli` is a leaf grammar crate: clap plus argv-precedence over paths and strings, with no `omnia-*` dependencies. `omnia` materializes a `RunPlan` into a `Manifest` and drives the runtime, and compiles a `CompilePlan` with `omnia::compile`. `omnia-compile` is a leaf over wasmtime alone: `CompileOptions`, the compile-affecting settings `omnia-core` applies to the runtime's engine so a pre-compiled artifact loads, and `compile`, the ahead-of-time compiler behind its `cranelift` feature, which omnia's `jit` feature forwards to and `omnia::compile` re-exports. A build pipeline that pre-compiles a guest depends on `omnia-compile` and links the compiler without the runtime.
+`omnia-compile` is a leaf over wasmtime alone: `CompileOptions`, the compile-affecting settings `omnia-core` applies to the runtime's engine so a pre-compiled artifact loads, and `compile`, the ahead-of-time compiler behind its `cranelift` feature, which omnia's `jit` feature forwards to and `omnia::compile` re-exports. A build pipeline that pre-compiles a guest depends on `omnia-compile` and links the compiler without the runtime.
 
 Key traits:
 
@@ -173,7 +173,7 @@ All of this is declared in the `omnia.toml` manifest ([reference](reference/conf
 
 ## Runtime Execution Flow
 
-1. **CLI parsing** — the generated `main` delegates to `omnia::main`, which parses the standard grammar. A `compile` compiles its component under the environment's compile-affecting settings and exits. A `run` (`omnia-cli` decides the source over `--manifest` / `OMNIA_MANIFEST` / positional `<wasm>` / compiled-in) materializes a `Manifest` and appends CLI `--mount` and `--env` entries onto it.
+1. **CLI parsing** — the generated `main` delegates to `omnia::main`. On the standard CLI path, `compile` compiles its component under the environment's compile-affecting settings and exits. `run` selects the first available source: `--manifest`, `OMNIA_MANIFEST`, positional `<wasm>`, or the compiled-in deployment. It materializes that `Manifest` before appending CLI `--mount` and `--env` entries.
 2. **Build** — `DeploymentBuilder` validates the manifest, expands `~/` paths against `$HOME`, resolves mounts, refuses a package store beneath a writable mount, reads the `registries` configuration, loads the guests compiled into the runtime (embedded bytes, the `run <component>` file — raw wasm or `omnia compile` output, either loads), carries every other `[[guest]]` as a declared `Source`, and returns a `Deployment` ready for host linking.
 3. **Assemble** — `run` connects backends, `Wiring::link` adds each host to the linker, `Deployment::assemble` links the guest loader host (with the `loader` feature), builds the `Runtime` with the registry client `source.package` guests are acquired through — over the `plugins.store` store and the `registries` routing, unless `Deployment::registry_source` selected one. Assembling the registry starts the epoch ticker, a thread that advances the engine's epoch so a guest that never pauses still yields and still meets its timeout. It runs until the engine drops.
 4. **Bootstrap** — starts pool-metric sampling, then logs **`omnia ready`**.

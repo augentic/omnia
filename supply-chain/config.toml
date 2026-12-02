@@ -28,9 +28,6 @@ url = "https://raw.githubusercontent.com/zcash/rust-ecosystem/main/supply-chain/
 [policy.omnia]
 audit-as-crates-io = false
 
-[policy.omnia-cli]
-audit-as-crates-io = false
-
 [policy.omnia-compile]
 audit-as-crates-io = false
 
