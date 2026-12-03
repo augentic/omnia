@@ -45,7 +45,7 @@ impl HostClient for HostView<'_, dyn MessagingClient> {}
 // names, each replacing an entry of that name in any case
 impl From<types::Message> for Message {
     fn from(message: types::Message) -> Self {
-        let mut metadata = Metadata::from(message.metadata);
+        let mut metadata: Metadata = message.metadata.into_iter().collect();
         for (name, value) in [(CONTENT_TYPE, message.content_type), (KEY, message.key)] {
             if let Some(value) = value {
                 metadata.retain(|entry, _| !entry.eq_ignore_ascii_case(name));
@@ -68,7 +68,7 @@ impl From<Message> for types::Message {
             data: message.payload,
             content_type,
             key,
-            metadata: metadata.into(),
+            metadata: metadata.into_iter().collect(),
         }
     }
 }
@@ -78,7 +78,7 @@ impl From<Message> for types::Message {
 impl From<Message> for Delivery {
     fn from(mut message: Message) -> Self {
         let topic = std::mem::take(&mut message.topic);
-        let reply_to = message.reply.take().map(|reply| reply.topic);
+        let reply_to = message.reply.take();
         Self {
             topic,
             message: message.into(),

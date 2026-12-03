@@ -28,7 +28,7 @@ use omnia::{
 use omnia_test::host::{Backends, Deployment, precompiled};
 use omnia_wasi_messaging::{
     Endpoint, Error, FutureResult, HandleError, Handler, Message, MessagingClient,
-    MessagingHandler, Metadata, Reply, WasiMessaging, dispatch,
+    MessagingHandler, Metadata, WasiMessaging, dispatch,
 };
 use omnia_wasi_otel::WasiOtel;
 use tokio::sync::mpsc;
@@ -173,9 +173,7 @@ async fn messaging_produce_handle() {
     // Incoming handler: the broker's message, now carrying a reply topic,
     // dispatches through the sole-exporter catch-all to the guest, which
     // asserts its typed fields came back and replies to that address.
-    sent.reply = Some(Reply {
-        topic: "orders.reply".to_owned(),
-    });
+    sent.reply = Some("orders.reply".to_owned());
     handler.handle(sent).await.expect("handled");
     let reply = next(&mut stream).await;
     assert_eq!(reply.topic, "orders.reply");
@@ -207,9 +205,7 @@ async fn messaging_keyed() {
     // on the delivery, and reads the host's deadline rather than a
     // `Deadline` entry it carried.
     sent.metadata.get_or_insert_default().insert("Deadline".to_owned(), "1".to_owned());
-    sent.reply = Some(Reply {
-        topic: "orders.reply".to_owned(),
-    });
+    sent.reply = Some("orders.reply".to_owned());
     handler.handle(sent).await.expect("handled");
 
     runtime.shutdown();
@@ -627,9 +623,7 @@ async fn default_consume() {
         metadata.insert("key".to_owned(), "customer-1".to_owned());
         metadata.insert("tenant".to_owned(), "acme".to_owned());
         order.metadata = Some(metadata);
-        order.reply = Some(Reply {
-            topic: "orders.reply".to_owned(),
-        });
+        order.reply = Some("orders.reply".to_owned());
         broker.send("orders".to_owned(), order).await.expect("published");
     }
 
@@ -902,8 +896,6 @@ async fn messaging_replying() {
 fn request(topic: &str, payload: &[u8], reply: Option<&str>) -> Message {
     let mut message = Message::new(payload.to_vec());
     topic.clone_into(&mut message.topic);
-    message.reply = reply.map(|topic| Reply {
-        topic: topic.to_owned(),
-    });
+    message.reply = reply.map(str::to_owned);
     message
 }

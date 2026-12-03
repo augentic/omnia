@@ -1,12 +1,5 @@
 #![doc = include_str!("../README.md")]
 
-//! # WASI Model
-//!
-//! This module implements the runtime boundary for `omnia:model`: a guest
-//! opens a model the deployment declares and calls `complete` to have a
-//! prompt completed. It receives an answer it may have judged itself, without
-//! ever seeing which backend produced it.
-
 mod answer;
 mod completion_impl;
 mod default_impl;
@@ -14,7 +7,6 @@ mod lend;
 mod request;
 mod session;
 mod tool_host;
-mod workspace;
 
 #[expect(missing_docs, reason = "the WIT documents not every re-exported field and variant")]
 mod generated {
@@ -58,10 +50,7 @@ use self::generated::omnia::model::{completion, types};
 pub use self::lend::Lend;
 pub use self::request::{Function, Generation, Request, Tool};
 pub use self::session::Limits;
-pub use self::tool_host::*;
-
-/// Result type for model operations.
-pub type Result<T> = std::result::Result<T, Error>;
+pub use self::tool_host::{DirEntry, ToolHost, ToolOutcome};
 
 /// Host-side service for `omnia:model`.
 #[derive(Debug, HostCtx)]

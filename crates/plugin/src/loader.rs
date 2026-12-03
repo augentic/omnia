@@ -8,6 +8,7 @@ use anyhow::{Context as _, bail, ensure};
 use cap_std::fs::Dir;
 use omnia_core::{
     Backends, Digest, Error, ErrorKind, Grants, Guest, GuestId, MountRegistry, Runtime,
+    plain_subpath,
 };
 use wasm_pkg_client::Registry;
 
@@ -274,7 +275,11 @@ impl Plugins {
                 root.name
             )));
         }
-        check_subpath(path, subpath)?;
+        if !plain_subpath(subpath) {
+            return Err(Error::invalid(format!(
+                "component path `{path}` is not a plain relative path within a mount"
+            )));
+        }
         Ok((Arc::clone(&root.dir), subpath.to_owned()))
     }
 }
@@ -301,7 +306,7 @@ fn beneath<'a>(roots: &[&'a Root], path: &'a str) -> Option<(&'a Root, &'a str)>
         .iter()
         .filter_map(|root| {
             if path == root.name {
-                // kept so `check_subpath`'s refusal names the mount
+                // kept so the plain-subpath refusal names the mount
                 return Some((*root, ""));
             }
             let subpath = path.strip_prefix(&root.name)?.strip_prefix('/')?;
@@ -365,19 +370,6 @@ fn roots(mounts: &MountRegistry) -> anyhow::Result<Vec<Root>> {
             writable: mount.writable,
         })
         .collect())
-}
-
-fn check_subpath(path: &str, subpath: &str) -> Result<(), Error> {
-    // A leading '/' surfaces as an empty first segment, so the split check
-    // also refuses absolute paths.
-    let plain = !subpath.contains('\\')
-        && subpath.split('/').all(|part| !part.is_empty() && part != "." && part != "..");
-    if !plain {
-        return Err(Error::invalid(format!(
-            "component path `{path}` is not a plain relative path within a mount"
-        )));
-    }
-    Ok(())
 }
 
 /// Loaded plugin: routed identity, content digest, and what it exports.

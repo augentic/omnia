@@ -39,7 +39,7 @@ pub use self::grants::Grants;
 pub use self::host::{
     Backends, Connect, FromEnv, FutureResult, Host, HostCtx, HostView, NoOptions, Provides,
 };
-pub use self::mount::{MountRegistry, ResolvedPreopen};
+pub use self::mount::{MountRegistry, ResolvedPreopen, plain_subpath};
 pub use self::options::{PACKAGE_MAX_BYTES, RuntimeOptions};
 pub use self::registry::{
     Guest, GuestId, HttpRoutes, PatternRoutes, Registry, Routes, TriggerRouter,

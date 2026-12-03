@@ -1,10 +1,5 @@
 #![doc = include_str!("../README.md")]
 
-//! # WASI `DocStore`
-//!
-//! This module implements a runtime service for `omnia:docstore`: a JSON
-//! document store with a backend-portable filter language.
-
 mod collection_impl;
 mod default_impl;
 mod resource;
@@ -45,8 +40,7 @@ use self::generated::omnia::docstore::types::Host as TypesHost;
 use self::generated::omnia::docstore::{collection, store, types};
 pub use self::resource::*;
 
-/// Result type for docstore operations.
-pub type Result<T> = std::result::Result<T, Error>;
+type Result<T> = std::result::Result<T, Error>;
 
 /// Host-side service for `omnia:docstore`.
 #[derive(Debug, HostCtx)]

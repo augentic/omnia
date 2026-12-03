@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::num::NonZeroUsize;
-use std::ops::{Deref, DerefMut};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -59,7 +58,7 @@ pub trait Endpoint: Debug + Send + Sync + 'static {
     ) -> FutureResult<Message>;
 }
 
-/// Proxy for a messaging endpoint.
+// the host's side of a guest's `client` handle
 pub type ClientProxy = Arc<dyn Endpoint>;
 
 /// What a backend delivers each incoming message to.
@@ -181,8 +180,8 @@ pub struct Message {
     pub payload: Vec<u8>,
     /// Headers or metadata associated with the message.
     pub metadata: Option<Metadata>,
-    /// Optional reply topic to which a response can be published.
-    pub reply: Option<Reply>,
+    /// The address a reply to the message goes to, where it names one.
+    pub reply: Option<String>,
 }
 
 impl Message {
@@ -196,60 +195,5 @@ impl Message {
     }
 }
 
-/// Metadata associated with a message.
-#[derive(Clone, Debug, Default)]
-pub struct Metadata {
-    /// The metadata fields.
-    pub inner: HashMap<String, String>,
-}
-
-impl Metadata {
-    /// Create a new empty metadata object.
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            inner: HashMap::new(),
-        }
-    }
-}
-
-impl Deref for Metadata {
-    type Target = HashMap<String, String>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.inner
-    }
-}
-
-impl DerefMut for Metadata {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.inner
-    }
-}
-
-impl From<Metadata> for types::Metadata {
-    fn from(meta: Metadata) -> Self {
-        let mut metadata = Self::new();
-        for (k, v) in meta.inner {
-            metadata.push((k, v));
-        }
-        metadata
-    }
-}
-
-impl From<types::Metadata> for Metadata {
-    fn from(meta: types::Metadata) -> Self {
-        let mut map = HashMap::new();
-        for (k, v) in meta {
-            map.insert(k, v);
-        }
-        Self { inner: map }
-    }
-}
-
-/// Reply information for a message.
-#[derive(Clone, Debug, Default)]
-pub struct Reply {
-    /// The reply topic.
-    pub topic: String,
-}
+/// The headers a message carries, by name.
+pub type Metadata = HashMap<String, String>;

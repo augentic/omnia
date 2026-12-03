@@ -7,9 +7,6 @@
 //! by dots, or none when the client connected at `/`. The guest sends to one
 //! connection or to every open one, closes a connection, and checks whether
 //! one is open.
-//!
-//! For production use, use a backend with proper WebSocket connection
-//! management and authentication.
 
 use std::io::ErrorKind;
 use std::net::SocketAddr;
@@ -19,12 +16,9 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, ensure};
 use dashmap::DashMap;
-use futures::FutureExt;
-use futures::future::BoxFuture;
-use futures_channel::mpsc;
-use futures_util::future::{self, Either};
-use futures_util::stream::TryStreamExt;
-use futures_util::{StreamExt, pin_mut};
+use futures::channel::mpsc;
+use futures::future::{self, BoxFuture, Either};
+use futures::{FutureExt, StreamExt, TryStreamExt, pin_mut};
 use omnia_core::{Connect, FromEnv, FutureResult};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast::{self, Sender};

@@ -1,9 +1,5 @@
 #![doc = include_str!("../README.md")]
 
-//! # WASI Blobstore Service
-//!
-//! This module implements a runtime service for `omnia:blobstore`.
-
 mod admin_impl;
 mod container_impl;
 mod default_impl;
@@ -50,8 +46,7 @@ pub use self::generated::Error;
 use self::generated::omnia::blobstore::types::Host as TypesHost;
 use self::generated::omnia::blobstore::{admin, container, presign, store, types, uploads};
 
-/// Result type for blobstore operations.
-pub type Result<T> = std::result::Result<T, Error>;
+type Result<T> = std::result::Result<T, Error>;
 
 /// Host-side service for `omnia:blobstore`.
 #[derive(Debug, HostCtx)]

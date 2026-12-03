@@ -1,5 +1,5 @@
 use std::error::Error;
-use std::fmt::{self, Display};
+use std::fmt::Display;
 use std::io;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::pin::Pin;
@@ -292,16 +292,9 @@ fn held_redirects(grants: Arc<Grants>) -> redirect::Policy {
     })
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
+#[error("a redirect to `{0}` is a host the guest's grants do not reach")]
 struct RedirectDenied(String);
-
-impl Display for RedirectDenied {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "a redirect to `{}` is a host the guest's grants do not reach", self.0)
-    }
-}
-
-impl Error for RedirectDenied {}
 
 // A response body held to the guest's `between-bytes-timeout`: the deadline
 // restarts at every frame, and a body silent past it fails as a read timeout.

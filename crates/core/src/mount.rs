@@ -23,7 +23,7 @@
 //! defines that grant (e.g. `wasi-model`'s workspace tools), not of this crate.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result, bail};
@@ -267,6 +267,23 @@ impl Lineage {
     }
 }
 
+/// Whether `subpath` is a plain relative path: names joined by `/`, none of
+/// them empty, `.`, or `..`.
+///
+/// A host holds a subpath a guest names beneath one of its mounts to this
+/// before it opens anything. A subpath is not plain when it:
+///
+/// - is empty, or starts or ends with `/`;
+/// - holds a `\`;
+/// - holds a part the platform reads as anything but a name, such as a
+///   Windows drive prefix (`C:evil`).
+#[must_use]
+pub fn plain_subpath(subpath: &str) -> bool {
+    !subpath.contains('\\')
+        && subpath.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
+        && Path::new(subpath).components().all(|part| matches!(part, Component::Normal(_)))
+}
+
 // The winner keeps the position of its name's first occurrence, so the order
 // is stable; only the value comes from the last.
 fn dedup_last_wins(preopens: Vec<ResolvedPreopen>) -> Vec<ResolvedPreopen> {
@@ -281,4 +298,29 @@ fn dedup_last_wins(preopens: Vec<ResolvedPreopen>) -> Vec<ResolvedPreopen> {
         }
     }
     deduped
+}
+
+// Unit tests by design: the rule is a pure function every host that resolves
+// a subpath shares, and the drive-prefix branch is reached on Windows alone.
+#[cfg(test)]
+mod tests {
+    use super::plain_subpath;
+
+    #[test]
+    fn shapes() {
+        for subpath in ["a", "a/b", "a.b/c-d", "..a", "a.."] {
+            assert!(plain_subpath(subpath), "`{subpath}` is plain");
+        }
+        for subpath in ["", "/", "/a", "a/", "a//b", ".", "./a", "a/..", "..", "a\\b"] {
+            assert!(!plain_subpath(subpath), "`{subpath}` is not plain");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn drive_prefix() {
+        for subpath in ["C:evil", "C:"] {
+            assert!(!plain_subpath(subpath), "`{subpath}` is not plain");
+        }
+    }
 }

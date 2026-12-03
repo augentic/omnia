@@ -1,10 +1,9 @@
 use std::collections::BTreeSet;
-use std::env::{self, VarError};
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use futures::FutureExt;
-use omnia_core::Connect;
+use omnia_core::{Connect, FromEnv};
 
 use crate::resource::{AccessToken, FutureResult, Identity};
 use crate::{Error, IdentityClient};
@@ -14,35 +13,11 @@ const DEFAULT: &str = "default";
 const TOKEN: &str = "stub-token";
 
 /// The identities an [`IdentityStub`] serves.
-///
-/// [`FromEnv`](omnia_core::FromEnv) reads them from `IDENTITY_NAMES`, a
-/// comma-separated list that is `default` alone when unset.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, FromEnv)]
 pub struct StubOptions {
-    /// The names of the identities served.
+    /// The identities served (`IDENTITY_NAMES`, comma-separated, default: `default`).
+    #[env(from = "IDENTITY_NAMES", default = "default", with = omnia_core::env::list)]
     pub names: Vec<String>,
-}
-
-impl Default for StubOptions {
-    fn default() -> Self {
-        Self {
-            names: vec![DEFAULT.to_owned()],
-        }
-    }
-}
-
-impl omnia_core::FromEnv for StubOptions {
-    fn load_env() -> Result<Self> {
-        let names = match env::var("IDENTITY_NAMES") {
-            Ok(names) => names,
-            Err(VarError::NotPresent) => return Ok(Self::default()),
-            Err(err) => return Err(err).context("reading `IDENTITY_NAMES`"),
-        };
-        let names = names.split(',').map(str::trim).filter(|name| !name.is_empty());
-        Ok(Self {
-            names: names.map(str::to_owned).collect(),
-        })
-    }
 }
 
 /// Credential-free `omnia:identity` backend issuing a fixed token per identity.

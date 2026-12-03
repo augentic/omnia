@@ -87,7 +87,6 @@ where
     B: Provides<WasiWebSocket>,
 {
     state: Runtime<B>,
-    component: String,
     routing: Arc<TriggerRouter<PatternRoutes>>,
     unrouted: Arc<Once>,
 }
@@ -117,7 +116,6 @@ where
         }
         Ok(Some(Self {
             state: runtime.clone(),
-            component: runtime.name().to_owned(),
             routing: Arc::new(routing),
             unrouted: Arc::new(Once::new()),
         }))
@@ -145,20 +143,17 @@ where
     /// if the guest cannot be instantiated, traps, or times out, or if the
     /// guest returns an error.
     pub async fn handle(&self, event: Event) -> Result<()> {
-        telemetry::count_event(&self.component);
+        let service = self.state.name();
+        telemetry::count_event(service);
 
         let handled = self.deliver(event).await;
         match &handled {
             Err(error) if error.is::<Refused>() => {
-                tracing::debug!(service = %self.component, "{error}");
+                tracing::debug!(service, "{error}");
             }
             Err(error) => {
-                telemetry::count_error(&self.component, None);
-                tracing::error!(
-                    service = %self.component,
-                    error = format!("{error:#}"),
-                    "issue processing event"
-                );
+                telemetry::count_error(service, None);
+                tracing::error!(service, error = format!("{error:#}"), "issue processing event");
             }
             Ok(()) => {}
         }

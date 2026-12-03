@@ -36,5 +36,5 @@ impl Debug for AccessToken {
     }
 }
 
-/// Represents an identity resource in the WASI Identity host.
+// the host's side of a guest's `identity` handle
 pub type IdentityProxy = Arc<dyn Identity>;

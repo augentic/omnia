@@ -491,7 +491,7 @@ async fn harness_flow() {
         (renamed.topic.as_str(), renamed.payload.as_slice()),
         ("items.renamed", &b"gadget"[..])
     );
-    assert_eq!(renamed.metadata.expect("metadata").inner["key"], "7");
+    assert_eq!(renamed.metadata.expect("metadata")["key"], "7");
     let [announced] = sink.broadcasts().try_into().expect("one broadcast");
     assert_eq!((announced.data, announced.sockets), (b"gadget".to_vec(), None));
 

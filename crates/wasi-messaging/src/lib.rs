@@ -1,10 +1,5 @@
 #![doc = include_str!("../README.md")]
 
-//! # WASI Messaging
-//!
-//! Serves `omnia:messaging` to guests over a [`MessagingClient`], and runs its
-//! delivery trigger.
-
 mod admin_impl;
 mod consumer_impl;
 mod default_impl;
@@ -15,7 +10,6 @@ mod resource;
 mod server;
 mod types_impl;
 
-#[expect(missing_docs, reason = "bindgen documents not every method of the world struct")]
 #[expect(clippy::empty_enums, reason = "bindgen writes the unremapped `lease` as an empty enum")]
 mod generated {
     pub use omnia_wasi_types::Error;
@@ -49,13 +43,14 @@ use omnia_core::{Host, HostCtx, Provides, Runtime, StoreCtx};
 use wasmtime::component::Linker;
 
 pub use self::default_impl::MessagingDefault;
+pub use self::generated::Error;
 use self::generated::omnia::messaging::{admin, consumer, log, producer, request_reply, types};
-pub use self::generated::{Error, Messaging};
-pub use self::resource::*;
+pub use self::resource::{
+    Endpoint, HandleError, Handler, Message, Metadata, Subscriptions, dispatch,
+};
 pub use self::server::MessagingHandler;
 
-/// Result type for messaging operations.
-pub type Result<T> = std::result::Result<T, Error>;
+type Result<T> = std::result::Result<T, Error>;
 
 /// Host-side service for `omnia:messaging`.
 #[derive(Debug, HostCtx)]
