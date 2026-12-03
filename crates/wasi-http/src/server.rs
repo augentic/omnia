@@ -389,11 +389,7 @@ where
             Ok(_) => {}
             Err(error) => {
                 telemetry::count_error(service, None);
-                tracing::error!(
-                    service,
-                    error = format!("{error:#}"),
-                    "issue processing request"
-                );
+                tracing::error!(service, error = format!("{error:#}"), "issue processing request");
             }
         }
         answered
@@ -597,7 +593,10 @@ where
                         let response = async move {
                             let (request, io) = store.with(|mut access| {
                                 let mut cx = access.as_context_mut();
-                                wasi::Request::from_http(cx.data_mut().view::<WasiHttp>().hooks, request)
+                                wasi::Request::from_http(
+                                    cx.data_mut().view::<WasiHttp>().hooks,
+                                    request,
+                                )
                             });
                             let req = store
                                 .with(|mut store| {

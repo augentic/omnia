@@ -153,11 +153,7 @@ where
             }
             Err(error) => {
                 telemetry::count_error(service, None);
-                tracing::error!(
-                    service,
-                    error = format!("{error:#}"),
-                    "issue processing event"
-                );
+                tracing::error!(service, error = format!("{error:#}"), "issue processing event");
             }
             Ok(()) => {}
         }
