@@ -1,9 +1,5 @@
 #![doc = include_str!("../README.md")]
 
-//! # WASI Identity Service
-//!
-//! This module implements a runtime service for `omnia:identity`.
-
 mod credentials_impl;
 #[cfg(feature = "oauth")]
 mod default_impl;
@@ -42,11 +38,10 @@ use wasmtime::component::Linker;
 pub use self::default_impl::IdentityDefault;
 pub use self::generated::Error;
 use self::generated::omnia::identity::{credentials, types};
-pub use self::resource::*;
+pub use self::resource::{AccessToken, Identity};
 pub use self::stub_impl::{IdentityStub, StubOptions};
 
-/// Result type for identity operations.
-pub type Result<T> = std::result::Result<T, Error>;
+type Result<T> = std::result::Result<T, Error>;
 
 /// Host-side service for `omnia:identity`.
 #[derive(Debug, HostCtx)]

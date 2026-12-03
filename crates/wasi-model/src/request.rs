@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::fmt;
 
-use omnia_core::host_pattern;
+use omnia_core::{host_pattern, plain_subpath};
 
 use crate::generated::omnia::model::{completion, types};
 use crate::{Effort, Error, Format, Grants, Location, Message, Role, WorkerGrant};
@@ -86,17 +86,12 @@ impl Request {
         }
     }
 
-    /// The names of the request's tools.
-    pub fn tool_names(&self) -> Vec<String> {
+    pub(crate) fn tool_names(&self) -> Vec<String> {
         self.tools.iter().map(|Tool::Function(function)| function.name.clone()).collect()
     }
 
-    /// Validate the request and its tools.
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error::Invalid`] error if the request is invalid.
-    pub fn validate(&self) -> Result<(), Error> {
+    // the request's own shape, before the guest's grants are read
+    pub(crate) fn validate(&self) -> Result<(), Error> {
         let mut names = HashSet::new();
         for Tool::Function(function) in &self.tools {
             if RESERVED_TOOLS.contains(&function.name.as_str()) {
@@ -194,15 +189,10 @@ impl From<types::Generation> for Generation {
 }
 
 impl WorkerGrant {
-    /// Hold each entry to its shape: an egress entry a [host pattern](host_pattern),
-    /// a read root `~/` then a plain relative path, an environment variable
-    /// a name.
-    ///
-    /// # Errors
-    ///
-    /// Returns the first entry that breaks its shape, as [`Error::Invalid`]
-    /// detail.
-    pub fn validate(&self) -> Result<(), String> {
+    // Holds each entry to its shape: an egress entry a host pattern, a read
+    // root `~/` then a plain subpath, an environment variable a name. Fails
+    // with the first entry that breaks its shape, as `invalid` detail.
+    pub(crate) fn validate(&self) -> Result<(), String> {
         for entry in &self.egress {
             host_pattern(entry).map_err(|what| format!("worker egress `{entry}` {what}"))?;
         }
@@ -218,9 +208,8 @@ impl WorkerGrant {
     }
 }
 
-// `~/` then a plain relative path, the shape a workspace lend's subpath is
-// held to: `/`-separated, no segment empty, `.` or `..`, no `\`. Anything
-// looser names the home (`~/.`) or, once a backend joins it, leaves it (`~//etc`)
+// `~/` then a plain subpath, as a workspace lend's is. Anything looser names
+// the home (`~/.`) or, once a backend joins it, leaves it (`~//etc`)
 fn read_root(entry: &str) -> Result<(), &'static str> {
     let Some(rest) = entry.strip_prefix("~/") else {
         return Err("must be spelled `~/<path>`");
@@ -231,7 +220,7 @@ fn read_root(entry: &str) -> Result<(), &'static str> {
     if rest.split('/').any(|segment| segment == "..") {
         return Err("holds `..`");
     }
-    if rest.contains('\\') || rest.split('/').any(|segment| segment.is_empty() || segment == ".") {
+    if !plain_subpath(rest) {
         return Err("is not a plain `/`-separated path");
     }
     Ok(())

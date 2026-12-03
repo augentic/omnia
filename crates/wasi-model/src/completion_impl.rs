@@ -16,7 +16,6 @@ use crate::session::{
     CallsProducer, Halt, Replied, ReplyTask, ResultsConsumer, SessionClose, ToolSession,
 };
 use crate::tool_host::DirEntry;
-use crate::workspace::{self, Workspace};
 use crate::{
     Answer, Error, Exhausted, FutureResult, Lend, ModelClient, Request, ToolHost, ToolOutcome,
     WasiModel,
@@ -112,7 +111,7 @@ impl WasiModel {
     fn admit<B>(
         access: &mut Access<'_, StoreCtx<B>, Self>, handle: &Resource<ModelHandle>,
         request: completion::Request,
-    ) -> Result<(Request, Option<Workspace>), Error> {
+    ) -> Result<(Request, Option<Lend>), Error> {
         let name = access.get().table.get(handle)?.name.clone();
         let request = Request::new(name, request);
         request.validate()?;
@@ -129,7 +128,7 @@ impl WasiModel {
             Some(location) => {
                 let mounts = access.data_mut().mounts();
                 let descriptor = access.get().table.get(&location.root)?;
-                Some(workspace::resolve(descriptor, &mounts, location)?)
+                Some(Lend::resolve(descriptor, &mounts, location)?)
             }
             None => None,
         };
@@ -157,13 +156,13 @@ impl HostModel for HostView<'_, dyn ModelClient> {}
 // and the session channels its `complete` binding minted.
 struct BoundToolHost {
     session: Arc<ToolSession>,
-    workspace: Option<Workspace>,
+    workspace: Option<Lend>,
 }
 
 impl BoundToolHost {
     // Run `op` against the lent workspace, or fail when none was granted.
     fn with_workspace<R: Send + 'static>(
-        &self, op: &str, path: String, f: impl FnOnce(&Workspace, String) -> FutureResult<R>,
+        &self, op: &str, path: String, f: impl FnOnce(&Lend, String) -> FutureResult<R>,
     ) -> FutureResult<R> {
         match &self.workspace {
             Some(workspace) => f(workspace, path),
@@ -182,11 +181,11 @@ impl ToolHost for BoundToolHost {
     }
 
     fn read(&self, path: String) -> FutureResult<Vec<u8>> {
-        self.with_workspace("read", path, Workspace::read)
+        self.with_workspace("read", path, Lend::read)
     }
 
     fn list(&self, path: String) -> FutureResult<Vec<DirEntry>> {
-        self.with_workspace("list", path, Workspace::list)
+        self.with_workspace("list", path, Lend::list)
     }
 
     fn write(&self, path: String, bytes: Vec<u8>) -> FutureResult<()> {
@@ -194,7 +193,7 @@ impl ToolHost for BoundToolHost {
     }
 
     fn lend(&self) -> Option<&Lend> {
-        self.workspace.as_ref().map(Workspace::lend)
+        self.workspace.as_ref()
     }
 }
 

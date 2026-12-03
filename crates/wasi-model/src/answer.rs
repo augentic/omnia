@@ -145,10 +145,8 @@ pub struct ToolTurn {
 }
 
 impl Format {
-    /// The final-answer instruction appended to a prompt for backends that
-    /// steer output shape through prose rather than a provider `response_format`.
-    #[must_use]
-    pub fn instruction(&self) -> String {
+    // the prompt's closing paragraph, which steers the answer's shape in prose
+    pub(crate) fn instruction(&self) -> String {
         match self {
             Self::Schema(spec) => format!(
                 "When you are done, reply with only your final answer as a single JSON value \

@@ -61,7 +61,7 @@ fn unsupported<T: Send + 'static>(what: &str) -> FutureResult<T> {
     future::ready(Err(error.into())).boxed()
 }
 
-/// Proxy for a WebSocket server endpoint.
+// the host's side of a guest's `client` handle
 pub type ClientProxy = Arc<dyn Endpoint>;
 
 /// A WebSocket event crossing the boundary.

@@ -2662,7 +2662,6 @@ dependencies = [
  "test-programs",
  "thiserror 2.0.21",
  "tokio",
- "tracing",
  "wasmtime",
  "wasmtime-wasi",
 ]
@@ -2674,8 +2673,6 @@ dependencies = [
  "anyhow",
  "dashmap",
  "futures",
- "futures-channel",
- "futures-util",
  "getrandom 0.4.3",
  "omnia",
  "omnia-core",

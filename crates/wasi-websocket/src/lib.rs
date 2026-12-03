@@ -1,10 +1,5 @@
 #![doc = include_str!("../README.md")]
 
-//! # WASI WebSocket Service
-//!
-//! Serves `omnia:websocket` to guests over a [`WebSocketClient`], and runs its
-//! event trigger.
-
 mod broadcast_impl;
 mod connections_impl;
 mod default_impl;
@@ -12,7 +7,6 @@ mod resource;
 mod server;
 mod types_impl;
 
-#[expect(missing_docs, reason = "bindgen documents not every method of the world struct")]
 mod generated {
     pub use omnia_wasi_types::Error;
 
@@ -47,13 +41,12 @@ use omnia_core::{Host, HostCtx, Provides, Runtime, StoreCtx};
 use wasmtime::component::Linker;
 
 pub use self::default_impl::{ConnectOptions, WebSocketDefault};
+pub use self::generated::Error;
 use self::generated::omnia::websocket::{broadcast, connections, types};
-pub use self::generated::{Error, Websocket};
-pub use self::resource::*;
+pub use self::resource::{CloseFrame, Endpoint, Event, Events, Frame};
 pub use self::server::WebSocketHandler;
 
-/// Result type for WebSocket operations.
-pub type Result<T> = std::result::Result<T, Error>;
+type Result<T> = std::result::Result<T, Error>;
 
 /// Host-side service for `omnia:websocket`.
 #[derive(Clone, Debug, HostCtx)]

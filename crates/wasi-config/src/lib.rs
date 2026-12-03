@@ -1,9 +1,5 @@
 #![doc = include_str!("../README.md")]
 
-//! # WASI Config Service
-//!
-//! This module implements a runtime service for `omnia:config`.
-
 mod default_impl;
 mod entries_impl;
 mod store_impl;
@@ -37,8 +33,7 @@ pub use self::default_impl::{ConfigDefault, ConnectOptions};
 pub use self::generated::Error;
 use self::generated::omnia::config::{entries, store, types};
 
-/// Result type for configuration operations.
-pub type Result<T> = std::result::Result<T, Error>;
+type Result<T> = std::result::Result<T, Error>;
 
 /// Host-side service for `omnia:config`.
 #[derive(Debug, HostCtx)]

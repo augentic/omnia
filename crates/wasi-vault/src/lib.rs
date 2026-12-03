@@ -1,9 +1,5 @@
 #![doc = include_str!("../README.md")]
 
-//! # WASI Vault
-//!
-//! This module implements a runtime service for `omnia:vault`.
-
 mod default_impl;
 mod locker_impl;
 mod resource;
@@ -40,10 +36,9 @@ use wasmtime::component::Linker;
 pub use self::default_impl::{ConnectOptions, VaultDefault};
 pub use self::generated::Error;
 use self::generated::omnia::vault::{locker, store, types};
-pub use self::resource::*;
+pub use self::resource::Locker;
 
-/// Result type for vault operations.
-pub type Result<T> = std::result::Result<T, Error>;
+type Result<T> = std::result::Result<T, Error>;
 
 /// Host-side service for `omnia:vault`.
 #[derive(Debug, HostCtx)]

@@ -1,12 +1,5 @@
 #![doc = include_str!("../README.md")]
 
-//! # WASI VCS
-//!
-//! This module implements the runtime boundary for `omnia:vcs`: a guest
-//! opens a workspace at a location beneath its mounts, and the host carries
-//! each call to a version-control backend, which works through an open
-//! directory handle beneath the mount and never sees a descriptor.
-
 mod location;
 mod remotes_impl;
 mod resource;
@@ -48,9 +41,6 @@ use self::generated::omnia::vcs::types::Host as TypesHost;
 use self::generated::omnia::vcs::{remotes, store, types, workspace, workspaces};
 pub use self::location::Place;
 pub use self::resource::*;
-
-/// Result type for VCS operations.
-pub type Result<T> = std::result::Result<T, Error>;
 
 /// Host-side service for `omnia:vcs`.
 #[derive(Debug, HostCtx)]

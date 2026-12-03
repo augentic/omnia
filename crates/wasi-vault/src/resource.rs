@@ -35,5 +35,5 @@ pub trait Locker: Debug + Send + Sync + 'static {
     fn list_ids(&self) -> FutureResult<Vec<String>>;
 }
 
-/// The host's side of a guest's `locker` handle.
+// the host's side of a guest's `locker` handle
 pub type LockerProxy = Arc<dyn Locker>;

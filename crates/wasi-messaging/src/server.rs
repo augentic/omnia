@@ -54,9 +54,7 @@ where
     B: Provides<WasiMessaging>,
 {
     state: Runtime<B>,
-    component: Arc<str>,
     routing: Arc<TriggerRouter<PatternRoutes>>,
-    in_flight: NonZeroUsize,
     // messaging's share of the gate: a delivery past it waits here, off the
     // gate, so a backlog never shuts out HTTP or WebSocket
     share: Arc<Semaphore>,
@@ -88,9 +86,7 @@ where
         let in_flight = runtime.options().messaging_in_flight();
         Ok(Some(Self {
             state: runtime.clone(),
-            component: Arc::from(runtime.name()),
             routing: Arc::new(routing),
-            in_flight,
             share: Arc::new(Semaphore::new(in_flight.get())),
         }))
     }
@@ -116,14 +112,15 @@ where
     /// [`HandleError::Trapped`] if it traps, and [`HandleError::TimedOut`] if
     /// its instantiation and run outlast the guest timeout.
     pub async fn handle(&self, message: Message) -> Result<(), HandleError> {
-        telemetry::count_message(&self.component);
+        let service = self.state.name();
+        telemetry::count_message(service);
 
         let topic = message.topic.clone();
         let outcome = self.deliver(message).await;
         if let Err(error) = &outcome {
-            telemetry::count_error(&self.component, Some(topic.as_str()));
+            telemetry::count_error(service, Some(topic.as_str()));
             tracing::error!(
-                service = %self.component,
+                service,
                 topic = %topic,
                 error = %error,
                 "issue processing message"
@@ -212,7 +209,7 @@ where
     }
 
     fn max_in_flight(&self) -> NonZeroUsize {
-        self.in_flight
+        self.state.options().messaging_in_flight()
     }
 
     fn stopped(&self) -> BoxFuture<'static, ()> {

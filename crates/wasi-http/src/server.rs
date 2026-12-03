@@ -18,7 +18,7 @@ use http::{StatusCode, Version};
 use http_body_util::combinators::UnsyncBoxBody;
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Body, Frame, SizeHint};
-use hyper::header::{FORWARDED, HOST, HeaderValue, RETRY_AFTER};
+use hyper::header::{CONTENT_TYPE, FORWARDED, HOST, HeaderValue, RETRY_AFTER};
 use hyper::service::service_fn;
 use hyper_util::rt::TokioExecutor;
 use hyper_util::server::conn::auto;
@@ -35,7 +35,7 @@ use wasmtime_wasi_http::p3::bindings::ServiceIndices;
 use wasmtime_wasi_http::p3::bindings::http::types as wasi;
 
 use self::connection::Connection;
-use super::{WasiHttp, WasiHttpCtxView};
+use super::WasiHttp;
 
 /// The streaming body of a response produced by [`HttpHandler::handle`].
 pub type OutgoingBody = UnsyncBoxBody<Bytes, anyhow::Error>;
@@ -164,7 +164,6 @@ where
     B: Provides<WasiHttp>,
 {
     state: Runtime<B>,
-    component: Arc<str>,
     routing: Arc<TriggerRouter<HttpRoutes>>,
     options: Arc<ServerOptions>,
 }
@@ -216,7 +215,6 @@ where
         }
         Ok(Some(Self {
             state: runtime.clone(),
-            component: Arc::from(runtime.name()),
             routing: Arc::new(routing),
             options: Arc::new(options),
         }))
@@ -248,7 +246,7 @@ where
         let addr = listener.local_addr().context("reading http listener address")?;
         let max_connections =
             self.options.connection_cap(self.state.options().concurrent_invocations());
-        tracing::info!(max_connections, "{} http server listening on: {addr}", self.component);
+        tracing::info!(max_connections, "{} http server listening on: {addr}", self.state.name());
 
         // built once, cloned per connection; hyper's own head timer stays off
         // because the connection limits cover it
@@ -301,8 +299,10 @@ where
                     let handler = handler.clone();
                     let request_guard = tracker.begin();
                     async move {
-                        let response =
-                            handler.handle(request).await.unwrap_or_else(|_| internal_error());
+                        let response = handler
+                            .handle(request)
+                            .await
+                            .unwrap_or_else(|_| canned(StatusCode::INTERNAL_SERVER_ERROR));
                         Ok::<_, Infallible>(response.map(|body| request_guard.track(body)))
                     }
                 });
@@ -372,10 +372,11 @@ where
         T: Body<Data = Bytes> + Send + 'static,
         T::Error: Into<wasmtime_wasi_http::Error>,
     {
+        let service = self.state.name();
         let answered = match self.answer(request).await {
             Err(error) if error.is::<Refused>() => {
-                tracing::debug!(service = %self.component, "{error}; returning 503");
-                return Ok(unavailable());
+                tracing::debug!(service, "{error}; returning 503");
+                return Ok(canned(StatusCode::SERVICE_UNAVAILABLE));
             }
             answered => answered,
         };
@@ -383,13 +384,13 @@ where
         // count every failure; `answer` logs a failed response where it decides it
         match &answered {
             Ok(response) if response.status() >= StatusCode::INTERNAL_SERVER_ERROR => {
-                telemetry::count_error(&self.component, None);
+                telemetry::count_error(service, None);
             }
             Ok(_) => {}
             Err(error) => {
-                telemetry::count_error(&self.component, None);
+                telemetry::count_error(service, None);
                 tracing::error!(
-                    service = %self.component,
+                    service,
                     error = format!("{error:#}"),
                     "issue processing request"
                 );
@@ -408,7 +409,7 @@ where
 
         // answer a probe before the request is checked, so it needs no `Host`
         if self.options.health_path.as_deref() == Some(request.uri().path()) {
-            return Ok(healthy());
+            return Ok(canned(StatusCode::OK));
         }
 
         // normalise the request; a bad `Host` header is a 400, not a 500
@@ -416,13 +417,13 @@ where
             Ok(request) => request,
             Err(error) => {
                 tracing::debug!(%error, "rejecting malformed request");
-                return Ok(bad_request());
+                return Ok(canned(StatusCode::BAD_REQUEST));
             }
         };
 
         // resolve the guest by path; unmatched is 404
         let Some(guest_id) = self.routing.resolve(request.uri().path()) else {
-            return Ok(not_found());
+            return Ok(canned(StatusCode::NOT_FOUND));
         };
 
         // a routed guest that fails to load is a 500, never a panic
@@ -430,7 +431,7 @@ where
             Ok(guest) => guest,
             Err(error) => {
                 tracing::error!(guest = %guest_id, %error, "routed guest unavailable; returning 500");
-                return Ok(internal_error());
+                return Ok(canned(StatusCode::INTERNAL_SERVER_ERROR));
             }
         };
 
@@ -469,11 +470,11 @@ where
             Ok(Head::Failed(error)) => return Err(error),
             Ok(Head::PoolFull(error)) => {
                 tracing::warn!(guest = %guest_id, "{error:#}; returning 503");
-                return Ok(unavailable());
+                return Ok(canned(StatusCode::SERVICE_UNAVAILABLE));
             }
             Ok(Head::TimedOut) => {
-                tracing::error!(service = %self.component, "guest handler timed out");
-                return Ok(internal_error());
+                tracing::error!(service = self.state.name(), "guest handler timed out");
+                return Ok(canned(StatusCode::INTERNAL_SERVER_ERROR));
             }
             Err(_canceled) => return Err(no_response()),
         };
@@ -483,7 +484,7 @@ where
         tracing::debug!(status = %response.status(), "received response");
         if response.status() >= StatusCode::INTERNAL_SERVER_ERROR {
             tracing::error!(
-                service = %self.component,
+                service = self.state.name(),
                 status = %response.status(),
                 "guest answered with a server error"
             );
@@ -596,11 +597,12 @@ where
                         let response = async move {
                             let (request, io) = store.with(|mut access| {
                                 let mut cx = access.as_context_mut();
-                                wasi::Request::from_http(view(cx.data_mut()).hooks, request)
+                                wasi::Request::from_http(cx.data_mut().view::<WasiHttp>().hooks, request)
                             });
                             let req = store
                                 .with(|mut store| {
-                                    view(store.as_context_mut().data_mut()).table.push(request)
+                                    let mut cx = store.as_context_mut();
+                                    cx.data_mut().view::<WasiHttp>().table.push(request)
                                 })
                                 .context("failed to push request to table")?;
 
@@ -613,12 +615,17 @@ where
                                 .map_err(|e| anyhow!("guest error: {e}"))?;
                             let wasi_resp = store
                                 .with(|mut store| {
-                                    view(store.as_context_mut().data_mut()).table.delete(res)
+                                    let mut cx = store.as_context_mut();
+                                    cx.data_mut().view::<WasiHttp>().table.delete(res)
                                 })
                                 .context("failed to delete response from table")?;
                             store
                                 .with(|mut store| {
-                                    wasi_resp.into_http_with_getter(&mut store, io, view)
+                                    wasi_resp.into_http_with_getter(
+                                        &mut store,
+                                        io,
+                                        StoreCtx::view::<WasiHttp>,
+                                    )
                                 })
                                 .map_err(|e| anyhow!("converting guest response: {e}"))
                         }
@@ -759,49 +766,28 @@ fn checked(authority: Authority) -> Result<Authority> {
 
     Ok(authority)
 }
-fn healthy() -> hyper::Response<OutgoingBody> {
-    let body = Full::new(Bytes::from_static(b"OK")).map_err(Into::into).boxed_unsync();
 
-    hyper::Response::builder()
-        .status(StatusCode::OK)
-        .header("Content-Type", "text/plain; charset=UTF-8")
-        .body(body)
-        .expect("should build health response")
+// A reply the server makes without a guest: the status's reason as text, or
+// the guest-error page for a `500`. A `503` asks the client to retry in a
+// second.
+fn canned(status: StatusCode) -> hyper::Response<OutgoingBody> {
+    let (content_type, text) = if status == StatusCode::INTERNAL_SERVER_ERROR {
+        ("text/html; charset=UTF-8", GUEST_ERROR_PAGE)
+    } else {
+        ("text/plain; charset=UTF-8", status.canonical_reason().unwrap_or_default())
+    };
+    let body = Full::new(Bytes::from_static(text.as_bytes())).map_err(Into::into).boxed_unsync();
+
+    let mut response = hyper::Response::new(body);
+    *response.status_mut() = status;
+    response.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
+    if status == StatusCode::SERVICE_UNAVAILABLE {
+        response.headers_mut().insert(RETRY_AFTER, HeaderValue::from_static("1"));
+    }
+    response
 }
 
-fn bad_request() -> hyper::Response<OutgoingBody> {
-    let body = Full::new(Bytes::from_static(b"Bad Request")).map_err(Into::into).boxed_unsync();
-
-    hyper::Response::builder()
-        .status(StatusCode::BAD_REQUEST)
-        .header("Content-Type", "text/plain; charset=UTF-8")
-        .body(body)
-        .expect("should build bad request response")
-}
-
-fn not_found() -> hyper::Response<OutgoingBody> {
-    let body = Full::new(Bytes::from_static(b"Not Found")).map_err(Into::into).boxed_unsync();
-
-    hyper::Response::builder()
-        .status(StatusCode::NOT_FOUND)
-        .header("Content-Type", "text/plain; charset=UTF-8")
-        .body(body)
-        .expect("should build not found response")
-}
-
-fn unavailable() -> hyper::Response<OutgoingBody> {
-    let body =
-        Full::new(Bytes::from_static(b"Service Unavailable")).map_err(Into::into).boxed_unsync();
-
-    hyper::Response::builder()
-        .status(StatusCode::SERVICE_UNAVAILABLE)
-        .header("Content-Type", "text/plain; charset=UTF-8")
-        .header(RETRY_AFTER, "1")
-        .body(body)
-        .expect("should build service unavailable response")
-}
-
-const BODY: &str = r"<!doctype html>
+const GUEST_ERROR_PAGE: &str = r"<!doctype html>
 <html>
 <head>
     <title>500 Internal Server Error</title>
@@ -815,24 +801,10 @@ const BODY: &str = r"<!doctype html>
 </body>
 </html>";
 
-fn internal_error() -> hyper::Response<OutgoingBody> {
-    let body = Full::new(Bytes::from(BODY)).map_err(Into::into).boxed_unsync();
-
-    hyper::Response::builder()
-        .status(StatusCode::INTERNAL_SERVER_ERROR)
-        .header("Content-Type", "text/html; charset=UTF-8")
-        .body(body)
-        .expect("should build internal error response")
-}
-
 // a client gave up on its own connection, which leaves the listener sound
 fn is_connection_error(error: &std::io::Error) -> bool {
     matches!(
         error.kind(),
         ErrorKind::ConnectionRefused | ErrorKind::ConnectionAborted | ErrorKind::ConnectionReset
     )
-}
-
-fn view<B: Provides<WasiHttp>>(store: &mut StoreCtx<B>) -> WasiHttpCtxView<'_> {
-    store.view::<WasiHttp>()
 }

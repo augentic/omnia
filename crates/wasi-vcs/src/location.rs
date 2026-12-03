@@ -8,12 +8,12 @@
 //! a call can never reach outside the mount, however the guest rearranges
 //! the tree while the backend runs.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{fmt, io};
 
 use cap_std::fs::{Dir, Metadata, MetadataExt as _};
-use omnia_core::MountRegistry;
+use omnia_core::{MountRegistry, plain_subpath};
 use wasmtime_wasi::filesystem::Descriptor;
 
 use super::generated::omnia::vcs::types::{Error, Location};
@@ -67,7 +67,11 @@ impl Place {
                 mounts: Arc::clone(registry),
             });
         }
-        check_subpath(subpath)?;
+        if !plain_subpath(subpath) {
+            return Err(Error::Invalid(format!(
+                "location subpath `{subpath}` is not a plain relative path"
+            )));
+        }
         let dir = open_beneath(&mount.dir, subpath, intent)?;
         Ok(Self {
             dir: Arc::new(dir),
@@ -182,22 +186,6 @@ impl fmt::Debug for Place {
 pub enum Intent {
     Open,
     Create,
-}
-
-// Refuse a subpath that is not a plain relative `/`-separated path. The
-// component walk is what catches a Windows drive prefix such as `C:evil`,
-// which is not a child name there.
-fn check_subpath(subpath: &str) -> Result<(), Error> {
-    let plain = !subpath.starts_with('/')
-        && !subpath.contains('\\')
-        && subpath.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
-        && Path::new(subpath).components().all(|part| matches!(part, Component::Normal(_)));
-    if !plain {
-        return Err(Error::Invalid(format!(
-            "location subpath `{subpath}` is not a plain relative path"
-        )));
-    }
-    Ok(())
 }
 
 // Open `subpath` through cap-std, which resolves beneath the verified mount
