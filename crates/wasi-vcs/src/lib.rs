@@ -38,6 +38,7 @@ use omnia_core::{Grants, Host, HostCtx, HostView, Provides, StoreCtx};
 use wasmtime::component::Linker;
 
 use self::generated::omnia::vcs::types::Host as TypesHost;
+pub use self::generated::omnia::vcs::workspace::{Change, ChangeKind, LogEntry, Rule, Strategy};
 use self::generated::omnia::vcs::{remotes, store, types, workspace, workspaces};
 pub use self::location::Place;
 pub use self::resource::*;
@@ -141,7 +142,7 @@ pub trait VcsClient: Debug + Send + Sync + 'static {
 
     /// The first-parent chain from `revision` back to `base` in the
     /// repository at `repo`, newest first, `base` left out.
-    fn log(&self, repo: Place, revision: String, base: String) -> FutureResult<Vec<Entry>>;
+    fn log(&self, repo: Place, revision: String, base: String) -> FutureResult<Vec<LogEntry>>;
 
     /// A repository with no commits at `at`.
     ///

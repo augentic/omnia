@@ -6,8 +6,10 @@ use std::fmt;
 
 use omnia_core::{host_pattern, plain_subpath};
 
-use crate::generated::omnia::model::{completion, types};
-use crate::{Effort, Error, Format, Grants, Location, Message, Role, WorkerGrant};
+use crate::generated::omnia::model::completion;
+use crate::{
+    Effort, Error, Format, Generation, Grants, Location, Message, Role, Tool, WorkerGrant,
+};
 
 const RESERVED_TOOLS: &[&str] = &["read", "list", "write"];
 
@@ -33,77 +35,38 @@ pub struct Request {
     pub check: bool,
 }
 
-/// The controls on how the model generates.
-///
-/// An absent field takes the backend's default.
-#[derive(Clone, Debug)]
-pub struct Generation {
-    /// The sampling temperature.
-    pub temperature: Option<f32>,
-    /// The nucleus sampling threshold.
-    pub top_p: Option<f32>,
-    /// The most tokens the model writes in one response.
-    pub max_tokens: Option<u32>,
-    /// Texts at which the model stops writing.
-    pub stop: Vec<String>,
-    /// The seed that makes sampling repeatable.
-    pub seed: Option<u64>,
-    /// How much the model reasons before it answers. A backend fails an
-    /// [`Effort::Other`] level it does not know with [`Error::Invalid`].
-    pub effort: Option<Effort>,
-}
-
-/// A tool offered to the model.
-#[derive(Clone, Debug)]
-pub enum Tool {
-    /// A tool the guest runs.
-    Function(Function),
-}
-
-/// A tool the guest runs for the model.
-#[derive(Clone, Debug)]
-pub struct Function {
-    /// The name the model calls the tool by.
-    pub name: String,
-    /// What the tool does, for the model to read, `None` where the guest gave
-    /// none.
-    pub description: Option<String>,
-    /// The JSON Schema of the tool's arguments.
-    pub parameters: String,
-}
-
 impl Request {
     pub(crate) fn new(name: String, request: completion::Request) -> Self {
         Self {
             model: name,
             system: request.system,
             messages: request.messages,
-            generation: request.generation.map(Into::into),
+            generation: request.generation,
             format: request.format,
-            tools: request.tools.into_iter().map(|tool| Tool::Function(tool.into())).collect(),
+            tools: request.tools,
             grants: request.grants,
             check: request.check,
         }
     }
 
     pub(crate) fn tool_names(&self) -> Vec<String> {
-        self.tools.iter().map(|Tool::Function(function)| function.name.clone()).collect()
+        self.tools.iter().map(|tool| tool.name.clone()).collect()
     }
 
     // the request's own shape, before the guest's grants are read
     pub(crate) fn validate(&self) -> Result<(), Error> {
         let mut names = HashSet::new();
-        for Tool::Function(function) in &self.tools {
-            if RESERVED_TOOLS.contains(&function.name.as_str()) {
-                return Err(Error::Invalid(format!("reserved tool name: {}", function.name)));
+        for tool in &self.tools {
+            if RESERVED_TOOLS.contains(&tool.name.as_str()) {
+                return Err(Error::Invalid(format!("reserved tool name: {}", tool.name)));
             }
-            if !names.insert(function.name.as_str()) {
-                return Err(Error::Invalid(format!("duplicate tool name: {}", function.name)));
+            if !names.insert(tool.name.as_str()) {
+                return Err(Error::Invalid(format!("duplicate tool name: {}", tool.name)));
             }
-            if serde_json::from_str::<serde_json::Value>(&function.parameters).is_err() {
+            if serde_json::from_str::<serde_json::Value>(&tool.input_schema).is_err() {
                 return Err(Error::Invalid(format!(
-                    "function tool `{}` parameters is not valid JSON",
-                    function.name
+                    "function tool `{}` input-schema is not valid JSON",
+                    tool.name
                 )));
             }
         }
@@ -154,37 +117,14 @@ impl Effort {
     }
 }
 
-impl From<types::Tool> for Function {
-    fn from(tool: types::Tool) -> Self {
-        Self {
-            name: tool.name,
-            description: tool.description,
-            parameters: tool.input_schema,
-        }
-    }
-}
-
 impl Generation {
     pub(crate) const fn is_set(&self) -> bool {
         self.temperature.is_some()
             || self.top_p.is_some()
             || self.max_tokens.is_some()
-            || !self.stop.is_empty()
+            || !self.stop_sequences.is_empty()
             || self.seed.is_some()
             || self.effort.is_some()
-    }
-}
-
-impl From<types::Generation> for Generation {
-    fn from(generation: types::Generation) -> Self {
-        Self {
-            temperature: generation.temperature,
-            top_p: generation.top_p,
-            max_tokens: generation.max_tokens,
-            stop: generation.stop_sequences,
-            seed: generation.seed,
-            effort: generation.effort,
-        }
     }
 }
 

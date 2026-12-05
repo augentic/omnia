@@ -1,25 +1,5 @@
-//! The records a [`VcsClient`](crate::VcsClient) works in, and the [`Error`]
-//! it fails with.
-
-/// How a merge settles a path both sides changed, where a [`Rule`] matches it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Strategy {
-    /// Keep the lines of both sides, each once.
-    Union,
-    /// Keep the whole file as the head holds it.
-    Ours,
-    /// Keep the whole file as the merged-in commit holds it.
-    Theirs,
-}
-
-/// A strategy for the paths a pattern matches.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Rule {
-    /// A pattern over paths relative to the working copy's root.
-    pub paths: String,
-    /// What settles a path the pattern matches.
-    pub strategy: Strategy,
-}
+//! The merge outcome and clone options a [`VcsClient`](crate::VcsClient)
+//! works with, and the [`Error`] it fails with.
 
 /// What a merge did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -29,35 +9,6 @@ pub struct Merged {
     pub commit: Option<String>,
     /// The paths left in conflict when no commit was sealed.
     pub conflicts: Vec<String>,
-}
-
-/// One commit in a log.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Entry {
-    /// The commit's id.
-    pub id: String,
-    /// The message the commit holds.
-    pub message: String,
-}
-
-/// How a path in a working copy differs from the head.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ChangeKind {
-    /// The head does not hold the path.
-    Added,
-    /// The head holds the path with other content.
-    Modified,
-    /// The head holds the path and the working copy does not.
-    Deleted,
-}
-
-/// One pending change.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Change {
-    /// The path, relative to the working copy's root.
-    pub path: String,
-    /// How the path differs from the head.
-    pub kind: ChangeKind,
 }
 
 /// Options for [`VcsClient::clone_repo`](crate::VcsClient::clone_repo).

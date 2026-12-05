@@ -44,11 +44,12 @@ pub use self::default_impl::{ConnectOptions, ModelDefault};
 pub use self::generated::Error;
 use self::generated::omnia::model::types::Host as TypesHost;
 pub use self::generated::omnia::model::types::{
-    Budget, Effort, Format, Grants, Location, Message, Role, Schema, WorkerGrant, WorkspaceGrant,
+    Budget, Effort, Format, Generation, Grants, Location, Message, Role, Schema, Tool, WorkerGrant,
+    WorkspaceGrant,
 };
 use self::generated::omnia::model::{completion, types};
 pub use self::lend::Lend;
-pub use self::request::{Function, Generation, Request, Tool};
+pub use self::request::Request;
 pub use self::session::Limits;
 pub use self::tool_host::{DirEntry, ToolHost, ToolOutcome};
 
