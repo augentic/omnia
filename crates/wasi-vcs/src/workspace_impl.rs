@@ -13,10 +13,7 @@ use crate::generated::omnia::vcs::workspace::{
     self, Host, HostWorkspace, HostWorkspaceWithStore, LogPage, StatusPage, Unmerged,
 };
 use crate::location::Intent;
-use crate::{
-    Change, ChangeKind, Entry, Error as BackendError, FutureResult, Merged, Place, Rule, Strategy,
-    VcsClient, WasiVcs,
-};
+use crate::{Error as BackendError, FutureResult, Merged, Place, VcsClient, WasiVcs};
 
 // The most entries a page holds, whatever `limit` asks for.
 const MAX_PAGE_SIZE: u32 = 1000;
@@ -141,10 +138,7 @@ impl<T> HostWorkspaceWithStore<T> for WasiVcs {
             workspace.call(accessor, |client, place| client.log(place, start, base)).await?;
         let next = entries.get(limit).map(|entry| entry.id.clone());
         entries.truncate(limit);
-        Ok(LogPage {
-            entries: entries.into_iter().map(Into::into).collect(),
-            next,
-        })
+        Ok(LogPage { entries, next })
     }
 
     async fn head(
@@ -169,10 +163,7 @@ impl<T> HostWorkspaceWithStore<T> for WasiVcs {
         }
         let next = (changes.len() > limit).then(|| changes[limit - 1].path.clone());
         changes.truncate(limit);
-        Ok(StatusPage {
-            changes: changes.into_iter().map(Into::into).collect(),
-            next,
-        })
+        Ok(StatusPage { changes, next })
     }
 
     async fn commit(
@@ -197,7 +188,6 @@ impl<T> HostWorkspaceWithStore<T> for WasiVcs {
             return Ok(Err(Unmerged::Pending(sorted(paths))));
         }
 
-        let policy = policy.into_iter().map(Into::into).collect();
         let merged = workspace
             .call(accessor, |client, place| client.merge(place, revision, message, policy))
             .await;
@@ -272,53 +262,6 @@ fn page_size(limit: Option<u32>) -> Result<usize, Error> {
     match limit {
         Some(0) => Err(Error::Invalid("a page `limit` must be at least 1".to_owned())),
         limit => Ok(limit.map_or(MAX_PAGE_SIZE, |limit| limit.min(MAX_PAGE_SIZE)) as usize),
-    }
-}
-
-impl From<Change> for workspace::Change {
-    fn from(change: Change) -> Self {
-        Self {
-            path: change.path,
-            kind: change.kind.into(),
-        }
-    }
-}
-
-impl From<ChangeKind> for workspace::ChangeKind {
-    fn from(kind: ChangeKind) -> Self {
-        match kind {
-            ChangeKind::Added => Self::Added,
-            ChangeKind::Modified => Self::Modified,
-            ChangeKind::Deleted => Self::Deleted,
-        }
-    }
-}
-
-impl From<Entry> for workspace::LogEntry {
-    fn from(entry: Entry) -> Self {
-        Self {
-            id: entry.id,
-            message: entry.message,
-        }
-    }
-}
-
-impl From<workspace::Rule> for Rule {
-    fn from(rule: workspace::Rule) -> Self {
-        Self {
-            paths: rule.pattern,
-            strategy: rule.strategy.into(),
-        }
-    }
-}
-
-impl From<workspace::Strategy> for Strategy {
-    fn from(strategy: workspace::Strategy) -> Self {
-        match strategy {
-            workspace::Strategy::Union => Self::Union,
-            workspace::Strategy::Ours => Self::Ours,
-            workspace::Strategy::Theirs => Self::Theirs,
-        }
     }
 }
 
