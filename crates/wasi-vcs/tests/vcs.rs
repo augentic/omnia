@@ -19,8 +19,8 @@ use futures::FutureExt as _;
 use omnia::{ExitStatus, Grants, GuestEntry, Mount};
 use omnia_test::host::{Backends, Deployment, Run, scratch};
 use omnia_wasi_vcs::{
-    Change, ChangeKind, CloneOptions, Entry, Error, FutureResult, Merged, Place, Rule, VcsClient,
-    WasiVcs,
+    Change, ChangeKind, CloneOptions, Error, FutureResult, LogEntry, Merged, Place, Rule,
+    VcsClient, WasiVcs,
 };
 use parking_lot::Mutex;
 
@@ -240,7 +240,7 @@ impl VcsClient for Recorder {
         &self, at: Place, revision: String, message: String, policy: Vec<Rule>,
     ) -> FutureResult<Merged> {
         let rules: Vec<String> =
-            policy.iter().map(|rule| format!("{}={:?}", rule.paths, rule.strategy)).collect();
+            policy.iter().map(|rule| format!("{}={:?}", rule.pattern, rule.strategy)).collect();
         self.record(format!("merge {} {revision} {message:?} [{}]", held(&at), rules.join(",")));
         async move {
             if revision == "conflicting" {
@@ -257,23 +257,23 @@ impl VcsClient for Recorder {
         .boxed()
     }
 
-    fn log(&self, repo: Place, revision: String, base: String) -> FutureResult<Vec<Entry>> {
+    fn log(&self, repo: Place, revision: String, base: String) -> FutureResult<Vec<LogEntry>> {
         self.record(format!("log {} {revision} {base}", held(&repo)));
         async move {
             if let Some(from) = revision.strip_prefix("long-") {
                 let from: usize = from.parse()?;
-                let chain = (from..LONG).map(|n| Entry {
+                let chain = (from..LONG).map(|n| LogEntry {
                     id: format!("long-{n}"),
                     message: format!("commit {n}"),
                 });
                 return Ok(chain.collect());
             }
             Ok(vec![
-                Entry {
+                LogEntry {
                     id: format!("l2:{revision}"),
                     message: "second\n\nSlice: SLICE-002\n".to_owned(),
                 },
-                Entry {
+                LogEntry {
                     id: format!("l1:{revision}"),
                     message: "first\n\nSlice: SLICE-001\n".to_owned(),
                 },
@@ -604,7 +604,7 @@ async fn vcs_workspace() {
             format!("head {work}"),
             format!("commit {work} \"seal it\""),
             format!("pending {work}"),
-            format!("merge {work} feature \"merge it\" [*.lock=Ours]"),
+            format!("merge {work} feature \"merge it\" [*.lock=Strategy::Ours]"),
             format!("pending {work}"),
             format!("merge {work} conflicting \"merge it\" []"),
             format!("pending {dirty}"),

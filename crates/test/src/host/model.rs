@@ -9,8 +9,8 @@ use cap_std::ambient_authority;
 use cap_std::fs::{Dir, MetadataExt as _};
 use futures::FutureExt as _;
 use omnia_wasi_model::{
-    Answer, Budget, Exhausted, Format, FutureResult, Lend, Limits, ModelClient, Request, Tool,
-    ToolHost, WorkerGrant,
+    Answer, Budget, Exhausted, Format, FutureResult, Lend, Limits, ModelClient, Request, ToolHost,
+    WorkerGrant,
 };
 
 use self::script::Script;
@@ -397,11 +397,7 @@ impl From<&Request> for Seen {
                     schema: schema.schema.clone(),
                 },
             },
-            tools: request
-                .tools
-                .iter()
-                .map(|Tool::Function(function)| function.name.clone())
-                .collect(),
+            tools: request.tools.iter().map(|tool| tool.name.clone()).collect(),
             temperature: request.generation.as_ref().and_then(|generation| generation.temperature),
             effort: request
                 .generation
