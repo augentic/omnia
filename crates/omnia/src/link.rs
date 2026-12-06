@@ -4,14 +4,10 @@ mod polyfill;
 mod signature;
 
 use std::collections::BTreeSet;
-use std::sync::{Mutex, PoisonError};
 
 use anyhow::Result;
-use omnia_core::{Guest, GuestId, LinkSeam, LoadedGuest, StoreCtx};
-use wasmtime::Engine;
-use wasmtime::component::{Component, Linker};
-
-use self::polyfill::WiredLinks;
+use omnia_core::{Guest, GuestId, LinkSeam, StoreCtx};
+use wasmtime::component::{Component, InstancePre, Linker};
 
 /// Whether `interface` is under one of the runtime's built-in namespaces (`wasi:`, `omnia:`).
 ///
@@ -28,16 +24,11 @@ pub fn is_host(interface: &str) -> bool {
 #[derive(Default)]
 pub struct InProcessLinks {
     host_packages: BTreeSet<String>,
-    // the bootstrap wiring; a late guest polyfills on a linker clone against a copy
-    wired: Mutex<WiredLinks>,
 }
 
 impl InProcessLinks {
     pub const fn new(host_packages: BTreeSet<String>) -> Self {
-        Self {
-            host_packages,
-            wired: Mutex::new(WiredLinks::new()),
-        }
+        Self { host_packages }
     }
 
     pub(super) fn relays(&self, interface: &str) -> bool {
@@ -46,24 +37,10 @@ impl InProcessLinks {
 }
 
 impl<B: Send + 'static> LinkSeam<B> for InProcessLinks {
-    fn polyfill(
-        &self, engine: &Engine, linker: &mut Linker<StoreCtx<B>>, guests: &[LoadedGuest],
-    ) -> Result<()> {
-        let mut wired = WiredLinks::new();
-        for LoadedGuest { id, component, .. } in guests {
-            polyfill::polyfill_component(self, engine, linker, id, component, &mut wired)?;
-        }
-        *self.wired.lock().unwrap_or_else(PoisonError::into_inner) = wired;
-        Ok(())
-    }
-
-    fn polyfill_late(
-        &self, engine: &Engine, linker: &mut Linker<StoreCtx<B>>, id: &GuestId,
-        component: &Component,
-    ) -> Result<()> {
-        // a copy, so a linker clone's wiring never leaks into the bootstrap record
-        let mut wired = self.wired.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        polyfill::polyfill_component(self, engine, linker, id, component, &mut wired)
+    fn instantiate_pre(
+        &self, native_linker: &Linker<StoreCtx<B>>, id: &GuestId, component: &Component,
+    ) -> Result<InstancePre<StoreCtx<B>>> {
+        self.instantiate_with_relays(native_linker, id, component)
     }
 
     fn check(&self, guest: &Guest<B>, standing: &[&Guest<B>]) -> Result<()> {

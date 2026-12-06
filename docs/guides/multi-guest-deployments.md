@@ -168,6 +168,6 @@ In Rust, `GuestEntry::grants(Grants::none().mounts(["data"]))` declares a table,
 
 ## How execution scales
 
-All guests share one wasmtime engine (the compiler/runtime) and one linker (the table of host functions). Each guest is prepared once at startup. Every inbound request — and every guest-to-guest call — then gets a **new instance**, discarded afterwards. Guests never keep state in memory across calls; put durable state behind a capability such as key-value or SQL.
+All guests share one Wasmtime engine and the same native host functions. Each guest is prepared once when admitted, at startup, on first use, or through registration. Guest-to-guest relays are prepared only for that guest's imports. Every inbound request and guest-to-guest call gets a **new instance**, discarded afterwards. Guests never keep state in memory across calls; put durable state behind a capability such as key-value or SQL.
 
 The pooling allocator (on by default) reuses the instance slots so this stays cheap. Tunables are in [Configuration](../reference/configuration.md#instance-pooling).

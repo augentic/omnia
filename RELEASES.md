@@ -34,6 +34,7 @@ Unreleased
 
 ### Changed
 
+- Boot guests, guests loaded on first use, and guests registered at runtime now resolve imports the same way. Each guest gets only the relays it imports; native host definitions are shared ([#603](https://github.com/augentic/omnia/issues/603)).
 - **`omnia-link` is retired:** enable the `link` feature on `omnia` for in-process guest linking. `omnia::is_host` is unchanged; `InProcessLinks` is private. The dispatch event keeps its `omnia_link::polyfill` log target, so existing `RUST_LOG` filters keep working ([#567](https://github.com/augentic/omnia/issues/567)).
 - **A package past `PACKAGE_MAX_BYTES` is refused:** the load fails as `invalid` while the response streams, and nothing is written to the store. A registry a load names is held to the limit on every response, and one the deployment routes to on the package. A fetch that runs past `PACKAGE_TIMEOUT_MS`, the write to the store included, fails the load as `unavailable`. A failed write was only logged ([#495](https://github.com/augentic/omnia/issues/495)).
 - **Host views take the guest's grants:** `HostCtx::view` and `omnia_wasi_http::HttpBorrow::as_view` take `&Arc<Grants>`, so a hand-written host or HTTP backend adds the parameter, and `#[derive(HostCtx)]` leaves it unused ([#423](https://github.com/augentic/omnia/issues/423)).

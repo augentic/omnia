@@ -403,12 +403,11 @@ impl<B: Backends> Deployment<B> {
     /// and tables the declared ones, then the loader's grant installs.
     ///
     /// Assembly consumes the deployment, so every host is linked before a
-    /// guest pre-instantiates. A declared guest pre-instantiates against the
-    /// same linker when its first use loads it. With the `link` feature,
-    /// every import a guest makes outside `wasi:`, `omnia:`, and the
-    /// [packages](Host::packages) linked hosts declare is relayed to the guest
-    /// exporting it. Without it, such an import is unresolved and assembly
-    /// fails.
+    /// guest pre-instantiates. Boot and late guests use the same native host
+    /// set. With the `link` feature, each guest gets relays for the interfaces
+    /// it imports outside `wasi:`, `omnia:`, and the [packages](Host::packages)
+    /// declared by linked hosts. Without the feature, those imports are
+    /// unresolved and the guest cannot load.
     ///
     /// The loader host is linked here, beside WASI, whenever omnia is built
     /// with the `loader` feature; wasmtime wires it only into worlds that

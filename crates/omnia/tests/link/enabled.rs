@@ -1,9 +1,6 @@
-//! End-to-end tests for host-mediated link dispatch: every scenario drives
-//! real guest components from `crates/test-programs` through the omnia
-//! runtime. `partial` imports a strict subset of the `omnia-test:link/ops`
-//! functions `full` imports (the componentizer prunes unused imports), so the
-//! suite proves the shared linker unions per-guest imports at function
-//! granularity — at bootstrap and for late registration.
+//! End-to-end tests for host-mediated link dispatch between real guest components.
+//!
+//! `partial` imports only `ping`, while `full` also imports `ping-async`.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -116,17 +113,16 @@ async fn unserved_import() {
     );
 }
 
-// A path guest loads at its first use, and a link call is one: the call loads
-// `echoer` through the runtime's first-use seam and runs on a fresh instance
-// of it. The importer boots from bytes, so the seam it imports was polyfilled
-// at bootstrap.
+// A call to a declared importer loads it first, then its relay call loads the exporter.
 #[tokio::test]
-async fn declared_exporter() {
-    let full = std::fs::read(test_programs::LINK_FULL).expect("reading the full guest");
+async fn declared_importer_and_exporter() {
+    let partial = std::fs::read(test_programs::LINK_PARTIAL).expect("reading the partial guest");
     let manifest = Manifest::new()
-        .guest(GuestEntry::new("full", full))
+        .guest(GuestEntry::new("partial", partial))
+        .guest(GuestEntry::new("full", test_programs::LINK_FULL))
         .guest(GuestEntry::new("echoer", test_programs::LINK_ECHOER));
     let runtime = assemble(manifest, |builder| builder).await.expect("deployment boots");
+    assert!(runtime.registry().get(&GuestId::from("full")).is_none(), "absent until used");
     assert!(runtime.registry().get(&GuestId::from("echoer")).is_none(), "absent until used");
 
     let sync = call(&runtime, "full", "poke", "hi").await.expect("sync dispatch");
@@ -159,48 +155,45 @@ async fn unlinked_target() {
     );
 }
 
-// The union regression: `partial` assembles first and wires only `ping`, so
-// the linker must reopen the interface and add `full`'s `ping-async` rather
-// than skip the already-seen interface (which failed `full`'s
-// pre-instantiation before wiring went per-function).
 #[tokio::test]
 async fn link_full() {
-    let runtime = boot(&[
-        ("echoer", test_programs::LINK_ECHOER),
-        ("partial", test_programs::LINK_PARTIAL),
-        ("full", test_programs::LINK_FULL),
-    ])
-    .await
-    .expect("subset-first deployment boots");
-
-    let subset = call(&runtime, "partial", "poke", "one").await.expect("subset dispatch");
-    assert_eq!(subset, "echoer pong: one");
-    let sync = call(&runtime, "full", "poke", "two").await.expect("sync dispatch");
-    assert_eq!(sync, "echoer pong: two");
-    let concurrent = call(&runtime, "full", "poke-async", "three").await.expect("async dispatch");
-    assert_eq!(concurrent, "echoer pong-async: three");
+    let partial = ("partial", test_programs::LINK_PARTIAL);
+    let full = ("full", test_programs::LINK_FULL);
+    for [first, second] in [[partial, full], [full, partial]] {
+        let runtime = boot(&[("echoer", test_programs::LINK_ECHOER), first, second])
+            .await
+            .unwrap_or_else(|err| panic!("deployment with `{}` first: {err:#}", first.0));
+        assert_importers(&runtime).await;
+    }
 }
 
-// The late dual of `link_full`: bootstrap wires only `partial`'s subset, so
-// registering `full` afterwards must polyfill the missing `ping-async` on the
-// linker clone.
 #[tokio::test]
-async fn late_registration() {
-    let runtime =
-        boot(&[("echoer", test_programs::LINK_ECHOER), ("partial", test_programs::LINK_PARTIAL)])
+async fn overlapping_imports_on_registration() {
+    let partial = ("partial", test_programs::LINK_PARTIAL);
+    let full = ("full", test_programs::LINK_FULL);
+    for [early, (late_id, late_wasm)] in [[partial, full], [full, partial]] {
+        let runtime =
+            boot(&[("echoer", test_programs::LINK_ECHOER), early]).await.expect("deployment boots");
+        let wasm = std::fs::read(late_wasm).expect("reading late guest artifact");
+        runtime
+            .register(late_id, wasm, Grants::all())
             .await
-            .expect("deployment boots");
+            .unwrap_or_else(|err| panic!("registering `{late_id}`: {err:#}"));
+        assert_importers(&runtime).await;
+    }
+}
 
-    let wasm = std::fs::read(test_programs::LINK_FULL).expect("reading full guest artifact");
-    runtime.register("full", wasm, Grants::all()).await.expect("late registration");
-
-    let sync = call(&runtime, "full", "poke", "late").await.expect("sync dispatch");
-    assert_eq!(sync, "echoer pong: late");
-    let concurrent = call(&runtime, "full", "poke-async", "late").await.expect("async dispatch");
-    assert_eq!(concurrent, "echoer pong-async: late");
-    // The bootstrap guest is untouched by the late wiring.
-    let subset = call(&runtime, "partial", "poke", "still").await.expect("subset dispatch");
-    assert_eq!(subset, "echoer pong: still");
+async fn assert_importers(runtime: &Runtime<()>) {
+    for (guest, func, expected) in [
+        ("partial", "poke", "echoer pong: hi"),
+        ("full", "poke", "echoer pong: hi"),
+        ("full", "poke-async", "echoer pong-async: hi"),
+    ] {
+        let answer = call(runtime, guest, func, "hi")
+            .await
+            .unwrap_or_else(|err| panic!("calling `{guest}/{func}`: {err:#}"));
+        assert_eq!(answer, expected, "`{guest}/{func}`");
+    }
 }
 
 // `register` is the embedder's untrusted-bytes path, so it admits raw wasm
@@ -551,6 +544,32 @@ async fn link_skewed_importer() {
     let skewed = std::fs::read(test_programs::LINK_SKEWED_IMPORTER).expect("reading the importer");
     names_skew(&refused_seat(&runtime, "skewed", &skewed).await, ["full", "skewed"]);
     assert!(runtime.registry().get(&GuestId::from("skewed")).is_none(), "nothing was seated");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn racing_skewed_importers() {
+    // The boot guest uses another interface, so either importer can be admitted first.
+    let runtime =
+        boot(&[("versioned", test_programs::LINK_VERSIONED)]).await.expect("deployment boots");
+    let full = std::fs::read(test_programs::LINK_FULL).expect("reading the full guest");
+    let skewed = std::fs::read(test_programs::LINK_SKEWED_IMPORTER).expect("reading the importer");
+    let ids = ["full", "skewed"].map(GuestId::from);
+    let admit = |(id, bytes): (GuestId, Vec<u8>)| {
+        let runtime = runtime.clone();
+        let verified = Verified::wasm(bytes).expect("the importer is raw wasm");
+        async move { runtime.admit(id, verified, Grants::all()).await }
+    };
+    let [full_id, skewed_id] = &ids;
+    let outcomes = race([(full_id.clone(), full), (skewed_id.clone(), skewed)].map(admit)).await;
+    let (winner, loser, error) = match outcomes {
+        [Ok(()), Err(error)] => (full_id, skewed_id, error),
+        [Err(error), Ok(())] => (skewed_id, full_id, error),
+        outcomes => panic!("only one importer may be admitted: {outcomes:?}"),
+    };
+    assert_eq!(error.kind(), ErrorKind::Invalid);
+    names_skew(&error.to_string(), [winner.as_str(), loser.as_str()]);
+    assert!(runtime.registry().get(winner).is_some());
+    assert!(runtime.registry().get(loser).is_none());
 }
 
 // `versioned` imports `ops` at 0.1.0 and exports it at 0.1.1, which
@@ -1049,4 +1068,27 @@ async fn link_native() {
     assert_refused_package::<InvalidPackageHost<1>>(&mut deployment);
     assert_refused_package::<InvalidPackageHost<2>>(&mut deployment);
     assert_refused_package::<InvalidPackageHost<3>>(&mut deployment);
+}
+
+#[tokio::test]
+async fn missing_native_import() {
+    struct MissingHost;
+
+    impl<B: Backends> Host<B> for MissingHost {
+        fn packages() -> &'static [&'static str] {
+            &["omnia-test:native"]
+        }
+
+        fn add_to_linker(_linker: &mut Linker<StoreCtx<B>>) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    let Err(err) = boot_host::<MissingHost>(&[("native", test_programs::LINK_NATIVE)]).await else {
+        panic!("a missing native definition fell back to the guest");
+    };
+    let detail = format!("{err:#}");
+    for needle in ["pre-instantiating guest `native`", "omnia-test:native/stamp@0.1.0"] {
+        assert!(detail.contains(needle), "`{needle}` missing from: {detail}");
+    }
 }

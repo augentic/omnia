@@ -7,7 +7,7 @@
 //! and `GUEST_LINK_ROUTER_WASM`; each entry gives its `name:` because the
 //! router dispatches to `responder`, not to the file's stem. The router's
 //! import is unsatisfied by its own component and lies outside the runtime's
-//! own namespaces, so the host polyfills it on the shared linker, and each
+//! own namespaces, so the host installs a relay for the router, and each
 //! call runs the responder's export of the same name on a fresh instance.
 //! Nothing declares the seam.
 //!
