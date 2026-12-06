@@ -8,21 +8,21 @@ use std::time::Instant;
 use anyhow::{Context as _, Result, bail, ensure};
 use omnia_core::{ChainCtx, Dispatcher, Grants, GuestId, StoreCtx};
 use wasmtime::Engine;
-use wasmtime::component::{Linker, Type, Val, types};
+use wasmtime::component::{Component, Linker, Type, Val, types};
 
-use super::is_host;
+use super::InProcessLinks;
 
 // Guests can import different subsets of an interface. Track asyncness per
 // function so each is wired once and a later disagreement names both views.
 pub(super) type WiredLinks = BTreeMap<Box<str>, BTreeMap<Box<str>, bool>>;
 
 pub(super) fn polyfill_component<B: Send + 'static>(
-    engine: &Engine, linker: &mut Linker<StoreCtx<B>>, id: &GuestId,
-    component: &wasmtime::component::Component, wired: &mut WiredLinks,
+    links: &InProcessLinks, engine: &Engine, linker: &mut Linker<StoreCtx<B>>, id: &GuestId,
+    component: &Component, wired: &mut WiredLinks,
 ) -> Result<()> {
     let component_ty = component.component_type();
     for (name, types::ComponentExtern { ty, .. }) in component_ty.imports(engine) {
-        if is_host(name) {
+        if !links.relays(name) {
             continue;
         }
         // a bare function or type import is not a service; `instantiate_pre` reports it
@@ -94,9 +94,19 @@ pub(super) fn polyfill_component<B: Send + 'static>(
                     })
                 })
             };
-            registered
-                .map_err(anyhow::Error::from)
-                .with_context(|| format!("polyfilling `{name}` function `{func}`"))?;
+            registered.map_err(|err| {
+                let err = anyhow::Error::from(err);
+                let context = if err.to_string().contains("defined twice") {
+                    let package = omnia_core::wit_package(name);
+                    format!(
+                        "polyfilling `{name}` function `{func}`: the host that links `{name}` \
+                         must declare `{package}` in `Host::packages`"
+                    )
+                } else {
+                    format!("polyfilling `{name}` function `{func}`")
+                };
+                err.context(context)
+            })?;
         }
         wired_funcs.extend(funcs.into_iter().map(|(func, ty)| (Box::from(&*func), ty.async_())));
     }

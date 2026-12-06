@@ -28,10 +28,10 @@ default = ["jit"]
 # raw wasm or `omnia compile` output; compiling the former needs `jit`.
 loader = ["dep:omnia-plugin"]
 
-# Enables guest→guest dispatch: every import a guest
-# makes outside the runtime's own namespaces (`wasi:`, `omnia:`) is relayed to
-# the guest exporting it. Without it, such an import is unresolved and the
-# deployment fails at boot.
+# Enables guest→guest dispatch: every import a guest makes outside `wasi:`,
+# `omnia:`, and the packages linked hosts declare is relayed to the guest
+# exporting it. Without it, such an import is unresolved and the deployment
+# fails at boot.
 link = []
 
 # Enables just-in-time wasm to machine code compilation. Raw `.wasm` guests

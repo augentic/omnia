@@ -122,7 +122,7 @@ source.path = "./router.wasm"           # imports example:link/echo
 command = true                          # the run drives `router`, which loads it
 ```
 
-The host decides what crosses by namespace: an interface under `wasi:` or `omnia:` is the host's own (WASI, and omnia's capability hosts), and every other interface a guest imports is relayed to whichever guest exports it. So `example:link/echo` — a package the guests' author owns — is wired between them without being named anywhere, and a guest package can never collide with the host's.
+The host decides what crosses by package: an interface under `wasi:` or `omnia:`, or in a package a linked host declares (`Host::packages`), is the host's own (WASI, omnia's capability hosts, and an application's own hosts), and every other interface a guest imports is relayed to whichever guest exports it. So `example:link/echo` — a package the guests' author owns — is wired between them without being named anywhere, and a guest package can never collide with the host's.
 
 When `router` calls `echo`, the host starts a fresh `responder` instance, runs the export, and copies the result back. The two guests never share memory. The host does not understand what `echo` means — it only sees the interface name and the guest names.
 

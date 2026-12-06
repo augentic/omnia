@@ -35,8 +35,20 @@ impl<B: Clone + Send + Sync + 'static> Backends for B {}
 /// trigger server (`WasiHttp`, `WasiMessaging`, `WasiWebSocket`) overrides
 /// [`run`](Self::run) to loop on its transport until shutdown; a capability
 /// host (`WasiKeyValue`, `WasiBlobStore`, `WasiOtel`) keeps the no-op
-/// default, which resolves at once.
+/// default, which resolves at once. A host serving a package outside `wasi:`
+/// and `omnia:` lists it in [`packages`](Self::packages).
 pub trait Host<B: Backends>: Send + Sync {
+    /// The WIT packages (`namespace:name`) this host serves.
+    ///
+    /// Guest-to-guest linking leaves imports in these packages to the host,
+    /// beside `wasi:` and `omnia:`. A host under `wasi:` or `omnia:` keeps the
+    /// empty default. An entry that is not a WIT package name (`namespace:name`)
+    /// fails when the host is linked.
+    #[must_use]
+    fn packages() -> &'static [&'static str] {
+        &[]
+    }
+
     /// Link the host's generated bindings into the deployment linker.
     ///
     /// # Errors

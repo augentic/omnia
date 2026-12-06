@@ -51,7 +51,7 @@ wasi-keyvalue/
         └── types.wit   # omnia:types, copied from wasi-types by wit-sync
 ```
 
-`lib.rs` declares the host type and derives `HostCtx` on it with `#[host_ctx(client = KeyValueClient)]`, which emits the `HasData` and `HostCtx` impls that let a `runtime!` bundle serve it; its view is the library `HostView<'_, dyn KeyValueClient>`, `{ client, table }`. Its `bindgen!` maps `omnia:types` onto `omnia_wasi_types`, so every host returns the one `omnia_wasi_types::Error`, and its `store` flag puts every function in a generated `Host*WithStore` trait. The `*_impl.rs` files implement those on `WasiKeyValue`, and a function borrows the view through `Accessor::with`. See [Extending Omnia](../Architecture.md#extending-omnia) for the chain from backend to linker.
+`lib.rs` declares the host type and derives `HostCtx` on it with `#[host_ctx(client = KeyValueClient)]`, which emits the `HasData` and `HostCtx` impls that let a `runtime!` bundle serve it; its view is the library `HostView<'_, dyn KeyValueClient>`, `{ client, table }`. Its `bindgen!` maps `omnia:types` onto `omnia_wasi_types`, so every host returns the one `omnia_wasi_types::Error`, and its `store` flag puts every function in a generated `Host*WithStore` trait. The `*_impl.rs` files implement those on `WasiKeyValue`, and a function borrows the view through `Accessor::with`. A host crate outside Omnia whose WIT package is not under `wasi:` or `omnia:` overrides `Host::packages` to list its package (`&["acme:board"]`), so a deployment built with `link` leaves the package to the host instead of relaying it between guests. See [Extending Omnia](../Architecture.md#extending-omnia) for the chain from backend to linker.
 
 ## Supporting crates
 

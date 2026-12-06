@@ -261,7 +261,7 @@ impl Grants {
             }
         }
         for entry in self.interfaces.iter().flatten() {
-            if is_label(entry) {
+            if names::is_label(entry) {
                 bail!(
                     "`interfaces` entry `{entry}` is a namespace, not a package: write `{entry}:*` \
                      for every package in it"
@@ -322,36 +322,12 @@ fn is_guest_pattern(entry: &str) -> bool {
 // ends in `*`
 fn is_package_pattern(entry: &str) -> bool {
     let Some(prefix) = entry.strip_suffix('*') else {
-        return entry
-            .split_once(':')
-            .is_some_and(|(namespace, package)| is_label(namespace) && is_label(package));
+        return names::is_wit_package(entry);
     };
     match prefix.split_once(':') {
-        Some((namespace, package)) => is_label(namespace) && is_label_prefix(package),
-        None => is_label_prefix(prefix),
+        Some((namespace, package)) => names::is_label(namespace) && names::is_label_prefix(package),
+        None => names::is_label_prefix(prefix),
     }
-}
-
-// every prefix of a label is empty, a label, or a label and the `-` before
-// its next word
-fn is_label_prefix(text: &str) -> bool {
-    text.is_empty() || is_label(text) || text.strip_suffix('-').is_some_and(is_label)
-}
-
-// WIT's `word ('-' word)*`, each word lowercase or uppercase throughout
-fn is_label(text: &str) -> bool {
-    text.split('-').all(|word| {
-        let mut chars = word.chars();
-        match chars.next() {
-            Some(first) if first.is_ascii_lowercase() => {
-                chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-            }
-            Some(first) if first.is_ascii_uppercase() => {
-                chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
-            }
-            _ => false,
-        }
-    })
 }
 
 // A declared table: a list it omits reaches nothing.
