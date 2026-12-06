@@ -7,36 +7,22 @@
 //! [`Dispatcher`](crate::Dispatcher).
 
 use anyhow::Result;
-use wasmtime::Engine;
-use wasmtime::component::{Component, Linker};
+use wasmtime::component::{Component, InstancePre, Linker};
 
 use crate::registry::{Guest, GuestId};
-use crate::source::LoadedGuest;
 use crate::store::StoreCtx;
 
 /// Guest→guest linking as the registry drives it, over the backend bundle `B`.
 #[doc(hidden)]
 pub trait LinkSeam<B: 'static>: Send + Sync + 'static {
-    /// Polyfill every bootstrap guest's link imports onto the shared linker,
-    /// before pre-instantiation.
+    /// Pre-instantiate a component without changing the native host linker.
     ///
     /// # Errors
     ///
-    /// Returns an error if a linked import cannot be polyfilled.
-    fn polyfill(
-        &self, engine: &Engine, linker: &mut Linker<StoreCtx<B>>, guests: &[LoadedGuest],
-    ) -> Result<()>;
-
-    /// Polyfill a late guest's remaining link imports onto `linker`, a clone
-    /// of the shared linker.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if a linked import cannot be polyfilled.
-    fn polyfill_late(
-        &self, engine: &Engine, linker: &mut Linker<StoreCtx<B>>, id: &GuestId,
-        component: &Component,
-    ) -> Result<()>;
+    /// Returns an error if an import cannot be relayed or resolved.
+    fn instantiate_pre(
+        &self, native_linker: &Linker<StoreCtx<B>>, id: &GuestId, component: &Component,
+    ) -> Result<InstancePre<StoreCtx<B>>>;
 
     /// Refuse `guest` when a linked function it shares with a guest in
     /// `standing` has another signature.
@@ -59,17 +45,10 @@ pub trait LinkSeam<B: 'static>: Send + Sync + 'static {
 pub struct NoLinks;
 
 impl<B: 'static> LinkSeam<B> for NoLinks {
-    fn polyfill(
-        &self, _engine: &Engine, _linker: &mut Linker<StoreCtx<B>>, _guests: &[LoadedGuest],
-    ) -> Result<()> {
-        Ok(())
-    }
-
-    fn polyfill_late(
-        &self, _engine: &Engine, _linker: &mut Linker<StoreCtx<B>>, _id: &GuestId,
-        _component: &Component,
-    ) -> Result<()> {
-        Ok(())
+    fn instantiate_pre(
+        &self, native_linker: &Linker<StoreCtx<B>>, _id: &GuestId, component: &Component,
+    ) -> Result<InstancePre<StoreCtx<B>>> {
+        Ok(native_linker.instantiate_pre(component)?)
     }
 
     fn check(&self, _guest: &Guest<B>, _standing: &[&Guest<B>]) -> Result<()> {

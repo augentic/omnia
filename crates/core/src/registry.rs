@@ -1,7 +1,7 @@
 //! # Guest registry
 //!
-//! One [`Engine`] and one `Linker` hold many pre-instantiated guests at once,
-//! each selectable by an opaque [`GuestId`]. A registry entry is instantiated
+//! One [`Engine`] and one native host linker serve many pre-instantiated
+//! guests, each selectable by an opaque [`GuestId`]. A registry entry is instantiated
 //! fresh per call and discarded (instance-per-call). This is pure wasmtime
 //! infrastructure: it is what lets one process route an HTTP request, a CLI
 //! command, and a topic message to *different* guests.
@@ -180,18 +180,14 @@ enum Target<B: 'static> {
     Local(InstancePre<StoreCtx<B>>),
 }
 
-/// One [`Engine`] + one `Linker` over the backend bundle `B`; many
-/// pre-instantiated guests keyed by identity.
+/// Pre-instantiated guests keyed by identity, sharing an [`Engine`] and a native host set.
 ///
-/// Every guest is pre-instantiated against the *same* linker, so they share one
-/// set of host interfaces and one pooling pool — load-bearing for the
-/// instance-per-call cost story. Pre-instantiation happens once, at
-/// registration; per call only a fresh instantiate on a new store remains.
+/// Pre-instantiation happens once per admission. Each guest gets its own
+/// relays, if any. Per call only a fresh instance on a new store remains.
 ///
 /// The guest map grows (and shrinks) after assembly through the dynamic
 /// registration seam ([`Runtime::register`](crate::Runtime::register)) and
-/// through first use of a declared guest ([`Runtime::guest`]); the linker is
-/// retained so late guests pre-instantiate against the same host set.
+/// through first use of a declared guest ([`Runtime::guest`]).
 ///
 /// Assembly starts a thread that advances the engine's epoch every
 /// [`RuntimeOptions::epoch_tick`], and the thread ends with the engine.
@@ -203,7 +199,7 @@ enum Target<B: 'static> {
 pub struct Registry<B: 'static> {
     engine: Engine,
     options: RuntimeOptions,
-    linker: Linker<StoreCtx<B>>,
+    native_linker: Linker<StoreCtx<B>>,
     guests: RwLock<BTreeMap<GuestId, Arc<Guest<B>>>>,
     // assemble-time identities, which deregistration refuses to remove
     static_ids: BTreeSet<GuestId>,
@@ -215,16 +211,10 @@ pub struct Registry<B: 'static> {
 
 impl<B: 'static> Registry<B> {
     pub(crate) fn assemble(
-        engine: Engine, mut linker: Linker<StoreCtx<B>>, options: RuntimeOptions,
+        engine: Engine, native_linker: Linker<StoreCtx<B>>, options: RuntimeOptions,
         loaded: Vec<LoadedGuest>, declared: Vec<Source>, routes: Routes,
         seam: Arc<dyn LinkSeam<B>>,
     ) -> Result<Self> {
-        for guest in &loaded {
-            ensure_wasi_03(&guest.id, &guest.component, &engine)?;
-            ensure_granted(&guest.id, &guest.component, &engine, &guest.grants)?;
-        }
-        seam.polyfill(&engine, &mut linker, &loaded)?;
-
         let mut guests = BTreeMap::new();
         for LoadedGuest {
             id,
@@ -233,9 +223,10 @@ impl<B: 'static> Registry<B> {
             grants,
         } in loaded
         {
-            let instance_pre = linker
-                .instantiate_pre(&component)
-                .map_err(anyhow::Error::from)
+            ensure_wasi_03(&id, &component, &engine)?;
+            ensure_granted(&id, &component, &engine, &grants)?;
+            let instance_pre = seam
+                .instantiate_pre(&native_linker, &id, &component)
                 .with_context(|| format!("pre-instantiating guest `{id}`"))?;
             let guest = Guest::local(id.clone(), instance_pre, digest, grants);
             if guests.insert(id.clone(), Arc::new(guest)).is_some() {
@@ -271,7 +262,7 @@ impl<B: 'static> Registry<B> {
         Ok(Self {
             engine,
             options,
-            linker,
+            native_linker,
             guests: RwLock::new(guests),
             static_ids,
             declared: sources,
@@ -280,24 +271,11 @@ impl<B: 'static> Registry<B> {
         })
     }
 
-    /// Pre-instantiate a late (dynamically registered) component against the
-    /// shared host set.
-    ///
-    /// Link functions the bootstrap did not polyfill (no static guest imports
-    /// them) are polyfilled by the seam on a clone of the retained linker,
-    /// from this component's own import types — the shared linker is never
-    /// mutated after bootstrap. An import that no linked host serves and the
-    /// seam does not relay fails here, exactly as at bootstrap.
-    pub(crate) fn instantiate_late(
+    pub(crate) fn instantiate_pre(
         &self, id: &GuestId, component: &Component,
     ) -> Result<InstancePre<StoreCtx<B>>> {
         ensure_wasi_03(id, component, &self.engine)?;
-        let mut linker = self.linker.clone();
-        self.seam.polyfill_late(&self.engine, &mut linker, id, component)?;
-        linker
-            .instantiate_pre(component)
-            .map_err(anyhow::Error::from)
-            .with_context(|| format!("pre-instantiating guest `{id}`"))
+        self.seam.instantiate_pre(&self.native_linker, id, component)
     }
 
     /// Returns the shared engine every guest is instantiated against.

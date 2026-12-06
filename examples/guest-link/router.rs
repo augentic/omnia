@@ -2,7 +2,7 @@
 //!
 //! Imports the host-mediated `example:link/echo` and exposes a plain `run(message)`
 //! entry. The import is *not* satisfied by this component: the host has
-//! polyfilled it onto the shared linker, so calling it dispatches by in-memory
+//! installed a relay for the router's import, so calling it dispatches by in-memory
 //! routing to the guest that exports `echo` (here, `responder`).
 //!
 //! The router names its target with the leading argument (`"responder"`), which
