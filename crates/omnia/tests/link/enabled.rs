@@ -12,15 +12,16 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
 use omnia::wasmtime::Enabled;
-use omnia::wasmtime::component::Val;
+use omnia::wasmtime::component::{Linker, Val};
 use omnia::{
-    ChainCtx, ChainPolicy, CompileOptions, Digest, ErrorKind, Grants, GuestEntry, GuestId,
-    Manifest, Mode, Runtime, RuntimeOptions, Transport, TransportKind, Verified,
+    Backends, ChainCtx, ChainPolicy, CompileOptions, Deployment, DeploymentBuilder, Digest,
+    ErrorKind, Grants, GuestEntry, GuestId, Host, Manifest, Mode, Runtime, RuntimeOptions,
+    StoreCtx, Transport, TransportKind, Verified,
 };
 use tracing_subscriber::layer::{Context, SubscriberExt as _};
 use tracing_subscriber::{EnvFilter, Layer, Registry};
 
-use super::{assemble, boot, boot_with};
+use super::{assemble, boot, boot_host, boot_with};
 
 // Every guest program in `crates/test-programs` must have a matching test
 // here; a new program without one fails to compile.
@@ -926,4 +927,126 @@ async fn early_shutdown() {
     runtime.shutdown();
     let stopped = tokio::time::timeout(Duration::from_secs(1), runtime.stopped());
     stopped.await.expect("a waiter after shutdown sees the stop");
+}
+
+// A host serving a package outside `wasi:` and `omnia:` declares it in
+// `Host::packages`, leaving other packages in the same namespace to the relay.
+#[tokio::test]
+async fn link_native() {
+    const INVALID_PACKAGES: [&str; 4] =
+        ["omnia-test:native/stamp", "omnia-test:native@0.1.0", "omnia-test:*", "omnia-test"];
+
+    fn link_stamp<B: Backends>(linker: &mut Linker<StoreCtx<B>>) -> Result<()> {
+        linker.root().instance("omnia-test:native/stamp@0.1.0")?.func_wrap(
+            "stamp",
+            |_store, (target, message): (String, String)| {
+                Ok((format!("host stamped {target}: {message}"),))
+            },
+        )?;
+        Ok(())
+    }
+
+    fn assert_refused_package<H: Host<()>>(deployment: &mut Deployment<()>) {
+        let [entry] = H::packages() else {
+            unreachable!("test host declares one malformed entry");
+        };
+        let Err(err) = deployment.host::<H>() else {
+            panic!("`{entry}` was accepted as a host package");
+        };
+        let detail = format!("{err:#}");
+        assert!(detail.contains(entry), "`{entry}` missing from: {detail}");
+    }
+
+    struct NativeHost;
+
+    impl<B: Backends> Host<B> for NativeHost {
+        fn packages() -> &'static [&'static str] {
+            &["omnia-test:native"]
+        }
+
+        fn add_to_linker(linker: &mut Linker<StoreCtx<B>>) -> Result<()> {
+            link_stamp(linker)
+        }
+    }
+
+    struct UndeclaredHost;
+
+    impl<B: Backends> Host<B> for UndeclaredHost {
+        fn add_to_linker(linker: &mut Linker<StoreCtx<B>>) -> Result<()> {
+            link_stamp(linker)
+        }
+    }
+
+    struct InvalidPackageHost<const N: usize>;
+
+    impl<const N: usize, B: Backends> Host<B> for InvalidPackageHost<N> {
+        fn packages() -> &'static [&'static str] {
+            std::slice::from_ref(&INVALID_PACKAGES[N])
+        }
+
+        fn add_to_linker(_linker: &mut Linker<StoreCtx<B>>) -> Result<()> {
+            panic!("malformed `Host::packages` reached `add_to_linker`")
+        }
+    }
+
+    let runtime = boot_host::<NativeHost>(&[
+        ("echoer", test_programs::LINK_ECHOER),
+        ("full", test_programs::LINK_FULL),
+        ("native", test_programs::LINK_NATIVE),
+    ])
+    .await
+    .expect("deployment with declared host package boots");
+
+    // `native` exports `stamp` too and passes `"native"` as the first argument,
+    // so a relay would have called its own export instead of the host
+    let native_entry = runtime.registry().get(&GuestId::from("native")).expect("`native` seated");
+    assert!(
+        native_entry.exports().iter().any(|name| name == "omnia-test:native/stamp@0.1.0"),
+        "`native` exports `stamp`: {:?}",
+        native_entry.exports()
+    );
+    let stamped = call(&runtime, "native", "poke", "hi").await.expect("host answers `native`");
+    assert_eq!(stamped, "host stamped native: hi");
+
+    // another package in the `omnia-test:` namespace still relays between guests
+    let echoed = call(&runtime, "full", "poke", "hi").await.expect("relay answers `full`");
+    assert_eq!(echoed, "echoer pong: hi");
+
+    // late registration checks `interfaces` for `omnia-test:native` and routes to the host
+    let bytes = std::fs::read(test_programs::LINK_NATIVE).expect("reading native guest");
+    let err = runtime
+        .register("denied", bytes.clone(), Grants::none().interfaces(["wasi:*"]))
+        .await
+        .expect_err("grants omit `omnia-test:native`");
+    assert!(
+        format!("{err:#}").contains("`omnia-test:native`"),
+        "refusal must name `omnia-test:native`: {err:#}"
+    );
+    assert!(runtime.registry().get(&GuestId::from("denied")).is_none(), "nothing was seated");
+
+    runtime
+        .register("late", bytes, Grants::none().interfaces(["wasi:*", "omnia-test:native"]))
+        .await
+        .expect("grants naming `omnia-test:native` admit the guest");
+    let late = call(&runtime, "late", "poke", "again").await.expect("host answers late guest");
+    assert_eq!(late, "host stamped native: again");
+
+    // linking the same host without declaring its package fails at startup
+    let Err(err) = boot_host::<UndeclaredHost>(&[("native", test_programs::LINK_NATIVE)]).await
+    else {
+        panic!("undeclared host collided with relay yet booted");
+    };
+    let detail = format!("{err:#}");
+    for needle in ["omnia-test:native/stamp@0.1.0", "omnia-test:native", "Host::packages"] {
+        assert!(detail.contains(needle), "`{needle}` missing from: {detail}");
+    }
+
+    // non-package entries fail when the host is linked
+    let manifest = Manifest::new().guest(GuestEntry::new("only", "./only.wasm"));
+    let mut deployment =
+        DeploymentBuilder::new().manifest(manifest).build::<()>().await.expect("build");
+    assert_refused_package::<InvalidPackageHost<0>>(&mut deployment);
+    assert_refused_package::<InvalidPackageHost<1>>(&mut deployment);
+    assert_refused_package::<InvalidPackageHost<2>>(&mut deployment);
+    assert_refused_package::<InvalidPackageHost<3>>(&mut deployment);
 }

@@ -30,6 +30,7 @@ Unreleased
   - The cap is unset by default, which is twice the concurrency gate's slots.
 - `IDENTITY_REQUEST_TIMEOUT_MS`, the longest one `IdentityDefault` token request may take, 10,000 milliseconds by default. Connecting takes the smaller of it and 10 seconds, and `0` fails startup ([#547](https://github.com/augentic/omnia/issues/547)).
 - `WEBSOCKET_MAX_CONNECTIONS` and `WEBSOCKET_MAX_MESSAGE_BYTES`, the built-in WebSocket server's cap on the connections it holds, 1,024 by default, and on the size of a message or frame, 1,048,576 bytes by default. `0` fails startup for either. `WebSocketClient::listen`, which the WebSocket trigger calls as it starts, with a future that resolves when the runtime stops. Its default ignores the future and succeeds, so no backend changes to keep working ([#498](https://github.com/augentic/omnia/issues/498)).
+- `Host::packages`, through which a WASI host declares the WIT packages (`namespace:name`) it serves, so an application can serve a host under its own namespace with the `link` feature on while other packages in that namespace still pass between guests. Its default is `&[]`, so hosts under `wasi:` and `omnia:` need no change ([#602](https://github.com/augentic/omnia/issues/602)).
 
 ### Changed
 

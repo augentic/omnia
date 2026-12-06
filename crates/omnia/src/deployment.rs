@@ -2,13 +2,15 @@
 
 mod manifest;
 
+#[cfg(feature = "link")]
+use std::collections::BTreeSet;
 use std::env;
 #[cfg(feature = "loader")]
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 pub use manifest::{
     Env, GuestEntry, GuestRoutes, Manifest, Mount, PluginsConfig, RegistryConfig, Transport,
     TransportKind,
@@ -267,12 +269,6 @@ impl DeploymentBuilder {
             futures::future::try_join_all(embedded.iter().map(|source| source.load(&engine)))
                 .await?;
 
-        // host-mediated dispatch only with `link`
-        let seam: Arc<dyn LinkSeam<B>> = cfg_select! {
-            feature = "link" => Arc::new(InProcessLinks::default()),
-            _ => Arc::new(omnia_core::NoLinks),
-        };
-
         Ok(Deployment {
             name,
             engine,
@@ -281,7 +277,8 @@ impl DeploymentBuilder {
             guests,
             declared,
             routes: manifest.routes(),
-            seam,
+            #[cfg(feature = "link")]
+            host_packages: BTreeSet::new(),
             mounts,
             args: Arc::new(args),
             mode: self.mode,
@@ -339,8 +336,9 @@ pub struct Deployment<B: 'static> {
     // path and package guests, each loaded at first use
     declared: Vec<Source>,
     routes: Routes,
-    // `NoLinks` unless the `link` feature is on
-    seam: Arc<dyn LinkSeam<B>>,
+    // WIT packages linked hosts serve, left out of the link relay
+    #[cfg(feature = "link")]
+    host_packages: BTreeSet<String>,
     mounts: Arc<MountRegistry>,
     args: Arc<Vec<String>>,
     mode: Mode,
@@ -359,9 +357,20 @@ impl<B: Backends> Deployment<B> {
     ///
     /// # Errors
     ///
-    /// Will fail if the host cannot be added to the Linker.
+    /// Returns an error if an entry of [`Host::packages`] is not a WIT package
+    /// name (`namespace:name`), or if the host cannot be added to the Linker.
     pub fn host<H: Host<B>>(&mut self) -> Result<&mut Self> {
+        let packages = H::packages();
+        for &package in packages {
+            ensure!(
+                omnia_core::is_wit_package(package),
+                "host `{}` declares `{package}`, which is not a WIT package name (`namespace:name`)",
+                std::any::type_name::<H>(),
+            );
+        }
         H::add_to_linker(&mut self.linker)?;
+        #[cfg(feature = "link")]
+        self.host_packages.extend(packages.iter().copied().map(str::to_owned));
         Ok(self)
     }
 
@@ -396,9 +405,10 @@ impl<B: Backends> Deployment<B> {
     /// Assembly consumes the deployment, so every host is linked before a
     /// guest pre-instantiates. A declared guest pre-instantiates against the
     /// same linker when its first use loads it. With the `link` feature,
-    /// every import a guest makes outside the runtime's own namespaces is
-    /// relayed to the guest exporting it. Without it, such an import is
-    /// unresolved and assembly fails.
+    /// every import a guest makes outside `wasi:`, `omnia:`, and the
+    /// [packages](Host::packages) linked hosts declare is relayed to the guest
+    /// exporting it. Without it, such an import is unresolved and assembly
+    /// fails.
     ///
     /// The loader host is linked here, beside WASI, whenever omnia is built
     /// with the `loader` feature; wasmtime wires it only into worlds that
@@ -452,6 +462,12 @@ impl<B: Backends> Deployment<B> {
             );
         }
 
+        // host-mediated dispatch only with `link`
+        let seam: Arc<dyn LinkSeam<B>> = cfg_select! {
+            feature = "link" => Arc::new(InProcessLinks::new(deployment.host_packages)),
+            _ => Arc::new(omnia_core::NoLinks),
+        };
+
         let runtime = Runtime::from_parts(RuntimeParts {
             name: Arc::from(deployment.name),
             engine: deployment.engine,
@@ -460,7 +476,7 @@ impl<B: Backends> Deployment<B> {
             loaded: deployment.guests,
             declared: deployment.declared,
             routes: deployment.routes,
-            seam: deployment.seam,
+            seam,
             args: deployment.args.to_vec(),
             mounts: deployment.mounts,
             backends,

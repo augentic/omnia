@@ -5,13 +5,15 @@ use omnia_core::Guest;
 use wasmtime::Engine;
 use wasmtime::component::types::{self, ComponentExtern, ComponentItem};
 
-use super::is_host;
+use super::InProcessLinks;
 
-pub(super) fn check<B: 'static>(guest: &Guest<B>, standing: &[&Guest<B>]) -> Result<()> {
+pub(super) fn check<B: 'static>(
+    links: &InProcessLinks, guest: &Guest<B>, standing: &[&Guest<B>],
+) -> Result<()> {
     let engine = guest.component().engine();
     let component = guest.component().component_type();
-    let mut funcs = declared(engine, Side::Import, component.imports(engine));
-    funcs.extend(declared(engine, Side::Export, component.exports(engine)));
+    let mut funcs = declared(links, engine, Side::Import, component.imports(engine));
+    funcs.extend(declared(links, engine, Side::Export, component.exports(engine)));
     if funcs.is_empty() {
         return Ok(());
     }
@@ -52,13 +54,14 @@ struct Declared<'a> {
     ty: types::ComponentFunc,
 }
 
-// every function of each instance outside the runtime's own namespaces
+// every function of each instance the link seam relays
 fn declared<'a>(
-    engine: &Engine, side: Side, items: impl Iterator<Item = (&'a str, ComponentExtern<'a>)>,
+    links: &InProcessLinks, engine: &Engine, side: Side,
+    items: impl Iterator<Item = (&'a str, ComponentExtern<'a>)>,
 ) -> Vec<Declared<'a>> {
     let mut funcs = Vec::new();
     for (interface, ComponentExtern { ty, .. }) in items {
-        if is_host(interface) {
+        if !links.relays(interface) {
             continue;
         }
         let ComponentItem::ComponentInstance(instance) = ty else {

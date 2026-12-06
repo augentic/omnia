@@ -25,6 +25,7 @@ fn main() {
         .sync_examples("crates/test-programs/Cargo.toml")
         .track([
             "crates/test-programs/wit",
+            "crates/test-programs/wit-native",
             "crates/test-programs/wit-skew",
             "crates/test-programs/wit-versioned",
             "crates/test-programs/src",

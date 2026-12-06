@@ -436,7 +436,7 @@ pub fn ensure_granted(
     let ungranted: BTreeSet<&str> = component_type
         .imports(engine)
         .filter(|(_, import)| carries_code(&import.ty, engine))
-        .map(|(name, _)| package(name))
+        .map(|(name, _)| crate::names::wit_package(name))
         .filter(|package| !grants.allows_interface(package))
         .collect();
     if !ungranted.is_empty() {
@@ -464,12 +464,6 @@ fn carries_code(item: &ComponentItem, engine: &Engine) -> bool {
         | ComponentItem::Component(_)
         | ComponentItem::Resource(_) => true,
     }
-}
-
-// `wasi:http` of `wasi:http/types@0.3.0`; a plain name is its own package
-fn package(import: &str) -> &str {
-    let name = import.split_once('@').map_or(import, |(name, _)| name);
-    name.split_once('/').map_or(name, |(package, _)| package)
 }
 
 /// Why [`Registry::publish`] refused a late guest; `Occupied` is distinct so
