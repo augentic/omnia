@@ -20,7 +20,7 @@ Capability granting happens at two levels. The `hosts:` map in `runtime!` is the
 
 ## Per-guest grants
 
-A deployment's guests share one linker, one set of backends, and one set of mounts, so a guest without grants reaches everything the deployment has. A grants table narrows that for one guest. It is `[guest.grants]` in a manifest, `grants: { .. }` on a `runtime!` guest, and `GuestEntry::grants` in code:
+A deployment's guests share the same native hosts, backends, and mounts, so a guest without grants reaches everything the deployment has. A grants table narrows that for one guest. It is `[guest.grants]` in a manifest, `grants: { .. }` on a `runtime!` guest, and `GuestEntry::grants` in code:
 
 ```toml
 [[guest]]
@@ -81,7 +81,7 @@ Two further consequences of dynamic loading:
 - **Artifacts are read when they load** — at startup for embedded bytes and `run <component>`, at first use for a manifest file's `source.path` or `source.package`, at every `load` for a path a requester names. A guest path can be substituted between manifest construction and that read; prefer immutable or content-addressed artifact locations, especially for `.bin`, and pin a `digest` on any entry whose file could change under you.
 - **Startup cost is unbounded by the runtime.** Nothing caps the manifest's guest count or artifact sizes; compilation cost at startup is bounded only by what the manifest names — another reason the manifest is an operator-privilege input.
 
-Guest-to-guest dispatch is linked deployment-wide: every interface outside the runtime's own `wasi:` and `omnia:` namespaces is relayed to whichever guest exports it, and the linker is shared. A guest without grants may call any guest that exports what it imports, so what it reaches is bounded by which guests the deployment runs — the operator's choice of components. A guest under grants imports a linked interface only when its `interfaces` list names the package, and calls only the guests its `guests` list names. The relay checks the target a call names before the call, and before that target loads, so a refused call loads nothing. The namespace predicate is closed: a native host linked under any namespace other than `wasi:` or `omnia:` collides with the relay polyfill at boot rather than serving its interface, so a third-party host lives under `omnia:` or the predicate grows.
+The runtime prepares relays for a guest's imports when it admits that guest. A guest without grants may call any guest that exports what it imports, so what it reaches is bounded by which guests the deployment runs — the operator's choice of components. A guest under grants imports a linked interface only when its `interfaces` list names the package, and calls only the guests its `guests` list names. The relay checks the target a call names before the call, and before that target loads, so a refused call loads nothing. The relay never touches `wasi:`, `omnia:`, or a package a linked host declares (`Host::packages`), so no guest can stand in for a host capability.
 
 ## Guest-requested plugin loading (`omnia:plugins/loader`)
 
@@ -102,7 +102,7 @@ A runtime built with omnia's `loader` feature links the loader capability at ass
 Every invocation runs in a **fresh instance in its own store**, torn down afterwards. Consequences:
 
 - Nothing persists in guest memory between requests — no request can read another's data through the guest heap, and a compromised request state dies with the instance.
-- In multi-guest deployments, guests share an engine and linker but never an instance or store. They can interact only through host-mediated dispatch, along the interfaces they import and export outside the runtime's own namespaces, with nesting bounded by `MAX_DISPATCH_DEPTH`. A guest under grants reaches only the guests its `guests` list names.
+- In multi-guest deployments, guests share an engine and native hosts but never an instance or store. They interact through the relays described above, with nesting bounded by `MAX_DISPATCH_DEPTH`.
 - The runtime core treats guest ids and interface names as opaque strings — no domain knowledge, no special cases a guest could exploit by name (the glossary's [Law 2](glossary.md#law-2)).
 
 State that must persist lives behind a WASI interface (keyvalue, sql, blobstore, ...) where the host controls it.

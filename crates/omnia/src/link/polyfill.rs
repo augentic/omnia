@@ -1,6 +1,5 @@
 //! Linker polyfill for host-mediated imports.
 
-use std::collections::BTreeMap;
 use std::iter::zip;
 use std::sync::Arc;
 use std::time::Instant;
@@ -8,97 +7,88 @@ use std::time::Instant;
 use anyhow::{Context as _, Result, bail, ensure};
 use omnia_core::{ChainCtx, Dispatcher, Grants, GuestId, StoreCtx};
 use wasmtime::Engine;
-use wasmtime::component::{Linker, Type, Val, types};
+use wasmtime::component::types::{ComponentExtern, ComponentInstance, ComponentItem};
+use wasmtime::component::{Component, InstancePre, Linker, Type, Val, types};
 
-use super::is_host;
+use super::InProcessLinks;
 
-// Guests can import different subsets of an interface. Track asyncness per
-// function so each is wired once and a later disagreement names both views.
-pub(super) type WiredLinks = BTreeMap<Box<str>, BTreeMap<Box<str>, bool>>;
-
-pub(super) fn polyfill_component<B: Send + 'static>(
-    engine: &Engine, linker: &mut Linker<StoreCtx<B>>, id: &GuestId,
-    component: &wasmtime::component::Component, wired: &mut WiredLinks,
-) -> Result<()> {
-    let component_ty = component.component_type();
-    for (name, types::ComponentExtern { ty, .. }) in component_ty.imports(engine) {
-        if is_host(name) {
-            continue;
-        }
-        // a bare function or type import is not a service; `instantiate_pre` reports it
-        let types::ComponentItem::ComponentInstance(instance_ty) = ty else {
-            continue;
-        };
-
-        // snapshot the unwired functions before mutably borrowing the linker
-        let wired_funcs = wired.entry(Box::from(name)).or_default();
-        let describe = |is_async: bool| if is_async { "an async func" } else { "a plain func" };
-        let mut funcs: Vec<(Arc<str>, types::ComponentFunc)> = Vec::new();
-        for (func, types::ComponentExtern { ty, .. }) in instance_ty.exports(engine) {
-            let types::ComponentItem::ComponentFunc(ty) = ty else {
+impl InProcessLinks {
+    pub(super) fn instantiate_with_relays<B: Send + 'static>(
+        &self, native_linker: &Linker<StoreCtx<B>>, id: &GuestId, component: &Component,
+    ) -> Result<InstancePre<StoreCtx<B>>> {
+        let engine = native_linker.engine();
+        let mut relay_linker = None;
+        for (name, ComponentExtern { ty, .. }) in component.component_type().imports(engine) {
+            let ComponentItem::ComponentInstance(instance) = ty else {
                 continue;
             };
-            let is_async = ty.async_();
-            match wired_funcs.get(func) {
-                Some(&wired_async) if wired_async == is_async => {}
-                Some(&wired_async) => bail!(
-                    "guest `{id}` imports `{name}/{func}` as {}, but an earlier guest wired it \
-                     as {}; every importer of a host-mediated function must agree on asyncness",
-                    describe(is_async),
-                    describe(wired_async),
-                ),
-                None => {
-                    if let Err(kind) = plain_signature(&ty) {
-                        bail!(
-                            "guest `{id}` imports `{name}/{func}` whose signature carries a \
-                             {kind}; only plain values cross the link seam"
-                        );
-                    }
-                    funcs.push((Arc::from(func), ty));
-                }
+            if self.relays(name) {
+                let linker = relay_linker.get_or_insert_with(|| native_linker.clone());
+                define_relays(linker, engine, id, name, &instance)?;
             }
         }
 
-        // opening the instance also defines it, so an interface with nothing left to wire resolves
-        let mut root = linker.root();
-        let mut interface = root
-            .instance(name)
-            .map_err(anyhow::Error::from)
-            .with_context(|| format!("defining host-mediated interface `{name}`"))?;
-        let iface_name: Arc<str> = Arc::from(name);
+        Ok(relay_linker.as_ref().unwrap_or(native_linker).instantiate_pre(component)?)
+    }
+}
 
-        for (func, ty) in &funcs {
-            let iface_name = Arc::clone(&iface_name);
-            let func_name = Arc::clone(func);
-            // the caller's store is read before the future is built
-            let registered = if ty.async_() {
-                interface.func_new_concurrent(func, move |accessor, _, params, results| {
-                    let iface_name = Arc::clone(&iface_name);
-                    let func_name = Arc::clone(&func_name);
-                    let origin = accessor.with(|mut access| Origin::of(access.data_mut()));
-                    Box::pin(async move {
-                        relay(origin, &iface_name, &func_name, params, results)
-                            .await
-                            .map_err(wasmtime::Error::from_anyhow)
-                    })
-                })
-            } else {
-                interface.func_new_async(func, move |store, _, params, results| {
-                    let iface_name = Arc::clone(&iface_name);
-                    let func_name = Arc::clone(&func_name);
-                    let origin = Origin::of(store.data());
-                    Box::new(async move {
-                        relay(origin, &iface_name, &func_name, params, results)
-                            .await
-                            .map_err(wasmtime::Error::from_anyhow)
-                    })
-                })
-            };
-            registered
-                .map_err(anyhow::Error::from)
-                .with_context(|| format!("polyfilling `{name}` function `{func}`"))?;
+fn define_relays<B: Send + 'static>(
+    linker: &mut Linker<StoreCtx<B>>, engine: &Engine, id: &GuestId, name: &str,
+    instance: &ComponentInstance,
+) -> Result<()> {
+    let mut interface = linker
+        .instance(name)
+        .map_err(anyhow::Error::from)
+        .with_context(|| format!("defining host-mediated interface `{name}`"))?;
+    let interface_name: Arc<str> = Arc::from(name);
+    for (func, ComponentExtern { ty, .. }) in instance.exports(engine) {
+        let ComponentItem::ComponentFunc(ty) = ty else {
+            continue;
+        };
+        if let Err(kind) = plain_signature(&ty) {
+            bail!(
+                "guest `{id}` imports `{name}/{func}` whose signature carries a \
+                 {kind}; only plain values cross the link seam"
+            );
         }
-        wired_funcs.extend(funcs.into_iter().map(|(func, ty)| (Box::from(&*func), ty.async_())));
+        let interface_name = Arc::clone(&interface_name);
+        let func_name: Arc<str> = Arc::from(func);
+        let registered = if ty.async_() {
+            interface.func_new_concurrent(func, move |accessor, _, params, results| {
+                let interface_name = Arc::clone(&interface_name);
+                let func_name = Arc::clone(&func_name);
+                let origin = accessor.with(|mut access| Origin::of(access.data_mut()));
+                Box::pin(async move {
+                    relay(origin, &interface_name, &func_name, params, results)
+                        .await
+                        .map_err(wasmtime::Error::from_anyhow)
+                })
+            })
+        } else {
+            interface.func_new_async(func, move |store, _, params, results| {
+                let interface_name = Arc::clone(&interface_name);
+                let func_name = Arc::clone(&func_name);
+                let origin = Origin::of(store.data());
+                Box::new(async move {
+                    relay(origin, &interface_name, &func_name, params, results)
+                        .await
+                        .map_err(wasmtime::Error::from_anyhow)
+                })
+            })
+        };
+        registered.map_err(|err| {
+            let err = anyhow::Error::from(err);
+            let context = if err.to_string().contains("defined twice") {
+                let package = omnia_core::wit_package(name);
+                format!(
+                    "polyfilling `{name}` function `{func}`: the host that links `{name}` \
+                     must declare `{package}` in `Host::packages`"
+                )
+            } else {
+                format!("polyfilling `{name}` function `{func}`")
+            };
+            err.context(context)
+        })?;
     }
     Ok(())
 }

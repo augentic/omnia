@@ -75,7 +75,7 @@ pub struct RuntimeParts<B: 'static> {
     pub name: Arc<str>,
     /// The shared engine.
     pub engine: Engine,
-    /// The linker every guest pre-instantiates against, hosts linked.
+    /// The native host linker used to prepare every guest.
     pub linker: Linker<StoreCtx<B>>,
     /// Runtime options.
     pub options: RuntimeOptions,
@@ -736,7 +736,7 @@ impl<B: Backends> Runtime<B> {
         ensure_granted(&id, &component, registry.engine(), &grants)
             .map_err(|error| Error::denied(format!("{error:#}")))?;
         let instance_pre = registry
-            .instantiate_late(&id, &component)
+            .instantiate_pre(&id, &component)
             .map_err(|error| Error::invalid(format!("pre-instantiating `{id}`: {error:#}")))?;
         let guest = Arc::new(Guest::local(id.clone(), instance_pre, digest, grants));
 

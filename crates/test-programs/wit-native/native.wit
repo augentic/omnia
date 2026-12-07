@@ -1,0 +1,15 @@
+// A host-served package outside `wasi:` and `omnia:`, sharing the `omnia-test:`
+// namespace with `omnia-test:link`. `native` both imports and exports `stamp`,
+// so a relay that touched the package would reach the guest's export instead of
+// the host.
+package omnia-test:native@0.1.0;
+
+interface stamp {
+    stamp: func(target: string, message: string) -> string;
+}
+
+world native {
+    import stamp;
+    export stamp;
+    export poke: func(message: string) -> string;
+}

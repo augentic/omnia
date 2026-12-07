@@ -6,7 +6,9 @@
 mod enabled;
 
 use anyhow::{Context as _, Result};
-use omnia::{DeploymentBuilder, GuestEntry, Manifest, Runtime};
+#[cfg(feature = "link")]
+use omnia::Host;
+use omnia::{Deployment, DeploymentBuilder, GuestEntry, Manifest, Runtime};
 
 // Read each guest into bytes so it loads at boot, not at first use.
 async fn boot(guests: &[(&str, &str)]) -> Result<Runtime<()>> {
@@ -16,21 +18,44 @@ async fn boot(guests: &[(&str, &str)]) -> Result<Runtime<()>> {
 async fn boot_with(
     guests: &[(&str, &str)], configure: impl FnOnce(DeploymentBuilder) -> DeploymentBuilder,
 ) -> Result<Runtime<()>> {
-    let mut manifest = Manifest::new();
-    for (name, wasm) in guests {
+    assemble(embedded_manifest(guests)?, configure).await
+}
+
+#[cfg(feature = "link")]
+async fn boot_host<H: Host<()>>(guests: &[(&str, &str)]) -> Result<Runtime<()>> {
+    assemble_with(
+        embedded_manifest(guests)?,
+        |builder| builder,
+        |deployment| {
+            deployment.host::<H>()?;
+            Ok(())
+        },
+    )
+    .await
+}
+
+fn embedded_manifest(guests: &[(&str, &str)]) -> Result<Manifest> {
+    guests.iter().try_fold(Manifest::new(), |manifest, &(name, wasm)| {
         let bytes = std::fs::read(wasm).with_context(|| format!("reading {wasm}"))?;
-        manifest = manifest.guest(GuestEntry::new(*name, bytes));
-    }
-    assemble(manifest, configure).await
+        Ok(manifest.guest(GuestEntry::new(name, bytes)))
+    })
 }
 
 async fn assemble(
     manifest: Manifest, configure: impl FnOnce(DeploymentBuilder) -> DeploymentBuilder,
 ) -> Result<Runtime<()>> {
-    let deployment = configure(DeploymentBuilder::new().manifest(manifest))
+    assemble_with(manifest, configure, |_| Ok(())).await
+}
+
+async fn assemble_with(
+    manifest: Manifest, configure: impl FnOnce(DeploymentBuilder) -> DeploymentBuilder,
+    link: impl FnOnce(&mut Deployment<()>) -> Result<()>,
+) -> Result<Runtime<()>> {
+    let mut deployment = configure(DeploymentBuilder::new().manifest(manifest))
         .build::<()>()
         .await
         .context("building deployment")?;
+    link(&mut deployment)?;
     deployment.assemble(()).await
 }
 
