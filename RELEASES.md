@@ -2,6 +2,10 @@
 
 Unreleased
 
+### Fixed
+
+- Refuse a misspelt `[[mount]]` key at startup, naming the key ([#580](https://github.com/augentic/omnia/issues/580)).
+
 ---
 
 Release notes for previous releases can be found on the respective release branches of the repository.
