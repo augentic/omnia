@@ -1,6 +1,8 @@
 //! The merge outcome and clone options a [`VcsClient`](crate::VcsClient)
 //! works with, and the [`Error`] it fails with.
 
+use crate::Precondition;
+
 /// What a merge did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Merged {
@@ -49,7 +51,8 @@ pub enum Error {
     #[error("invalid: {0}")]
     Invalid(String),
     /// The backend does not serve the request, such as a call of an
-    /// interface or a merge strategy it does not have.
+    /// interface or a merge strategy it does not have, or a bookmark
+    /// precondition it cannot check in the step that moves the bookmark.
     #[error("unsupported: {0}")]
     Unsupported(String),
     /// The remote could not be reached, or did not answer.
@@ -61,6 +64,19 @@ pub enum Error {
     /// Any other failure, with the backend's detail.
     #[error("{0}")]
     Other(String),
+}
+
+impl Precondition {
+    /// Whether the precondition holds over `current`, the commit the
+    /// bookmark points at, or `None` when the repository has no such
+    /// bookmark.
+    #[must_use]
+    pub fn holds(&self, current: Option<&str>) -> bool {
+        match self {
+            Self::Absent => current.is_none(),
+            Self::Matches(commit) => current == Some(commit.as_str()),
+        }
+    }
 }
 
 impl Error {

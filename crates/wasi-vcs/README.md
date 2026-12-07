@@ -62,16 +62,19 @@ SDK's `vcs` module binds, over one `VcsClient` per backend.
   - `Invalid` is `invalid`, for a request that fails the same way if made
     again;
   - `Unsupported` is `unsupported`, for an interface the backend does not
-    serve or a merge strategy it does not have;
+    serve, a merge strategy it does not have, or a bookmark precondition it
+    cannot check in the step that moves the bookmark;
   - `Access` is `unavailable`, for a remote that cannot be reached;
   - `Exists` is the `occupied` outcome of `init`, `add`, and `clone`;
   - `Pending` is a merge's `unmerged` outcome;
   - `Diverged` is a push's `diverged` outcome;
   - each of those three from any other call, `Other`, and any untyped
     failure are `other`.
-- The host answers `unsupported` for what `VcsClient` cannot express yet:
-  - a `log` with no base;
-  - a `set-bookmark` with a precondition.
+- `set-bookmark` hands its precondition to `VcsClient::label`, which checks
+  it and moves the bookmark as one step. A precondition that does not hold
+  is the `conflict` outcome, with the commit the bookmark points at.
+- The host answers `unsupported` for what `VcsClient` cannot express yet: a
+  `log` with no base.
 
 ## Backend
 
