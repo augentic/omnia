@@ -180,7 +180,7 @@ impl Exchange {
     }
 }
 
-/// Stage `bytes` as the release `package` names, in the `local` backend rooted at `root`.
+// Stage `bytes` as the release `package` names, in the `local` backend rooted at `root`.
 pub fn stage(root: &Path, package: &str, bytes: impl AsRef<[u8]>) {
     let (name, version) = package.split_once('@').expect("test packages pin versions");
     let (namespace, name) = name.split_once(':').expect("test packages are namespaced");
@@ -189,9 +189,9 @@ pub fn stage(root: &Path, package: &str, bytes: impl AsRef<[u8]>) {
     std::fs::write(dir.join(format!("{version}.wasm")), bytes).expect("staging package");
 }
 
-/// The `registries` settings that serve the registry `name` from the `local` backend at `root`.
-///
-/// They route no package to it.
+// The `registries` settings that serve the registry `name` from the `local` backend at `root`.
+//
+// They route no package to it.
 pub fn local(name: &str, root: &Path) -> String {
     format!(
         "[registry.\"{name}\"]\ndefault = \"local\"\n\n[registry.\"{name}\".local]\nroot = {:?}\n\n",
