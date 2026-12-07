@@ -63,7 +63,6 @@ impl Connect for HttpDefault {
 
     #[instrument]
     async fn connect_with(options: Self::ConnectOptions) -> Result<Self> {
-        ensure_crypto_provider();
         let clients = Clients::new(Duration::from_secs(options.connect_timeout.get()), None)
             .context("building HTTP client")?;
         Ok(Self {
@@ -75,15 +74,6 @@ impl Connect for HttpDefault {
             },
             ctx: WasiHttpCtx::default(),
         })
-    }
-}
-
-// reqwest is built with `rustls-no-provider` (keeping `aws-lc-sys` out of the
-// tree), so a process-level provider must exist before a client is built; an
-// embedder's own provider wins, and a lost install race still leaves one.
-fn ensure_crypto_provider() {
-    if rustls::crypto::CryptoProvider::get_default().is_none() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
     }
 }
 

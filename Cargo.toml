@@ -44,21 +44,21 @@ anyhow = "1.0.105"
 axum = { version = "0.8.9", default-features = false, features = ["json"] }
 base64ct = { version = "1.8.3", features = ["std"] }
 bon = "3.10.3"
-bytes = "1.12.1"
+bytes = "1.12.2"
 cap-fs-ext = "4.0.3"
 cap-std = "4.0.3"
-clap = { version = "4.6.7", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
-clap_complete = { version = "4.6.11", default-features = false }
+clap = { version = "4.6.10", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
+clap_complete = { version = "4.6.12", default-features = false }
 dashmap = "6.2.1"
 futures = "0.3.34"
-getrandom = "0.4.3"
-http = "1.5.0"
+getrandom = "0.4.4"
+http = "1.6.0"
 http-auth = { version = "0.1.10", default-features = false }
 http-body = "1.1.0"
 http-body-util = "0.1.5"
-hyper = "1.13.0"
+hyper = "1.13.1"
 hyper-util = "0.1.21"
-jiff = { version = "1.0.2", default-features = false, features = ["std"] }
+jiff = { version = "1.1.0", default-features = false, features = ["std"] }
 log = "0.4.35"
 moka = { version = "0.12.16", features = ["sync"] }
 opentelemetry = { version = "0.33.1", default-features = false }
@@ -69,21 +69,21 @@ parking_lot = "0.13.0"
 proc-macro2 = "1.0.107"
 prost = "0.14.6"
 quote = "1.0.47"
-rcgen = "0.14.10"
-reqwest = { version = "0.13.5", default-features = false }
-rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }
+rcgen = "0.14.12"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "system-proxy"] }
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std"] }
 schemars = "1.2.3"
 secrecy = "0.10.3"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
-sha2 = "0.11.1"
+serde_json = "1.0.157"
+sha2 = "0.11.3"
 syn = { version = "3.0.10", features = ["full"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", default-features = false }
 tokio-stream = { version = "0.1.19", features = ["sync"] }
 tokio-tungstenite = "0.30.0"
-toml = { version = "1.2.1", default-features = false, features = ["parse", "serde", "std"] }
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 tonic = { version = "0.14.9", default-features = false }
 tower = "0.5.3"
 tracing = "0.1.44"
@@ -91,18 +91,18 @@ tracing-opentelemetry = { version = "0.34.0", default-features = false }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["env-filter", "fmt"] }
 trybuild = "1"
 wac-graph = "0.12.0"
-wasip3 = { version = "0.10.0", features = ["http-compat"] }
-wasm-metadata = { version = "0.263.0", default-features = false, features = ["oci"] }
-wasm-pkg-client = "0.16.2"
+wasip3 = { version = "0.11.0", features = ["http-compat"] }
+wasm-metadata = { version = "0.264.0", default-features = false, features = ["oci"] }
+wasm-pkg-client = "0.16.3"
 wasmtime = { version = "51.0.1", default-features = false, features = ["anyhow", "component-model-bytes", "parallel-compilation"] }
 wasmtime-wasi = { version = "51.0.1", default-features = false, features = ["p3"] }
 wasmtime-wasi-http = { version = "51.0.1", default-features = false, features = ["p3"] }
-wit-bindgen = { version = "0.63.0", features = ["async-spawn"] }
-wit-bindgen-core = "0.63.0"
-wit-bindgen-rust = "0.63.0"
-wit-component = "0.263.0"
-wit-parser = "0.263.0"
-x509-cert = { version = "0.3.0", default-features = false, features = ["std"] }
+wit-bindgen = { version = "0.64.0", features = ["async-spawn"] }
+wit-bindgen-core = "0.64.0"
+wit-bindgen-rust = "0.64.0"
+wit-component = "0.264.0"
+wit-parser = "0.264.0"
+x509-cert = { version = "0.3.1", default-features = false, features = ["std"] }
 
 # internally referenced crates
 omnia = { path = "crates/omnia", version = "0.39.0" }

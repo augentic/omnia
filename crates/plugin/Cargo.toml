@@ -23,10 +23,7 @@ futures.workspace = true
 http-auth.workspace = true
 omnia-core.workspace = true
 omnia-wasi-types.workspace = true
-# `rustls-no-provider`, as in `omnia-wasi-http`: a fetch from a registry a
-# load names installs `ring` as the process provider before it builds a client.
-reqwest = { workspace = true, features = ["rustls-no-provider", "system-proxy"] }
-rustls.workspace = true
+reqwest.workspace = true
 secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
