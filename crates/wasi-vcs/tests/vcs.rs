@@ -677,24 +677,30 @@ async fn vcs_preconditions() {
     let recorder = run_guest(test_programs::VCS_PRECONDITIONS, vec![project.mount(true)]).await;
 
     // Every move reached the backend with the precondition the guest held,
-    // and the one the backend could not check changed nothing.
+    // and every one the backend could not check changed nothing, leaving
+    // only the unconditional move.
     let root = shown(project.path());
     let labels: Vec<String> =
         recorder.calls().into_iter().filter(|call| call.starts_with("label ")).collect();
-    assert_eq!(
-        labels,
+    let table = |scope: &str| {
         [
-            format!("label {root} guarded/guarded sha:two matches:sha:one"),
-            format!("label {root} guarded/guarded sha:one absent"),
-            format!("label {root} guarded/guarded sha:two absent"),
-            format!("label {root} guarded/guarded sha:one matches:sha:two"),
-            format!("label {root} guarded/guarded sha:two matches:sha:one"),
-            format!("label {root} guarded/guarded sha:one none"),
-            format!("label {root} unchecked/guarded sha:two matches:sha:one"),
+            format!("label {root} {scope}/guarded sha:two matches:sha:one"),
+            format!("label {root} {scope}/guarded sha:one absent"),
+            format!("label {root} {scope}/guarded sha:two absent"),
+            format!("label {root} {scope}/guarded sha:one matches:sha:two"),
+            format!("label {root} {scope}/guarded sha:two matches:sha:one"),
+            format!("label {root} {scope}/guarded sha:one none"),
         ]
-    );
+    };
+    assert_eq!(labels, [table("guarded"), table("unchecked")].concat());
     let bookmarks = recorder.bookmarks.lock().clone();
-    assert_eq!(bookmarks, BTreeMap::from([("guarded/guarded".to_owned(), "sha:one".to_owned())]));
+    assert_eq!(
+        bookmarks,
+        BTreeMap::from([
+            ("guarded/guarded".to_owned(), "sha:one".to_owned()),
+            ("unchecked/guarded".to_owned(), "sha:one".to_owned()),
+        ])
+    );
 }
 
 #[tokio::test]
