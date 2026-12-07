@@ -38,6 +38,7 @@ use omnia_core::{Grants, Host, HostCtx, HostView, Provides, StoreCtx};
 use wasmtime::component::Linker;
 
 use self::generated::omnia::vcs::types::Host as TypesHost;
+pub use self::generated::omnia::vcs::types::{Conflict, Precondition};
 pub use self::generated::omnia::vcs::workspace::{Change, ChangeKind, LogEntry, Rule, Strategy};
 use self::generated::omnia::vcs::{remotes, store, types, workspace, workspaces};
 pub use self::location::Place;
@@ -76,8 +77,10 @@ impl<B: Provides<Self>> Host<B> for WasiVcs {
 /// - `push` calls [`fetched`](Self::fetched) after a push that diverged,
 ///   for the commit its outcome reports.
 /// - A lookup reads [`Error::NotFound`] as finding nothing.
+/// - `set-bookmark` hands its precondition to [`label`](Self::label), and a
+///   [`Conflict`] it returns reaches the guest as the `conflict` outcome.
 /// - What these methods cannot express fails with `unsupported`: a `log`
-///   with no base, and a bookmark precondition.
+///   with no base.
 ///
 /// [`clone_repo`](Self::clone_repo), [`fetch`](Self::fetch), and
 /// [`push`](Self::push) take the [`Grants`] of the store's guest,
@@ -173,8 +176,18 @@ pub trait VcsClient: Debug + Send + Sync + 'static {
     /// included, is [`Error::NotFound`] naming it.
     fn fetch(&self, repo: Place, remote: String, grants: Arc<Grants>) -> FutureResult<()>;
 
-    /// Point the bookmark `name` at `revision` in the repository at `repo`.
-    fn label(&self, repo: Place, name: String, revision: String) -> FutureResult<()>;
+    /// Point the bookmark `name` at `revision` in the repository at `repo`,
+    /// and with `when` only while it holds.
+    ///
+    /// A precondition that does not hold changes nothing and returns a
+    /// [`Conflict`] whose `current` is the commit the bookmark points at, or
+    /// `None` when the repository has no such bookmark. The check and the
+    /// move are one step, so another writer cannot land between them. A
+    /// backend that cannot take them as one step fails a call with `when` as
+    /// [`Error::Unsupported`], and moves nothing.
+    fn label(
+        &self, repo: Place, name: String, revision: String, when: Option<Precondition>,
+    ) -> FutureResult<Result<(), Conflict>>;
 
     /// The commit the bookmark `name` points at in the repository at `repo`,
     /// in the namespace [`label`](Self::label) writes alone.

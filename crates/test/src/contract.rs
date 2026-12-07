@@ -14,6 +14,7 @@ pub mod identity;
 pub mod sql;
 pub mod state;
 pub mod vault;
+pub mod vcs;
 
 use std::fmt::Debug;
 

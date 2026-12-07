@@ -54,12 +54,12 @@ What any provider owes the application beyond the WIT signatures, each with how 
 
 A backend conforms when the rows of every interface it serves pass and it meets the obligations no row covers. A row is an `async fn` in `omnia_test::contract` (behind the `contract` feature) that panics when the backend breaks it. A guest runs the rows over the bindings, against a host and its backend. Omnia runs them through `test-programs` guests over its in-memory defaults.
 
-Rows cover `omnia:keyvalue`, `omnia:blobstore`, `omnia:docstore`, `omnia:sql`, `omnia:vault`, and `omnia:identity`. No rows cover `omnia:config`, `omnia:messaging`, `omnia:model`, `omnia:otel`, `omnia:vcs`, or `omnia:websocket`.
+Rows cover `omnia:keyvalue`, `omnia:blobstore`, `omnia:docstore`, `omnia:sql`, `omnia:vault`, and `omnia:identity`. The rows of `omnia:vcs` cover a bookmark's precondition alone. No rows cover `omnia:config`, `omnia:messaging`, `omnia:model`, `omnia:otel`, or `omnia:websocket`.
 
 No row covers:
 
 - a call past its time limit, which fails with the code `unavailable`;
-- a request a backend does not serve, which fails with the code `unsupported`, beyond blob attributes and preconditions, optional document query features, and token scopes;
+- a request a backend does not serve, which fails with the code `unsupported`, beyond blob attributes and preconditions, bookmark preconditions, optional document query features, and token scopes;
 - every rule of an interface without rows.
 
 ### Enforce the argument rules

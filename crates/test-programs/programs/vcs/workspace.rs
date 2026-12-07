@@ -8,7 +8,7 @@
 //! - A lookup that finds nothing is `none`.
 //! - Pages of one walk a log and a status, and a zero `limit` is
 //!   `invalid`.
-//! - A log with no base and a bookmark precondition are `unsupported`.
+//! - A log with no base is `unsupported`.
 //! - A merge seals a commit, or names the paths it left in conflict or the
 //!   pending ones it would not merge into.
 //! - The handle of a removed workspace fails with `not-found`.
@@ -18,7 +18,7 @@
 
 #![cfg(target_arch = "wasm32")]
 
-use omnia_sdk::vcs::types::{Error, Location, Precondition};
+use omnia_sdk::vcs::types::{Error, Location};
 use omnia_sdk::vcs::workspace::{ChangeKind, LogEntry, Rule, Strategy, Unmerged};
 use omnia_sdk::vcs::{remotes, store, workspaces};
 use wasip3::filesystem::preopens;
@@ -103,12 +103,8 @@ async fn scenario() {
 
     // what this backend cannot serve
     refused(project.log("main".to_owned(), None, None, None).await.err(), "unsupported", "base");
-    let when = Some(Precondition::Absent);
-    refused(
-        project.set_bookmark("main".to_owned(), "sha:main".to_owned(), when).await.err(),
-        "unsupported",
-        "precondition",
-    );
+
+    // a bookmark set with no precondition
     project
         .set_bookmark("emery/rev".to_owned(), "sha:main".to_owned(), None)
         .await

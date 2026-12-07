@@ -665,6 +665,11 @@ path = "programs/vcs/locations.rs"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "vcs_preconditions"
+path = "programs/vcs/preconditions.rs"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "vcs_workspace"
 path = "programs/vcs/workspace.rs"
 crate-type = ["cdylib"]

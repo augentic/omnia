@@ -19,8 +19,8 @@ use futures::FutureExt as _;
 use omnia::{ExitStatus, Grants, GuestEntry, Mount};
 use omnia_test::host::{Backends, Deployment, Run, scratch};
 use omnia_wasi_vcs::{
-    Change, ChangeKind, CloneOptions, Error, FutureResult, LogEntry, Merged, Place, Rule,
-    VcsClient, WasiVcs,
+    Change, ChangeKind, CloneOptions, Conflict, Error, FutureResult, LogEntry, Merged, Place,
+    Precondition, Rule, VcsClient, WasiVcs,
 };
 use parking_lot::Mutex;
 
@@ -93,13 +93,30 @@ const LONG: usize = 1001;
 // - a merge of `conflicting` comes back in conflict, out of path order;
 // - `push` to `moved` diverges;
 // - `descends` from `unrelated` is false, and from a fault's name fails
-//   with that fault.
+//   with that fault;
+// - the bookmarks under `guarded/` are a table, checking each precondition
+//   as `label` moves one, and under `unchecked/` the same table where a
+//   `label` with a precondition is `unsupported`.
 #[derive(Clone, Debug, Default)]
 struct Recorder {
     calls: Arc<Mutex<Vec<String>>>,
     grants: Arc<Mutex<Vec<Grants>>>,
     mounts: Arc<Mutex<Vec<String>>>,
     remotes: Arc<BTreeMap<String, PathBuf>>,
+    bookmarks: Arc<Mutex<BTreeMap<String, String>>>,
+}
+
+// the bookmarks the backend keeps a table of, absent until `label` sets them
+fn tracked(name: &str) -> bool {
+    name.starts_with("guarded/") || name.starts_with("unchecked/")
+}
+
+fn expected(when: Option<&Precondition>) -> String {
+    match when {
+        None => "none".to_owned(),
+        Some(Precondition::Absent) => "absent".to_owned(),
+        Some(Precondition::Matches(commit)) => format!("matches:{commit}"),
+    }
 }
 
 impl Recorder {
@@ -356,14 +373,42 @@ impl VcsClient for Recorder {
         async move { Ok(located?) }.boxed()
     }
 
-    fn label(&self, repo: Place, name: String, revision: String) -> FutureResult<()> {
-        self.record(format!("label {} {name} {revision}", held(&repo)));
-        async { Ok(()) }.boxed()
+    fn label(
+        &self, repo: Place, name: String, revision: String, when: Option<Precondition>,
+    ) -> FutureResult<Result<(), Conflict>> {
+        self.record(format!("label {} {name} {revision} {}", held(&repo), expected(when.as_ref())));
+        let bookmarks = Arc::clone(&self.bookmarks);
+        async move {
+            if !tracked(&name) {
+                return Ok(Ok(()));
+            }
+            if name.starts_with("unchecked/") && when.is_some() {
+                return Err(Error::Unsupported("no atomic check".to_owned()).into());
+            }
+            let mut table = bookmarks.lock();
+            let current = table.get(&name).map(String::as_str);
+            if let Some(when) = &when
+                && !when.holds(current)
+            {
+                return Ok(Err(Conflict {
+                    current: current.map(str::to_owned),
+                }));
+            }
+            table.insert(name, revision);
+            drop(table);
+            Ok(Ok(()))
+        }
+        .boxed()
     }
 
     fn labelled(&self, repo: Place, name: String) -> FutureResult<String> {
         self.record(format!("labelled {} {name}", held(&repo)));
+        let bookmarks = Arc::clone(&self.bookmarks);
         async move {
+            if tracked(&name) {
+                let found = bookmarks.lock().get(&name).cloned();
+                return found.ok_or_else(|| Error::NotFound(name).into());
+            }
             if name == "missing" {
                 return Err(Error::NotFound(name).into());
             }
@@ -571,10 +616,10 @@ async fn vcs_workspace() {
     let recorder = run_guest(test_programs::VCS_WORKSPACE, vec![project.mount(true)]).await;
 
     // The refusals the host makes itself reached no backend call: a zero
-    // `limit`, a log with no base, a precondition, a removed handle, and a
-    // clone of no depth. A merge into pending changes reached only the
-    // `pending` that found them, and a diverged push read back the remote
-    // bookmark it reports.
+    // `limit`, a log with no base, a removed handle, and a clone of no
+    // depth. A merge into pending changes reached only the `pending` that
+    // found them, and a diverged push read back the remote bookmark it
+    // reports.
     let root = shown(project.path());
     let [fresh, existing, plain, unborn, dirty, work, cache, taken, clone] =
         ["fresh", "existing", "plain", "unborn", "dirty", "work", ".cache/work", "taken", "clone"]
@@ -600,7 +645,7 @@ async fn vcs_workspace() {
             format!("pending {dirty}"),
             format!("pending {dirty}"),
             format!("pending {dirty}"),
-            format!("label {root} emery/rev sha:main"),
+            format!("label {root} emery/rev sha:main none"),
             format!("head {work}"),
             format!("commit {work} \"seal it\""),
             format!("pending {work}"),
@@ -622,6 +667,39 @@ async fn vcs_workspace() {
             format!("push {clone} moved emery/rev"),
             format!("fetched {clone} moved emery/rev"),
         ]
+    );
+}
+
+#[tokio::test]
+async fn vcs_preconditions() {
+    let project = scratch();
+
+    let recorder = run_guest(test_programs::VCS_PRECONDITIONS, vec![project.mount(true)]).await;
+
+    // Every move reached the backend with the precondition the guest held,
+    // and every one the backend could not check changed nothing, leaving
+    // only the unconditional move.
+    let root = shown(project.path());
+    let labels: Vec<String> =
+        recorder.calls().into_iter().filter(|call| call.starts_with("label ")).collect();
+    let table = |scope: &str| {
+        [
+            format!("label {root} {scope}/guarded sha:two matches:sha:one"),
+            format!("label {root} {scope}/guarded sha:one absent"),
+            format!("label {root} {scope}/guarded sha:two absent"),
+            format!("label {root} {scope}/guarded sha:one matches:sha:two"),
+            format!("label {root} {scope}/guarded sha:two matches:sha:one"),
+            format!("label {root} {scope}/guarded sha:one none"),
+        ]
+    };
+    assert_eq!(labels, [table("guarded"), table("unchecked")].concat());
+    let bookmarks = recorder.bookmarks.lock().clone();
+    assert_eq!(
+        bookmarks,
+        BTreeMap::from([
+            ("guarded/guarded".to_owned(), "sha:one".to_owned()),
+            ("unchecked/guarded".to_owned(), "sha:one".to_owned()),
+        ])
     );
 }
 

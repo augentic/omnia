@@ -216,14 +216,11 @@ impl<T> HostWorkspaceWithStore<T> for WasiVcs {
         revision: String, when: Option<Precondition>,
     ) -> Result<Result<(), Conflict>, Error> {
         let workspace = WorkspaceHandle::lookup(accessor, &self_)?;
-        if when.is_some() {
-            return Err(Error::Unsupported(
-                "this backend cannot check a precondition before it moves a bookmark".to_owned(),
-            ));
-        }
         workspace.writable()?;
-        workspace.call(accessor, |client, place| client.label(place, name, revision)).await?;
-        Ok(Ok(()))
+        let moved = workspace
+            .call(accessor, |client, place| client.label(place, name, revision, when))
+            .await?;
+        Ok(moved)
     }
 
     fn drop(mut host: Access<'_, T, Self>, rep: Resource<WorkspaceHandle>) -> wasmtime::Result<()> {
