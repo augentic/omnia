@@ -22,11 +22,11 @@ architecture. There are many ways to help besides contributing code:
 
 ## Pull request procedure
 
-Pull requests should be targeted at the `main` branch. Before creating a pull request, go through this checklist:
+Target `main` for normal changes or the existing `release-*` line for a requested backport.
 
-1. Create a feature branch off of `main`.
-2. [Rebase](https://git-scm.com/book/en/Git-Branching-Rebasing) your local changes against `main`.
-3. Run `make ci` and confirm that it passes: exactly the CI jobs, in order.
+1. Put the change on a feature branch.
+2. Base it on the current target. [Rebase](https://git-scm.com/book/en/Git-Branching-Rebasing) unpublished work on the same line; for a backport, cherry-pick just the fix onto a branch from the release line.
+3. Run `make ci` before requesting review. Open the PR ready for review and report the checks that passed. GitHub Actions also runs CI on push.
 4. Accept the Developer's Certificate of Origin on all commits (see above).
 5. Link the issue the pull request resolves in its description: `Closes #<n>`, or `Part of #<n>` when it is one of several. GitHub closes the issue when the pull request that says `Closes` merges. When the issue has a milestone, a maintainer gives the pull request the same one.
 

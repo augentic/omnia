@@ -80,7 +80,6 @@ impl<'a> Named<'a> {
                     "reading the root certificates of registry `{registry}`: {error}"
                 ))
             })?;
-        ensure_crypto_provider();
         // no client timeout: the runtime's package timeout bounds the whole fetch
         let client = reqwest::Client::builder()
             .redirect(held_redirects(grants.clone()))
@@ -423,14 +422,6 @@ fn refused(error: ReadError, url: &Url, max_bytes: usize, context: &str) -> Erro
 
 fn parse(url: &str) -> Result<Url, Error> {
     Url::parse(url).map_err(|error| Error::unavailable(format!("`{url}` is not a URL: {error}")))
-}
-
-// reqwest is built with `rustls-no-provider`, so a process provider must be
-// installed before a client is built. One the embedder installed wins.
-fn ensure_crypto_provider() {
-    if rustls::crypto::CryptoProvider::get_default().is_none() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    }
 }
 
 // reqwest's default policy past the host check, so its ten-hop limit holds

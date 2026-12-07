@@ -29,6 +29,8 @@ Terminology (**runtime core**, **host-side**, **host-injected tools**, etc.) is 
 ### Verifying a change
 
 - Run the suite of the crate you changed (`cargo nextest run -p <crate> --all-features`), `cargo clippy` (natively, and `--target wasm32-wasip3` for guest-side code), and `cargo +nightly fmt --all --check`. `mise run test` is the full run; leave it to CI.
+- Local managed Delta checkouts share `.env` and `target/` on the same machine. Treat `.env` as shared configuration and do not clean or sweep the shared target.
+  `omnia-test` loads guests by path from `target/wasm32-fixtures`; another checkout can replace a guest after Cargo releases its build lock. For fixture tests in a linked checkout, use a private target outside that link, e.g. `CARGO_TARGET_DIR="$PWD/.cargo/target" cargo nextest run -p omnia-wasi-model --all-features` from the repository root.
 - **Never build or run examples to check a change.** Not `cargo build --example`, not `cargo build -p examples`, not `--examples --target wasm32-wasip3`, not `cargo run --example`. Examples are demos for humans: nothing asserts what they do, so an example that builds or runs confirms neither a behaviour nor a trait bound, and a guest build takes minutes. An agent builds or runs an example only when the user explicitly asks for that.
 - Every question of the form "does this work from a real guest?" — a `wasi-*` host, `omnia-sdk`, `guest-macros`, a guest-side library, including compile-time properties such as an instrumented `async fn` satisfying axum's `Send` `Handler` bound — is answered by a `test-programs` guest:
   1. Write `crates/test-programs/programs/<capability>/<scenario>.rs`: `#![cfg(target_arch = "wasm32")]`, entered through `omnia_sdk::command::export!(scenario)`, asserting what the guest observes and panicking (trapping) on failure. On `wasm32` the crate already depends on what a guest needs (`axum`, `futures`, `omnia-sdk`, `tracing`, `wit-bindgen`, ...).
@@ -123,7 +125,7 @@ Tests drive the public boundary: a behaviour is asserted through what a user of 
 All from the repository root through `make` ([`Makefile`](Makefile) → mise). The tasks are the shared `mise/rust.toml` of [`augentic/toolkit`](https://github.com/augentic/toolkit), pinned in [`mise.toml`](mise.toml) to the tag every `uses:` under `.github/workflows/` names; bump both together in one pull request.
 
 ```bash
-make ci # exactly the CI jobs: fmt-check + lint + test + test-docs + docs + vet + deny  — run before handing over
+make ci # exactly the CI jobs: fmt-check + lint + test + test-docs + docs + vet + deny — run before requesting review
 make check # local advisories: audit + fmt (rewrites) + lint + outdated + deps
 make test # cargo nextest run --locked --workspace --all-features, under -Dwarnings
 make lint # lint-host (cargo clippy --workspace --all-targets --all-features, then cargo hack --each-feature), then lint-wasm (the same over every lib, bin and example of the WASM32_PACKAGES members for wasm32-wasip3 — never tests)
