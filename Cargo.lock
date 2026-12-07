@@ -1068,7 +1068,7 @@ dependencies = [
 
 [[package]]
 name = "examples"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2250,7 +2250,7 @@ dependencies = [
 
 [[package]]
 name = "omnia"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2270,7 +2270,7 @@ dependencies = [
 
 [[package]]
 name = "omnia-compile"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "wasmtime",
@@ -2278,7 +2278,7 @@ dependencies = [
 
 [[package]]
 name = "omnia-core"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "cap-fs-ext",
@@ -2307,7 +2307,7 @@ dependencies = [
 
 [[package]]
 name = "omnia-guest-macros"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2316,7 +2316,7 @@ dependencies = [
 
 [[package]]
 name = "omnia-host-macros"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2326,7 +2326,7 @@ dependencies = [
 
 [[package]]
 name = "omnia-plugin"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2355,7 +2355,7 @@ dependencies = [
 
 [[package]]
 name = "omnia-sdk"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2385,7 +2385,7 @@ dependencies = [
 
 [[package]]
 name = "omnia-test"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2420,7 +2420,7 @@ dependencies = [
 
 [[package]]
 name = "omnia-wasi-blobstore"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2438,7 +2438,7 @@ dependencies = [
 
 [[package]]
 name = "omnia-wasi-config"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "futures",
@@ -2456,7 +2456,7 @@ dependencies = [
 
 [[package]]
 name = "omnia-wasi-docstore"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "futures",
@@ -2473,7 +2473,7 @@ dependencies = [
 
 [[package]]
 name = "omnia-wasi-http"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "base64ct",
@@ -2504,7 +2504,7 @@ dependencies = [
 
 [[package]]
 name = "omnia-wasi-identity"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "futures",
@@ -2522,7 +2522,7 @@ dependencies = [
 
 [[package]]
 name = "omnia-wasi-keyvalue"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "futures",
@@ -2540,7 +2540,7 @@ dependencies = [
 
 [[package]]
 name = "omnia-wasi-messaging"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "futures",
@@ -2559,7 +2559,7 @@ dependencies = [
 
 [[package]]
 name = "omnia-wasi-model"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "cap-std",
@@ -2579,7 +2579,7 @@ dependencies = [
 
 [[package]]
 name = "omnia-wasi-otel"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "futures",
@@ -2603,7 +2603,7 @@ dependencies = [
 
 [[package]]
 name = "omnia-wasi-sql"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "futures",
@@ -2622,7 +2622,7 @@ dependencies = [
 
 [[package]]
 name = "omnia-wasi-types"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "omnia-core",
@@ -2631,7 +2631,7 @@ dependencies = [
 
 [[package]]
 name = "omnia-wasi-vault"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "futures",
@@ -2648,7 +2648,7 @@ dependencies = [
 
 [[package]]
 name = "omnia-wasi-vcs"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "cap-std",
@@ -2667,7 +2667,7 @@ dependencies = [
 
 [[package]]
 name = "omnia-wasi-websocket"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "dashmap",
@@ -4030,7 +4030,7 @@ dependencies = [
 
 [[package]]
 name = "test-programs"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "axum",
  "bytes",
@@ -5722,7 +5722,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "clap",
