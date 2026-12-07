@@ -43,8 +43,10 @@ Never publish to Delta's filesystem remote `local`.
 3. Follow the repository's contribution and governance instructions. Check for
    prior issue discussion and link the issue when required. Apply its test,
    release, versioning, and documentation rules.
-4. Create or switch to a dedicated feature branch before staging or committing
-   if the work is on the default branch. Stage only authorized changes and
+4. If `HEAD` is on the target branch, the default branch, or any branch you may
+   not push, such as a protected or `release-*` branch, create and switch to a
+   dedicated feature branch before staging or committing, so that branch never
+   advances locally. Stage only authorized changes and
    inspect the complete staged diff. Where DCO sign-off is required, confirm
    the contributor's real-name identity and acceptance before adding it. Commit
    non-interactively with a concise subject and all required sign-offs.
@@ -93,17 +95,27 @@ in the thread or a linked run, outside the candidate tree.
    branch. Push only the scoped feature branch to the verified GitHub remote.
    Reuse its existing open PR or create one non-interactively with a title,
    summary, applicable issue link, and checks run. Update existing PR text
-   without overwriting maintainer edits. Never force-push without specific
-   permission and confirmation no collaborator's work would be lost.
-2. Record the pushed commit SHA and wait for checks to register. Verify the PR
-   still points to that SHA. Derive the required checks and their expected
-   sources from the live repository rules and CI configuration; do not assume
-   names or reusable workflows copied from another project. Confirm each
-   required check passed on the pushed SHA and came from its expected source.
-   Pending, skipped, neutral, failing, missing, or unverifiable results are
-   not passes. Scheduled audits and deployment workflows are not PR checks
-   unless the repository requires them. If the head changes, verify the new
-   candidate and rerun any invalidated evidence.
+   without overwriting maintainer edits. After a rebase, update a feature
+   branch with `git push --force-with-lease=<branch>:<last pushed SHA>` only
+   when it was created for this named work and every commit on the remote
+   branch is either in the outgoing range or one this work replaced. The
+   `/merge` request authorizes that update. Otherwise, including when the
+   remote branch carries another collaborator's commits, stop and ask before
+   any force-push.
+2. Record the pushed commit SHA. Verify the PR still points to that SHA.
+   Derive the checks to wait for and their expected sources from the live
+   repository rules and the workflows that run for pull requests or pushes to
+   the branch; do not assume names or reusable workflows copied from another
+   project. A ruleset that requires no status checks does not make the
+   workflow checks optional. Wait until every one reaches a final state on the
+   pushed SHA, for example with `gh pr checks <number> --watch`. Bound the wait
+   by the longest `timeout-minutes` in those workflows plus queue time, or 60
+   minutes where none is set, and report a check still queued or pending after
+   that as a blocker. Confirm each check passed on the pushed SHA and came from
+   its expected source. Skipped, neutral, failing, missing, or unverifiable
+   results are not passes. Scheduled audits and deployment workflows are not
+   PR checks unless the repository requires them. If the head changes, verify
+   the new candidate and rerun any invalidated evidence.
 3. Require the maintainer approval and any other reviews, signatures, and
    status checks the repository's contribution policy and active rules require.
    Report missing approval or any other blocker. Do not dismiss reviews or
