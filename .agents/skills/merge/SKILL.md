@@ -53,11 +53,10 @@ and `.github/workflows/publish.yaml`).
    use a conventional commit title, real-name DCO sign-off and cryptographic
    signature (`GIT_EDITOR=true git commit -s -S -m "fix: …"`). Check these on
    every commit in `origin/$base..HEAD`. Do not bypass signing.
-4. Run `make ci` on the proposed change and any applicable WIT or docs checks.
-   If verification fails or cannot run, stop and report the blocker and which
-   checks ran. Inspect `git log --oneline "origin/$base..HEAD"` and
-   `git diff "origin/$base...HEAD"` before pushing: only the named change belongs
-   in the PR, especially for a backport.
+4. Inspect `git log --oneline "origin/$base..HEAD"` and `git diff "origin/$base...HEAD"`
+   before pushing. Only the named change belongs in the PR, especially for a
+   backport. GitHub Actions runs CI on the push; do not run the CI suite locally
+   as part of submitting a draft.
 
 ## Push, open the draft, and stop
 
@@ -77,7 +76,7 @@ and `.github/workflows/publish.yaml`).
    git push --set-upstream origin "HEAD:refs/heads/$branch"
    ```
 
-3. Give the PR a concise summary and the checks run. Link the issue with
+3. Summarize the change and note any checks already run. Link the issue with
    `Closes #<n>` or `Part of #<n>` when applicable. For a backport, identify
    the release line and source PR or commit. Open the draft explicitly, or
    update the matching draft rather than creating another:
@@ -90,5 +89,5 @@ and `.github/workflows/publish.yaml`).
 4. Read back `gh pr view <number> --repo augentic/omnia --json
    url,state,isDraft,baseRefName,headRefName,headRefOid`. Confirm it is open and
    draft, with the intended base, topic branch and local `HEAD` SHA. Return the
-   URL, `head → base` and local checks. Do not wait for remote CI, mark the PR
+   URL and `head → base`. Do not wait for remote CI, mark the PR
    ready, enable auto-merge or merge it.
