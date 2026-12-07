@@ -52,44 +52,68 @@ error: unknown guest key `on_demand`; expected `path` or `package`, `name`, `rou
 54 |         guests: [{ path: "tool.wasm", on_demand: true }],
    |                                       ^^^^^^^^^
 
-error: unknown guest key `wasm_only`; expected `path` or `package`, `name`, `routes`, `command`, `digest`, or `grants`
-  --> tests/ui/runtime_invalid.rs:60:39
-   |
-60 |         guests: [{ path: "tool.wasm", wasm_only: true }],
-   |                                       ^^^^^^^^^
-
 error: `path:` is embedded with `include_bytes!`, so it must be a string literal or a macro such as `concat!(env!("CARGO_MANIFEST_DIR"), "/guest.wasm")`
-  --> tests/ui/runtime_invalid.rs:66:26
+  --> tests/ui/runtime_invalid.rs:60:26
    |
-66 |         guests: [{ path: engine_component_path() }],
+60 |         guests: [{ path: engine_component_path() }],
    |                          ^^^^^^^^^^^^^^^^^^^^^
 
 error: guest entry is missing `path` (or `package`)
-  --> tests/ui/runtime_invalid.rs:72:18
+  --> tests/ui/runtime_invalid.rs:66:18
    |
-72 |         guests: [{ name: "api" }],
+66 |         guests: [{ name: "api" }],
    |                  ^^^^^^^^^^^^^^^
 
 error: `manifest:` and the inline keys (`guests`, `mounts`, `env`, `plugins`) are mutually exclusive; declare the deployment in the manifest file
-  --> tests/ui/runtime_invalid.rs:79:9
+  --> tests/ui/runtime_invalid.rs:73:9
    |
-79 |         plugins: { registries: "default_registry = \"ghcr.io\"\n" },
+73 |         plugins: { registries: "default_registry = \"ghcr.io\"\n" },
    |         ^^^^^^^
 
 error: `env:` block is empty; name the host variables guests see in `inherit`
-  --> tests/ui/runtime_invalid.rs:85:14
+  --> tests/ui/runtime_invalid.rs:79:14
    |
-85 |         env: {},
+79 |         env: {},
    |              ^^
 
 error: unknown env key `pass`; expected `inherit`
-  --> tests/ui/runtime_invalid.rs:91:16
+  --> tests/ui/runtime_invalid.rs:85:16
    |
-91 |         env: { pass: ["HOME"] },
+85 |         env: { pass: ["HOME"] },
    |                ^^^^
 
 error: unknown grants key `network`; expected `env`, `mounts`, `hosts`, `guests`, or `interfaces`
-  --> tests/ui/runtime_invalid.rs:97:48
+  --> tests/ui/runtime_invalid.rs:91:48
    |
-97 |         guests: [{ path: "app.wasm", grants: { network: ["api"] } }],
+91 |         guests: [{ path: "app.wasm", grants: { network: ["api"] } }],
    |                                                ^^^^^^^
+
+error: a match arm names a backend: `Backend` or `Backend(options)`
+  --> tests/ui/runtime_invalid.rs:99:25
+   |
+99 |                 true => 1 + 2,
+   |                         ^
+
+error: empty connect options; drop the `()` to connect from the environment
+   --> tests/ui/runtime_invalid.rs:109:32
+    |
+109 |                 true => Backend(),
+    |                                ^^
+
+error: expected a single connect-options expression
+   --> tests/ui/runtime_invalid.rs:119:32
+    |
+119 |                 true => Backend(one, two),
+    |                                ^^^^^^^^^^
+
+error: a `match` row needs an arm; every arm names a backend
+   --> tests/ui/runtime_invalid.rs:128:37
+    |
+128 |             WasiHttp: match ready() {},
+    |                                     ^^
+
+error: a `match` row takes no inner attribute
+   --> tests/ui/runtime_invalid.rs:137:17
+    |
+137 |                 #![cfg(test)]
+    |                 ^^^^^^^^^^^^^

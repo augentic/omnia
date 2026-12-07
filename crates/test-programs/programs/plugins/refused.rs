@@ -2,20 +2,15 @@
 //! load must answer, a needle the detail must carry, and optionally the digest
 //! the source is pinned to — one program for the whole failure matrix. Rows
 //! are split on a lone `--` and loaded in order by one requester. Bound
-//! directly to `omnia:plugins`, so the case is checked as the host sent it
-//! and a malformed digest reaches the host as written. A conflict is the
-//! case `conflict`, whose detail reads `found=<digest> current=<digest|none>`.
+//! through the SDK's raw `omnia:plugins` bindings, so the case is checked as
+//! the host sent it and a malformed digest reaches the host as written. A
+//! conflict is the case `conflict`, whose detail reads
+//! `found=<digest> current=<digest|none>`.
 
 #![cfg(target_arch = "wasm32")]
 
-wit_bindgen::generate!({
-    world: "requester",
-    path: "wit",
-    generate_all,
-});
-
-use omnia::plugins::loader;
-use omnia::plugins::types::{Error, File, Release, Source};
+use omnia_sdk::plugins::types::Error;
+use omnia_sdk::plugins::{File, Release, Source, loader};
 
 omnia_sdk::command::export!(scenario);
 

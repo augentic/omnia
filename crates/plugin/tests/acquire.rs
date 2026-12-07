@@ -8,7 +8,7 @@
 
 mod support;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use hyper::{Response, StatusCode};
@@ -18,11 +18,11 @@ use omnia_plugin::{FsStore, NoStore, PackageStore, Reference, RegistryClient};
 use serde_json::json;
 use tempfile::TempDir;
 use tokio::task::JoinSet;
-use wasm_pkg_client::{Config, Registry};
+use wasm_pkg_client::Config;
 
 use self::support::{
-    ADDRESS, Exchange, Loopback, METADATA, NAME, Reply, framed, manifest, not_found, redirect,
-    reply,
+    ADDRESS, Exchange, Loopback, METADATA, NAME, Reply, framed, local, manifest, not_found,
+    redirect, reply, stage,
 };
 
 const PACKAGE: &str = "test:adapter@1.0.0";
@@ -32,44 +32,22 @@ const DEFAULT_REGISTRY: &str = "registry.test";
 // A closed local port: connection refused immediately, no network reached.
 const UNROUTABLE_REGISTRY: &str = "127.0.0.1:1";
 
-#[derive(serde::Serialize)]
-struct LocalBackendConfig {
-    root: PathBuf,
-}
-
-fn stage(root: &Path, package: &str, bytes: &[u8]) {
-    let (name, version) = package.split_once('@').expect("test packages pin versions");
-    let (namespace, name) = name.split_once(':').expect("test packages are namespaced");
-    let dir = root.join(namespace).join(name);
-    std::fs::create_dir_all(&dir).expect("creating package directory");
-    std::fs::write(dir.join(format!("{version}.wasm")), bytes).expect("staging package");
-}
-
-fn add_local_registry(config: &mut Config, name: &str, root: &Path) {
-    let registry: Registry = name.parse().expect("test registry name parses");
-    let backend = config.get_or_insert_registry_config_mut(&registry);
-    backend.set_default_backend(Some("local".into()));
-    backend
-        .set_backend_config(
-            "local",
-            LocalBackendConfig {
-                root: root.to_path_buf(),
-            },
-        )
-        .expect("local backend config serializes");
-}
-
 fn defaulting_to(name: &str) -> Config {
     let mut config = Config::empty();
     config.set_default_registry(Some(name.parse().expect("test registry name parses")));
     config
 }
 
+fn configured(settings: &str) -> Config {
+    Config::from_toml(settings).expect("test registry settings parse")
+}
+
 // routes every package to a local backend at `root`
 fn routed_to(root: &Path) -> Config {
-    let mut config = defaulting_to(DEFAULT_REGISTRY);
-    add_local_registry(&mut config, DEFAULT_REGISTRY, root);
-    config
+    configured(&format!(
+        "default_registry = \"{DEFAULT_REGISTRY}\"\n\n{}",
+        local(DEFAULT_REGISTRY, root)
+    ))
 }
 
 // storeless, defaulting to a local backend at `root`
@@ -94,16 +72,6 @@ fn precompiled(scratch: &Path) -> Vec<u8> {
     let bytes = std::fs::read(target).expect("reading the compiled echoer");
     assert!(Engine::detect_precompiled(&bytes).is_some(), "what it wrote is pre-compiled");
     bytes
-}
-
-#[tokio::test]
-async fn registry_fetch() {
-    let registry = TempDir::new().expect("registry dir");
-    stage(registry.path(), PACKAGE, b"component bytes");
-    let acquirer = registry_acquirer(registry.path());
-
-    let bytes = acquirer.acquire(PACKAGE, None, &Grants::all()).await.expect("acquires");
-    assert_eq!(bytes, b"component bytes");
 }
 
 // A fetched release is written to the store once it has hashed, so the next
@@ -174,8 +142,7 @@ async fn unrouted_package() {
     let registry = TempDir::new().expect("registry dir");
     let store = TempDir::new().expect("store dir");
     stage(registry.path(), PACKAGE, b"component bytes");
-    let mut config = Config::empty();
-    add_local_registry(&mut config, DEFAULT_REGISTRY, registry.path());
+    let config = configured(&local(DEFAULT_REGISTRY, registry.path()));
     let acquirer = RegistryClient::new(config, FsStore::open(store.path()));
 
     let error = acquirer
@@ -207,7 +174,7 @@ async fn unrouted_package() {
 async fn precompiled_release() {
     let registry = TempDir::new().expect("registry dir");
     let store = TempDir::new().expect("store dir");
-    stage(registry.path(), PACKAGE, &precompiled(registry.path()));
+    stage(registry.path(), PACKAGE, precompiled(registry.path()));
     let acquirer = RegistryClient::new(routed_to(registry.path()), FsStore::open(store.path()));
 
     let error =
@@ -312,15 +279,14 @@ async fn config_routing() {
     let pinned_root = TempDir::new().expect("pinned registry dir");
     stage(pinned_root.path(), "acme:pinned@1.0.0", b"pinned registry bytes");
 
-    let mut config = Config::from_toml(&format!(
+    let config = configured(&format!(
         "default_registry = \"{DEFAULT_REGISTRY}\"\n\n\
          [namespace_registries]\nacme = \"acme.test\"\n\n\
-         [package_registry_overrides]\n\"acme:pinned\" = \"pinned.test\"\n",
-    ))
-    .expect("routing config parses");
-    add_local_registry(&mut config, DEFAULT_REGISTRY, default_root.path());
-    add_local_registry(&mut config, "acme.test", acme_root.path());
-    add_local_registry(&mut config, "pinned.test", pinned_root.path());
+         [package_registry_overrides]\n\"acme:pinned\" = \"pinned.test\"\n\n{}{}{}",
+        local(DEFAULT_REGISTRY, default_root.path()),
+        local("acme.test", acme_root.path()),
+        local("pinned.test", pinned_root.path()),
+    ));
     let acquirer = RegistryClient::new(config, NoStore);
 
     let unmapped = acquirer.acquire(PACKAGE, None, &Grants::all()).await.expect("default acquires");
@@ -350,16 +316,21 @@ async fn named_endpoint() {
     stage(named_root.path(), "other:tool@1.0.0", b"named tool bytes");
     let store = TempDir::new().expect("store dir");
 
-    let mut unrouted = Config::from_toml("[namespace_registries]\nacme = \"acme.test\"\n")
-        .expect("routing config parses");
-    add_local_registry(&mut unrouted, "acme.test", acme_root.path());
-    add_local_registry(&mut unrouted, "named.test", named_root.path());
+    let unrouted = configured(&format!(
+        "[namespace_registries]\nacme = \"acme.test\"\n\n{}{}",
+        local("acme.test", acme_root.path()),
+        local("named.test", named_root.path()),
+    ));
     let acquirer = RegistryClient::new(unrouted, FsStore::open(store.path()));
     let bytes = acquirer
         .acquire(PACKAGE, Some("named.test"), &Grants::all())
         .await
         .expect("named acquires");
     assert_eq!(bytes, b"named registry bytes", "an unrouted namespace takes the named registry");
+    assert!(
+        !store.path().join(STORED).exists(),
+        "a release from the registry a load names is not stored"
+    );
     let unnamed = acquirer
         .acquire(PACKAGE, None, &Grants::all())
         .await
@@ -393,9 +364,11 @@ async fn named_endpoint() {
         "refusal: {malformed:?}"
     );
 
-    let mut defaulted = defaulting_to(DEFAULT_REGISTRY);
-    add_local_registry(&mut defaulted, DEFAULT_REGISTRY, default_root.path());
-    add_local_registry(&mut defaulted, "named.test", named_root.path());
+    let defaulted = configured(&format!(
+        "default_registry = \"{DEFAULT_REGISTRY}\"\n\n{}{}",
+        local(DEFAULT_REGISTRY, default_root.path()),
+        local("named.test", named_root.path()),
+    ));
     let acquirer = RegistryClient::new(defaulted, NoStore);
     let error = acquirer
         .acquire(PACKAGE, Some("named.test"), &Grants::all())

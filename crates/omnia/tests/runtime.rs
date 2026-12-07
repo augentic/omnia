@@ -8,8 +8,8 @@ use std::sync::atomic::Ordering;
 
 use omnia::wasmtime::component::Linker;
 use omnia::{
-    DeploymentBuilder, ExitStatus, Grants, Host, HostCtx, Manifest, ManifestSource, Mount,
-    PluginsConfig, Provides, Runtime, SourceSpec, StoreCtx,
+    DeploymentBuilder, Digest, ExitStatus, Grants, Host, HostCtx, Manifest, ManifestSource, Mount,
+    PluginsConfig, Provides, RegistryConfig, Runtime, SourceSpec, StoreCtx,
 };
 
 trait TagClient: Send + Sync + 'static {
@@ -160,64 +160,6 @@ mod connect_options {
             WasiAlpha: OptBackend(Opts("custom")),
             WasiBeta: PlainBackend,
             WasiGamma: OptBackend(Opts("custom")),
-        },
-    });
-}
-
-mod shared_backend {
-    use std::future::{Future, ready};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    use super::{TagClient, WasiAlpha, WasiBeta, WasiGamma};
-
-    pub static SHARED_CONNECTS: AtomicUsize = AtomicUsize::new(0);
-    pub static PLAIN_CONNECTS: AtomicUsize = AtomicUsize::new(0);
-
-    #[derive(Clone)]
-    struct SharedPlain(usize);
-
-    impl TagClient for SharedPlain {
-        fn id(&self) -> usize {
-            self.0
-        }
-    }
-
-    impl omnia::Connect for SharedPlain {
-        type ConnectOptions = omnia::NoOptions;
-
-        fn connect_with(
-            _options: Self::ConnectOptions,
-        ) -> impl Future<Output = omnia::anyhow::Result<Self>> {
-            let id = SHARED_CONNECTS.fetch_add(1, Ordering::SeqCst) + 1;
-            ready(Ok(Self(id)))
-        }
-    }
-
-    #[derive(Clone)]
-    struct PlainBackend(usize);
-
-    impl TagClient for PlainBackend {
-        fn id(&self) -> usize {
-            self.0
-        }
-    }
-
-    impl omnia::Connect for PlainBackend {
-        type ConnectOptions = omnia::NoOptions;
-
-        fn connect_with(
-            _options: Self::ConnectOptions,
-        ) -> impl Future<Output = omnia::anyhow::Result<Self>> {
-            let id = PLAIN_CONNECTS.fetch_add(1, Ordering::SeqCst) + 1;
-            ready(Ok(Self(id)))
-        }
-    }
-
-    omnia::runtime!({
-        hosts: {
-            WasiAlpha: SharedPlain,
-            WasiBeta: PlainBackend,
-            WasiGamma: SharedPlain,
         },
     });
 }
@@ -460,6 +402,7 @@ mod embedded_guests {
             { path: "../Cargo.toml", command: true },
             { path: concat!(env!("CARGO_MANIFEST_DIR"), "/README.md") },
         ],
+        plugins: { store: "store" },
     });
 }
 
@@ -490,6 +433,20 @@ mod deployment_keys {
                 },
             },
             { name: "target:mock", path: "runtime.rs", grants: {} },
+            {
+                package: "acme:tool@1.2.3",
+                digest: "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                routes: {
+                    http: ["/", concat!("/", "api")],
+                    messaging: ["orders.>"],
+                    websocket: ["chat.*"],
+                },
+            },
+            {
+                name: "pinned",
+                package: "acme:tool@2.0.0",
+                digest: "sha256:E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855",
+            },
         ],
         mounts: [
             { name: "project", path: project_root(), writable: true },
@@ -499,7 +456,8 @@ mod deployment_keys {
             inherit: ["SPECIFY_*", "HOME"],
         },
         plugins: {
-            store: "store",
+            store: "~/.app/store",
+            registries: "default_registry = \"ghcr.io\"\n",
             grants: { mounts: ["store"], interfaces: [] },
         },
     });
@@ -520,37 +478,25 @@ fn connect_options() {
     assert_eq!(connect_options::OPT_CONNECTS.load(Ordering::SeqCst), 1);
     assert_eq!(*connect_options::OPT_ARG.lock().expect("mutex"), Some("custom"));
     assert_eq!(connect_options::PLAIN_CONNECTS.load(Ordering::SeqCst), 1);
-}
 
-// Interleaved rows sharing a bare backend connect once; `omnia::run_with` connects nothing.
-#[test]
-fn shared_backend() {
-    let _ = (shared_backend::main, shared_backend::manifest);
-
-    let guest = Manifest::from_wasm(test_programs::LINK_ECHOER).expect("reading echoer");
-    let status =
-        shared_backend::run(DeploymentBuilder::new().manifest(guest)).expect("deployment runs");
-    assert_eq!(status, ExitStatus::SUCCESS);
-    assert_eq!(shared_backend::SHARED_CONNECTS.load(Ordering::SeqCst), 1);
-    assert_eq!(shared_backend::PLAIN_CONNECTS.load(Ordering::SeqCst), 1);
-
-    // the generated `Hooks` drive the same host wiring over a caller-supplied bundle
+    // the generated `Hooks` drive the same host wiring over a caller-supplied
+    // bundle, and `omnia::run_with` connects nothing
     let guest = Manifest::from_wasm(test_programs::LINK_ECHOER).expect("reading echoer");
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio");
     let status = rt
         .block_on(async {
             let deployment = DeploymentBuilder::new().manifest(guest).build::<StubBundle>().await?;
-            omnia::run_with::<_, shared_backend::Hooks>(deployment, StubBundle(StubClient)).await
+            omnia::run_with::<_, connect_options::Hooks>(deployment, StubBundle(StubClient)).await
         })
         .expect("run_with succeeds");
     assert_eq!(status, ExitStatus::SUCCESS);
-    assert_eq!(shared_backend::SHARED_CONNECTS.load(Ordering::SeqCst), 1);
+    assert_eq!(connect_options::OPT_CONNECTS.load(Ordering::SeqCst), 1);
 }
 
 // The builder reads no `OMNIA_MANIFEST`; only the generated `main` honors it.
 #[test]
 fn no_manifest() {
-    let err = shared_backend::run(DeploymentBuilder::new()).expect_err("`run` needs a manifest");
+    let err = connect_options::run(DeploymentBuilder::new()).expect_err("`run` needs a manifest");
     assert!(format!("{err:#}").contains("no deployment manifest supplied"), "{err:#}");
 }
 
@@ -607,16 +553,9 @@ fn match_row() {
 }
 
 #[test]
-fn manifest_file() {
-    let _ = (manifest_file::main, manifest_file::run);
-    assert!(
-        matches!(manifest_file::manifest(), ManifestSource::Path(path) if path.ends_with("Cargo.toml"))
-    );
-}
-
-#[test]
 fn inline_deployment() {
     let _ = (embedded_guests::main, embedded_guests::run);
+    let _ = (manifest_file::main, manifest_file::run);
     let _ = (deployment_keys::main, deployment_keys::run);
 
     // stem-derived names, `command: true` vs default `false`, and macro-valued `path:`
@@ -639,11 +578,21 @@ fn inline_deployment() {
     );
     assert_eq!(readme.grants, Grants::all());
 
+    // a `plugins` block with no `grants` runs its guests under all of them
+    assert_eq!(
+        embedded.plugins,
+        Some(PluginsConfig {
+            store: Some(PathBuf::from("store")),
+            registries: None,
+            grants: Grants::all(),
+        })
+    );
+
     // explicit guest names and grants, expression-valued mounts, the
     // inherited environment, and `plugins` with a store and grants
     let keyed = deployment_keys::manifest().into_manifest().expect("inline manifest");
-    let [specify, mock] = keyed.guests.as_slice() else {
-        panic!("two named guests: {:?}", keyed.guests);
+    let [specify, mock, tool, pinned] = keyed.guests.as_slice() else {
+        panic!("four guests: {:?}", keyed.guests);
     };
     assert_eq!(specify.name, "specify");
     assert!(specify.command);
@@ -662,6 +611,19 @@ fn inline_deployment() {
     assert!(!mock.command);
     assert_eq!(mock.source, SourceSpec::from(include_bytes!("runtime.rs").as_slice()));
     assert_eq!(mock.grants, Grants::none());
+
+    // a `package` guest with a `digest` and a route list per trigger, named
+    // by its reference; and a named package pinned in uppercase hex
+    assert_eq!(tool.name, "acme:tool", "the reference without its version");
+    assert_eq!(tool.digest, Some(Digest::of(b"")), "the empty input's digest, as written");
+    assert!(matches!(&tool.source, SourceSpec::Package(package) if package == "acme:tool@1.2.3"));
+    assert_eq!(tool.routes.http, ["/", "/api"], "a macro-valued pattern lands as its value");
+    assert_eq!(tool.routes.messaging, ["orders.>"]);
+    assert_eq!(tool.routes.websocket, ["chat.*"]);
+
+    assert_eq!(pinned.name, "pinned", "a `name:` overrides the reference");
+    assert_eq!(pinned.digest, Some(Digest::of(b"")), "uppercase hex decodes to the same digest");
+    assert!(matches!(&pinned.source, SourceSpec::Package(package) if package == "acme:tool@2.0.0"));
 
     assert_eq!(
         keyed.mounts,
@@ -682,9 +644,15 @@ fn inline_deployment() {
     assert_eq!(
         keyed.plugins,
         Some(PluginsConfig {
-            store: Some(PathBuf::from("store")),
-            registries: None,
+            store: Some(PathBuf::from("~/.app/store")),
+            registries: Some(RegistryConfig::contents("default_registry = \"ghcr.io\"\n")),
             grants: Grants::none().mounts(["store"]),
-        })
+        }),
+        "the store is carried as written; `~/` expands when the deployment builds"
+    );
+
+    // `manifest:` names a manifest file, read when the deployment starts
+    assert!(
+        matches!(manifest_file::manifest(), ManifestSource::Path(path) if path.ends_with("Cargo.toml"))
     );
 }

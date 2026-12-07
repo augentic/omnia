@@ -1,0 +1,11 @@
+error: `#[derive(HostCtx)]` does not support generic types
+ --> tests/ui/host_ctx_invalid.rs:9:23
+  |
+9 |     pub struct WasiFoo<T>(pub T);
+  |                       ^^^
+
+error: `#[derive(HostCtx)]` needs `#[host_ctx(client = <Trait>)]` naming the client trait
+  --> tests/ui/host_ctx_invalid.rs:16:16
+   |
+16 |     pub struct WasiFoo;
+   |                ^^^^^^^

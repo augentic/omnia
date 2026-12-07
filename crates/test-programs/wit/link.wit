@@ -77,15 +77,8 @@ world anonymous {
     export poke: func(message: string) -> string;
 }
 
-/// Requests plugin loads through `omnia:plugins/loader` and drives the
-/// loaded exporter through `ops`.
-world requester {
-    import omnia:plugins/loader@0.1.0;
-    import ops;
-}
-
-/// Imports only `ops` — for requesters whose loader import arrives through
-/// the omnia-sdk bindings rather than this world.
+/// Imports only `ops`. The loader import arrives through the omnia-sdk
+/// bindings rather than this world.
 world caller {
     import ops;
 }

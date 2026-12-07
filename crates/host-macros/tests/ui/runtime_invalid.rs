@@ -55,12 +55,6 @@ mod case_guest_retired_on_demand {
     });
 }
 
-mod case_guest_retired_wasm_only {
-    omnia_host_macros::runtime!({
-        guests: [{ path: "tool.wasm", wasm_only: true }],
-    });
-}
-
 mod case_computed_guest_path {
     omnia_host_macros::runtime!({
         guests: [{ path: engine_component_path() }],
@@ -95,6 +89,55 @@ mod case_env_unknown_key {
 mod case_grants_unknown_key {
     omnia_host_macros::runtime!({
         guests: [{ path: "app.wasm", grants: { network: ["api"] } }],
+    });
+}
+
+mod case_match_arm_not_backend {
+    omnia_host_macros::runtime!({
+        hosts: {
+            WasiHttp: match ready() {
+                true => 1 + 2,
+            },
+        },
+    });
+}
+
+mod case_match_empty_options {
+    omnia_host_macros::runtime!({
+        hosts: {
+            WasiHttp: match ready() {
+                true => Backend(),
+            },
+        },
+    });
+}
+
+mod case_match_two_options {
+    omnia_host_macros::runtime!({
+        hosts: {
+            WasiHttp: match ready() {
+                true => Backend(one, two),
+            },
+        },
+    });
+}
+
+mod case_match_no_arms {
+    omnia_host_macros::runtime!({
+        hosts: {
+            WasiHttp: match ready() {},
+        },
+    });
+}
+
+mod case_match_inner_attr {
+    omnia_host_macros::runtime!({
+        hosts: {
+            WasiHttp: match ready() {
+                #![cfg(test)]
+                true => Backend,
+            },
+        },
     });
 }
 

@@ -55,6 +55,23 @@ async fn call(runtime: &Runtime<()>, guest: &str, func: &str, message: &str) -> 
     }
 }
 
+// host dispatch of `ops.ping` on `guest`, which routes the call to the guest
+// `route` names
+async fn ping(
+    runtime: &Runtime<()>, caller: ChainCtx, guest: &str, route: &str, message: &str,
+) -> Result<Vec<Val>> {
+    runtime
+        .dispatcher()
+        .invoke(
+            caller,
+            GuestId::from(guest),
+            Some("omnia-test:link/ops".into()),
+            "ping".into(),
+            vec![Val::String(route.to_owned()), Val::String(message.to_owned())],
+        )
+        .await
+}
+
 #[tokio::test]
 async fn link_echoer() {
     struct Relays(Arc<AtomicUsize>);
@@ -85,6 +102,12 @@ async fn link_echoer() {
     let concurrent = call(&runtime, "full", "poke-async", "hi").await.expect("async dispatch");
     assert_eq!(concurrent, "echoer pong-async: hi");
     assert_eq!(count.load(Ordering::Relaxed), 2);
+
+    // Nothing calls `shutdown`, so once a link call has run the runtime must
+    // hold no handle to itself.
+    let weak = runtime.downgrade();
+    drop(runtime);
+    assert!(weak.upgrade().is_none(), "the runtime outlived its last handle");
 }
 
 #[tokio::test]
@@ -97,6 +120,38 @@ async fn link_partial() {
     // An interface wired with only one of its functions still resolves.
     let answer = call(&runtime, "partial", "poke", "hi").await.expect("subset dispatch");
     assert_eq!(answer, "echoer pong: hi");
+
+    // `register` is the embedder's untrusted-bytes path, so it admits raw wasm
+    // alone: `omnia compile` output is refused there, and reaches `admit` only
+    // through the `unsafe` `Verified::trusted`, the embedder's word that the
+    // artifact came from its own toolchain.
+    let artifact = Path::new(env!("CARGO_TARGET_TMPDIR")).join("full.cwasm");
+    omnia::compile::compile(
+        Path::new(test_programs::LINK_FULL),
+        Some(artifact.clone()),
+        None,
+        &CompileOptions::default(),
+    )
+    .expect("compiling the full guest ahead of time");
+    let bytes = std::fs::read(&artifact).expect("reading the compiled artifact");
+
+    let err = runtime
+        .register("full", bytes.clone(), Grants::all())
+        .await
+        .expect_err("pre-compiled is refused");
+    assert!(format!("{err:#}").contains("`Verified::wasm`"), "unexpected error: {err:#}");
+    assert!(runtime.registry().get(&GuestId::from("full")).is_none(), "nothing was admitted");
+
+    #[expect(unsafe_code, reason = "the embedder's trusted-artifact path under test")]
+    // SAFETY: the artifact was compiled two statements up by this process's
+    // own `omnia::compile`, from a guest the test suite built.
+    let trusted = unsafe { Verified::trusted(bytes) };
+    runtime
+        .admit("full".into(), trusted, Grants::all())
+        .await
+        .expect("the embedder's own artifact is admitted");
+    let sync = call(&runtime, "full", "poke", "trusted").await.expect("sync dispatch");
+    assert_eq!(sync, "echoer pong: trusted");
 }
 
 // Nothing declares the seam, so an import no guest exports is relayed rather
@@ -124,6 +179,19 @@ async fn declared_importer_and_exporter() {
     let runtime = assemble(manifest, |builder| builder).await.expect("deployment boots");
     assert!(runtime.registry().get(&GuestId::from("full")).is_none(), "absent until used");
     assert!(runtime.registry().get(&GuestId::from("echoer")).is_none(), "absent until used");
+
+    // A declared name is bound by its entry alone before the entry ever loads:
+    // `register` and `admit` are refused under it with nothing seated, and the
+    // first use that follows still reaches the entry's own bytes.
+    let full = std::fs::read(test_programs::LINK_FULL).expect("reading the full guest");
+    let err =
+        runtime.register("echoer", full.clone(), Grants::all()).await.expect_err("a declared name");
+    assert!(format!("{err:#}").contains("declares"), "unexpected error: {err:#}");
+    let verified = Verified::wasm(full).expect("the full guest is raw wasm");
+    let err =
+        runtime.admit("echoer".into(), verified, Grants::all()).await.expect_err("a declared name");
+    assert!(format!("{err:#}").contains("declares"), "unexpected error: {err:#}");
+    assert!(runtime.registry().get(&GuestId::from("echoer")).is_none(), "nothing was admitted");
 
     let sync = call(&runtime, "full", "poke", "hi").await.expect("sync dispatch");
     assert_eq!(sync, "echoer pong: hi");
@@ -196,74 +264,13 @@ async fn assert_importers(runtime: &Runtime<()>) {
     }
 }
 
-// `register` is the embedder's untrusted-bytes path, so it admits raw wasm
-// alone: `omnia compile` output is refused there, and reaches `admit` only
-// through the `unsafe` `Verified::trusted`, the embedder's word that the
-// artifact came from its own toolchain.
-#[tokio::test]
-async fn register_precompiled() {
-    let runtime =
-        boot(&[("echoer", test_programs::LINK_ECHOER), ("partial", test_programs::LINK_PARTIAL)])
-            .await
-            .expect("deployment boots");
-
-    let artifact = Path::new(env!("CARGO_TARGET_TMPDIR")).join("full.cwasm");
-    omnia::compile::compile(
-        Path::new(test_programs::LINK_FULL),
-        Some(artifact.clone()),
-        None,
-        &CompileOptions::default(),
-    )
-    .expect("compiling the full guest ahead of time");
-    let bytes = std::fs::read(&artifact).expect("reading the compiled artifact");
-
-    let err = runtime
-        .register("full", bytes.clone(), Grants::all())
-        .await
-        .expect_err("pre-compiled is refused");
-    assert!(format!("{err:#}").contains("`Verified::wasm`"), "unexpected error: {err:#}");
-    assert!(runtime.registry().get(&GuestId::from("full")).is_none(), "nothing was admitted");
-
-    #[expect(unsafe_code, reason = "the embedder's trusted-artifact path under test")]
-    // SAFETY: the artifact was compiled two statements up by this process's
-    // own `omnia::compile`, from a guest the test suite built.
-    let trusted = unsafe { Verified::trusted(bytes) };
-    runtime
-        .admit("full".into(), trusted, Grants::all())
-        .await
-        .expect("the embedder's own artifact is admitted");
-    let sync = call(&runtime, "full", "poke", "trusted").await.expect("sync dispatch");
-    assert_eq!(sync, "echoer pong: trusted");
-}
-
-// A declared name is bound by its entry alone before the entry ever loads:
-// `register` and `admit` are refused under it with nothing seated, and the
-// first use that follows still reaches the entry's own bytes.
-#[tokio::test]
-async fn register_declared() {
-    let full = std::fs::read(test_programs::LINK_FULL).expect("reading the full guest");
-    let manifest = Manifest::new()
-        .guest(GuestEntry::new("full", full.clone()))
-        .guest(GuestEntry::new("echoer", test_programs::LINK_ECHOER));
-    let runtime = assemble(manifest, |builder| builder).await.expect("deployment boots");
-
-    let err =
-        runtime.register("echoer", full.clone(), Grants::all()).await.expect_err("a declared name");
-    assert!(format!("{err:#}").contains("declares"), "unexpected error: {err:#}");
-    let verified = Verified::wasm(full).expect("the full guest is raw wasm");
-    let err =
-        runtime.admit("echoer".into(), verified, Grants::all()).await.expect_err("a declared name");
-    assert!(format!("{err:#}").contains("declares"), "unexpected error: {err:#}");
-    assert!(runtime.registry().get(&GuestId::from("echoer")).is_none(), "nothing was admitted");
-
-    let sync = call(&runtime, "full", "poke", "hi").await.expect("the entry loads at first use");
-    assert_eq!(sync, "echoer pong: hi");
-}
-
 // Caller-named grants validate against the deployment before the bytes
 // load, and a name already active attests on the same digest and grants,
-// whatever order the grants list their entries in.
-#[tokio::test]
+// whatever order the grants list their entries in. Racing registrations of
+// one identity, each pair on tasks of their own so the two seats overlap:
+// other bytes conflict, the same bytes and grants attest, and the loser of
+// two `admit`s conflicts.
+#[tokio::test(flavor = "multi_thread")]
 async fn register_grants() {
     let runtime = boot(&[("echoer", test_programs::LINK_ECHOER)]).await.expect("deployment boots");
     let full = std::fs::read(test_programs::LINK_FULL).expect("reading the full guest");
@@ -285,18 +292,13 @@ async fn register_grants() {
 
     let sync = call(&runtime, "full", "poke", "granted").await.expect("sync dispatch");
     assert_eq!(sync, "echoer pong: granted");
-}
 
-// Racing registrations of one identity, each pair on tasks of their own so the
-// two seats overlap: other bytes conflict, the same bytes and grants attest,
-// and the loser of two `admit`s conflicts.
-#[tokio::test(flavor = "multi_thread")]
-async fn racing_registration() {
-    let runtime = boot(&[("echoer", test_programs::LINK_ECHOER)]).await.expect("deployment boots");
+    // racing registrations
     let full = std::fs::read(test_programs::LINK_FULL).expect("reading the full guest");
     let partial = std::fs::read(test_programs::LINK_PARTIAL).expect("reading the partial guest");
     let (full_digest, partial_digest) = (Digest::of(&full), Digest::of(&partial));
     let id = GuestId::from("full");
+    runtime.deregister(&id).expect("deregistering the granted guest");
     let seated = || runtime.registry().get(&id).map(|guest| guest.digest());
     let register = |bytes: Vec<u8>| {
         let runtime = runtime.clone();
@@ -370,6 +372,22 @@ async fn link_relay() {
     for needle in ["exceeds maximum 3", "MAX_DISPATCH_DEPTH"] {
         assert!(text.contains(needle), "`{needle}` missing from: {text}");
     }
+
+    // The host→guest hop is entered from a root, so it is depth 1 and with a
+    // bound of 3 the relay may hop twice more: `2` lands exactly on the bound,
+    // `3` would need depth 4. Were the dispatcher to restart the chain at 0,
+    // `3` would succeed.
+    let answer = ping(&runtime, ChainCtx::server(), "echoer", "echoer", "2")
+        .await
+        .expect("chain within the bound");
+    assert_eq!(answer, vec![Val::String("echoer relayed to the end".into())]);
+
+    // The over-bound hop fails inside a guest polyfill; its trap propagates
+    // back through every fresh callee to the dispatcher's caller.
+    let err = ping(&runtime, ChainCtx::server(), "echoer", "echoer", "3")
+        .await
+        .expect_err("chain exceeds the bound");
+    assert!(format!("{err:#}").contains("exceeds maximum"), "unexpected error: {err:#}");
 }
 
 // The sleeper takes the id `echoer` for the same reason as the relay. Only
@@ -462,6 +480,21 @@ async fn full_gate() {
     let poke = tokio::time::timeout(Duration::from_secs(5), call(&runtime, "full", "poke", "hi"));
     let answer = poke.await.expect("the hop waits on no slot").expect("sync dispatch");
     assert_eq!(answer, "echoer pong: hi");
+
+    // A call through the runtime's dispatcher is a root invocation, so it
+    // waits on a full gate as a trigger does rather than running beside the
+    // slot's holder. With the only slot held, the dispatch waits for it.
+    let echoer = runtime.guest(&GuestId::from("echoer")).await.expect("resolving the guest");
+    let lease = runtime.try_lease(echoer, "test").expect("the gate is empty");
+    let release = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(runtime.invocations().waiting, 1);
+        drop(lease);
+    };
+    let dispatch = ping(&runtime, ChainCtx::server(), "echoer", "echoer", "hi");
+    let ((), answer) = tokio::join!(release, dispatch);
+    assert_eq!(answer.expect("host dispatch"), vec![Val::String("echoer pong: hi".into())]);
+    assert_eq!(runtime.invocations().in_flight, 0);
 }
 
 // Whichever of the two seats second is refused, in every order, so no call
@@ -640,15 +673,7 @@ async fn link_arguments() {
     let params = [Val::String("arguments".into()), Val::String("hi".into())];
     let unseen = vec![Val::String("arguments argv: []".into())];
 
-    let answer = runtime
-        .dispatcher()
-        .invoke(
-            ChainCtx::server(),
-            GuestId::from("arguments"),
-            Some("omnia-test:link/ops".into()),
-            "ping".into(),
-            params.to_vec(),
-        )
+    let answer = ping(&runtime, ChainCtx::server(), "arguments", "arguments", "hi")
         .await
         .expect("host dispatch");
     assert_eq!(answer, unseen);
@@ -801,15 +826,8 @@ async fn caller_grants() {
         .guest(GuestEntry::new("other", test_programs::LINK_ECHOER));
     let runtime = assemble(manifest, |builder| builder).await.expect("deployment boots");
 
-    let relay_to = |target: &str| {
-        runtime.dispatcher().invoke(
-            ChainCtx::server(),
-            GuestId::from("relay"),
-            Some("omnia-test:link/ops".into()),
-            "ping".into(),
-            vec![Val::String(target.to_owned()), Val::String("1".into())],
-        )
-    };
+    let relay_to =
+        async |target: &str| ping(&runtime, ChainCtx::server(), "relay", target, "1").await;
 
     let answer = relay_to("echoer").await.expect("the relay's grants reach `echoer`");
     assert_eq!(answer, vec![Val::String("echoer pong: 0".into())]);
@@ -820,38 +838,6 @@ async fn caller_grants() {
         "unexpected error: {err:#}"
     );
     assert!(runtime.registry().get(&GuestId::from("other")).is_none(), "nothing was loaded");
-}
-
-// The host→guest hop is entered from a root, so it is depth 1 and with a bound
-// of 3 the relay may hop twice more: `2` lands exactly on the bound, `3` would
-// need depth 4. Were the dispatcher to restart the chain at 0, `3` would
-// succeed.
-#[tokio::test]
-async fn relay_via_dispatcher() {
-    let runtime = boot_with(
-        &[("echoer", test_programs::LINK_RELAY), ("full", test_programs::LINK_FULL)],
-        |builder| builder.max_dispatch_depth(3),
-    )
-    .await
-    .expect("deployment boots");
-
-    let dispatch = |hops: &str| {
-        runtime.dispatcher().invoke(
-            ChainCtx::server(),
-            GuestId::from("echoer"),
-            Some("omnia-test:link/ops".into()),
-            "ping".into(),
-            vec![Val::String("echoer".into()), Val::String(hops.to_owned())],
-        )
-    };
-
-    let answer = dispatch("2").await.expect("chain within the bound");
-    assert_eq!(answer, vec![Val::String("echoer relayed to the end".into())]);
-
-    // The over-bound hop fails inside a guest polyfill; its trap propagates
-    // back through every fresh callee to the dispatcher's caller.
-    let err = dispatch("3").await.expect_err("chain exceeds the bound");
-    assert!(format!("{err:#}").contains("exceeds maximum"), "unexpected error: {err:#}");
 }
 
 // `echoer` is declared by path, so a hop refused for depth after its first use
@@ -866,14 +852,8 @@ async fn over_bound_hop() {
         .await
         .expect("deployment boots");
     let echoer = GuestId::from("echoer");
-    let dispatch = |caller: ChainCtx, target: &str, message: &str| {
-        runtime.dispatcher().invoke(
-            caller,
-            GuestId::from(target),
-            Some("omnia-test:link/ops".into()),
-            "ping".into(),
-            vec![Val::String("echoer".into()), Val::String(message.to_owned())],
-        )
+    let dispatch = async |caller: ChainCtx, target: &str, message: &str| {
+        ping(&runtime, caller, target, "echoer", message).await
     };
 
     let err = dispatch(ChainCtx::server(), "relay", "1").await.expect_err("the relay's hop");
@@ -887,55 +867,6 @@ async fn over_bound_hop() {
     let err = dispatch(deep, "echoer", "hi").await.expect_err("a host call from the bound");
     assert!(format!("{err:#}").contains("exceeds maximum 1"), "unexpected error: {err:#}");
     assert!(runtime.registry().get(&echoer).is_none(), "the host call loaded its target");
-}
-
-// A call through the runtime's dispatcher is a root invocation, so it waits on
-// a full gate as a trigger does rather than running beside the slot's holder.
-#[tokio::test]
-async fn queued_dispatch() {
-    let options = RuntimeOptions {
-        max_concurrent_invocations: Some(1),
-        ..RuntimeOptions::default()
-    };
-    let runtime =
-        boot_with(&[("echoer", test_programs::LINK_ECHOER)], |builder| builder.options(options))
-            .await
-            .expect("deployment boots");
-
-    // with the only slot held, the dispatch waits for it
-    let echoer = runtime.guest(&GuestId::from("echoer")).await.expect("resolving the guest");
-    let lease = runtime.try_lease(echoer, "test").expect("the gate is empty");
-    let release = async {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        assert_eq!(runtime.invocations().waiting, 1);
-        drop(lease);
-    };
-    let dispatch = runtime.dispatcher().invoke(
-        ChainCtx::server(),
-        GuestId::from("echoer"),
-        Some("omnia-test:link/ops".into()),
-        "ping".into(),
-        vec![Val::String("echoer".into()), Val::String("hi".into())],
-    );
-    let ((), answer) = tokio::join!(release, dispatch);
-    assert_eq!(answer.expect("host dispatch"), vec![Val::String("echoer pong: hi".into())]);
-    assert_eq!(runtime.invocations().in_flight, 0);
-}
-
-// Nothing calls `shutdown`, so once a link call has run the runtime must hold
-// no handle to itself.
-#[tokio::test]
-async fn dropped_runtime() {
-    let runtime =
-        boot(&[("echoer", test_programs::LINK_ECHOER), ("full", test_programs::LINK_FULL)])
-            .await
-            .expect("deployment boots");
-    let answer = call(&runtime, "full", "poke", "hi").await.expect("sync dispatch");
-    assert_eq!(answer, "echoer pong: hi");
-
-    let weak = runtime.downgrade();
-    drop(runtime);
-    assert!(weak.upgrade().is_none(), "the runtime outlived its last handle");
 }
 
 // No one waits on the runtime when it shuts down, so the stop must be kept
