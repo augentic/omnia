@@ -1,141 +1,121 @@
 ---
 name: merge
 description: >-
-  Prepares, verifies, publishes, and readies changes for squash-merging in
-  augentic/omnia, stopping at the manual admin squash-merge gate. Invoke only
-  when the user has explicitly requested merging or landing changes (for example
-  via Merge Change or /merge), never merely for code review, branch preparation,
-  running checks, or skill setup.
+  Prepares and verifies a GitHub pull request for a maintainer to merge into
+  its target branch. Invoke only when the user explicitly requests landing
+  named work, never just for review, preparation, passing checks, or skill
+  installation.
 disable-model-invocation: true
 metadata:
   delta-action: land
 ---
 
-# Merge Workflow (`augentic/omnia`)
+# Merge workflow
 
-## Activation and Authorization
+## Authorization and limits
 
-- An explicit invocation of this skill (such as `/merge` or choosing Merge Change) is the maintainer's authorization for the current session to create commits, push a feature branch to `origin`, and create or update a pull request on `augentic/omnia`.
-- Proceed directly with the workflow below. Do **not** respond to `/merge` by asking whether the user wants to merge or re-requesting permission to commit, push, or open a pull request.
-- Stop only for genuine blockers (missing Git identity or commit signing, ambiguous or unsafe conflicts, failing local or remote checks, unresolved issue/scope requirements) or upon reaching the **manual admin squash-merge gate** at the end.
-- **Hard prohibitions**:
-  - Never run `gh pr merge` (neither standard nor `--admin`) and never push directly to `main` or `release-*` branches.
-  - Never push to a local filesystem clone remote (such as `local`); publish only to the `augentic/omnia` GitHub remote (`origin`).
-  - Never force-push shared branches (`main`, `release-*`).
-  - Never run `mise run wit-publish` (`mise.toml:35-37`) or `cargo xtask publish` (`xtask/src/main.rs:51-56`).
+Follow this repository's `AGENTS.md`, `CONTRIBUTING.md`, `GOVERNANCE.md`, and
+release instructions. The maintainer's explicit request to land named work,
+including invoking `/merge` for that work, authorizes committing that work,
+pushing its feature branch, and opening or updating its pull request for this
+session. Do not ask for that permission again. Stop if the authorization,
+scope, or target is unclear.
 
-## 1. Preflight Checks
+Never merge a pull request, push directly to a protected, default, or release
+branch, close a pull request, delete a branch, trigger a release, or bypass a
+repository rule. The maintainer merges on GitHub under the repository's policy.
+Never publish to Delta's filesystem remote `local`.
 
-1. **Tools and auth**:
-   - Confirm `git`, `gh`, `mise`, `cargo`, and `rustup` are available, `gh auth status` succeeds for `github.com`, the active stable Rust toolchain satisfies `rust-version = "1.100"` (`Cargo.toml:13`) with the `wasm32-wasip3` target (`rust-toolchain.toml:1-4`), and the `nightly` toolchain with `rustfmt` is installed.
-2. **Remote and target branch**:
-   - Confirm `origin` points to `augentic/omnia` (`git remote -v`).
-   - Target `main` by default (`CONTRIBUTING.md:25`), or a specific `release-X.Y.Z` branch only when backporting a patch to an existing release line (`.github/workflows/patch.yaml:3-5`, `.github/workflows/publish.yaml:15-25`).
-   - Inspect current repository merge settings and active branch rules on the target branch:
-     ```sh
-     gh repo view augentic/omnia --json defaultBranchRef,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed,deleteBranchOnMerge
-     gh api repos/augentic/omnia/rules/branches/<target>
-     ```
-3. **Working tree isolation and secret check**:
-   - Inspect `git --no-optional-locks status -sb` and `git diff` to identify all modified and untracked files.
-   - Preserve any unrelated uncommitted work—do not discard or overwrite changes outside the requested scope.
-   - Verify no secrets, tokens, `.env` files, or credentials appear in tracked or untracked paths to be staged.
-4. **DCO identity and cryptographic commit signing**:
-   - `CONTRIBUTING.md:30,50-98` requires a real-name `Signed-off-by: Name <email>` DCO trailer on every commit (no anonymous or pseudonymous identities).
-   - `augentic/omnia`'s active `Merge` ruleset on `main` enforces `required_signatures`.
-   - Verify `git config --get user.name`, `git config --get user.email`, and commit signing (`commit.gpgsign` / `user.signingkey`) before committing. Never pass `--no-gpg-sign`. If real-name identity or commit signing is missing or fails, stop and ask the user.
+## Prepare the feature branch
 
-## 2. Branch Preparation and Conflict Resolution
+1. Identify the current repository with `git rev-parse --show-toplevel`, its
+   GitHub remote, and the target branch from the repository's GitHub metadata
+   and contribution instructions. Confirm `gh` is authenticated. Check the
+   repository's merge settings and active rules for the target branch. Never
+   treat Delta's `local` remote as the GitHub source. If the repository,
+   destination, or rules cannot be verified, stop rather than guess. Release
+   backports and publication follow their repository's release procedure.
+2. Inspect the branch, commits, index, worktree diff, and untracked files.
+   Identify only the authorized work and check it for secrets before staging
+   or publishing. Preserve unrelated edits and staged work. Use an isolated
+   working copy if needed to stage or verify the change without those edits.
+   Stop if the work cannot be separated safely.
+3. Follow the repository's contribution and governance instructions. Check for
+   prior issue discussion and link the issue when required. Apply its test,
+   release, versioning, and documentation rules.
+4. Create or switch to a dedicated feature branch before staging or committing
+   if the work is on the default branch. Stage only authorized changes and
+   inspect the complete staged diff. Where DCO sign-off is required, confirm
+   the contributor's real-name identity and acceptance before adding it. Commit
+   non-interactively with a concise subject and all required sign-offs.
+   Follow any required commit-signing rule. Do not fabricate attestations,
+   sign off for someone else, or disable required signing.
+5. Fetch the verified target branch and record its commit SHA as the base. If
+   it is not an ancestor of the feature head, rebase the clean feature branch
+   onto it without rewriting a shared branch. Resolve conflicts only when the
+   intended result is clear; stage only resolved paths and continue
+   non-interactively. Stop if a resolution risks unrelated work. Recheck
+   any required sign-offs and signatures on every outgoing commit after rebase.
 
-1. Fetch the latest target branch from `origin`:
-   ```sh
-   git fetch origin <target>
-   ```
-2. Ensure work sits on a dedicated feature branch (`CONTRIBUTING.md:27-28`):
-   - In `omnia`, work normally remains uncommitted on `main` (`AGENTS.md`). If `HEAD` is on `main` or `release-*`, create and switch to a descriptive feature branch (`git switch -c <branch-name>`) before committing so the local base branch never advances.
-   - Rebase onto `origin/<target>` non-interactively:
-     ```sh
-     GIT_EDITOR=true git rebase origin/<target>
-     ```
-3. **Conflict handling preference — resolve automatically when clear**:
-   - When rebasing onto `origin/<target>` produces conflicts and the intended combined result is clear from both sides, resolve the conflicts automatically while preserving unrelated changes.
-   - For repository conflict files (`AGENTS.md`):
-     - Source WIT (`crates/*/wit`) and derived copies/bindings (`crates/sdk/src/bindings`): resolve the authoritative WIT package first, then regenerate copies with `mise run wit-sync` (`mise.toml:23-25`, `xtask/src/main.rs:34-35,78`) and SDK bindings with `mise run bindgen` (`mise.toml:19-21`, `xtask/src/main.rs:36-37,79`).
-     - `Cargo.lock` and `supply-chain/`: resolve manifest edits cleanly, regenerate lockfile/audits if needed (`make vet-regen` via `Makefile:6-13` and `mise.toml:1-2` when dependency changes require it).
-     - `RELEASES.md`: keep both sides' entries under the appropriate `Unreleased` sections (`RELEASES.md:1-35`).
-   - Stage resolved files and continue non-interactively with `GIT_EDITOR=true git rebase --continue`.
-   - **Pause condition**: If conflict intent is ambiguous, resolving it could silently alter or drop unrelated behavior, or post-resolution checks fail, stop (`git rebase --abort` if unsafe to leave mid-rebase), explain the conflict, and wait for the user's decision.
+## Verify the change before publishing
 
-## 3. Contribution Checklist and Commits
+Use the **base commit SHA and candidate tree ID** (`git rev-parse 'HEAD^{tree}'`)
+to identify the change being submitted. Keep verification and review evidence
+in the thread or a linked run, outside the candidate tree.
 
-1. **Tests** (`CONTRIBUTING.md:35,39`, `AGENTS.md`, `docs/guides/testing-policy.md`):
-   - Confirm behavioral changes are covered by appropriate unit tests or `crates/test-programs` end-to-end tests.
-   - If a change is genuinely impractical to test, include an explicit note in the commit message body explaining why (`CONTRIBUTING.md:35`).
-2. **WIT and release notes**:
-   - If any WIT under `crates/*/wit` or `crates/plugin/wit` changed, confirm no plain `//` comments were introduced in published packages, any modified published `omnia:*` version was bumped according to the additive rules (`docs/reference/wit-packages.md:60-85`), and `mise run wit-sync` (`mise.toml:23-25`) plus `mise run bindgen` (`mise.toml:19-21`) leave zero drift.
-   - If public API, configuration, or user-visible runtime behavior changed against `main`, check that `RELEASES.md` documents it under `Unreleased` (`RELEASES.md:1-4`, `AGENTS.md`).
-3. **Stage and commit non-interactively**:
-   - Stage only the files belonging to this change (`git add <paths>`).
-   - Use a conventional commit prefix (`feat:`, `fix:`, `perf:`, `docs:`, `refactor:`, etc. per `CONTRIBUTING.md:39`), DCO sign-off (`-s` per `CONTRIBUTING.md:92-96`), and commit signing:
-     ```sh
-     GIT_EDITOR=true git commit -s -m "<type>: <concise summary>" -m "<details>"
-     ```
-   - Verify every commit ahead of `origin/<target>` (`git log origin/<target>..HEAD --show-signature`) carries both a valid signature and a `Signed-off-by:` line. Amend or rewrite feature-branch commits non-interactively (`GIT_EDITOR=true`) before pushing if either is missing.
+- Read the repository's documented local CI command and any extra checks in
+  `AGENTS.md`, `CONTRIBUTING.md`, its task configuration, and CI workflows.
+  Require every documented pre-submission check.
+- Reuse a successful run only when its record identifies the same base, exact
+  candidate tree, command, and result. A pre-commit run counts only if the
+  recorded tree, including intended new files, matches the final commit. A
+  commit SHA from a dirty checkout does not identify the tested tree. If
+  evidence is absent or stale, run the documented checks on a clean checkout
+  of the candidate. A changed tree or base invalidates the evidence.
+- Check prerequisites against this repository's pinned toolchain and task
+  configuration. Do not silently install tools or accept trust prompts. If a
+  required local check cannot run, report why and identify omissions or
+  substitutions. Partial checks are diagnostic, not permission to publish.
+- Read any required pre-publication review against the same base and tree.
+  Record which bug or security checks actually ran, what they covered, and how
+  blocking findings were resolved. If required evidence is missing or stale,
+  or a blocking finding remains open, stop and name what is needed. A bot
+  finishing is not a verdict. Do not invent scanner requirements, claim a
+  scanner covered a language it does not analyze, or substitute this review
+  for the maintainer approval required by the repository.
 
-## 4. Local Verification
+## Publish and verify the PR
 
-1. Run the full CI gate from the repository root (`CONTRIBUTING.md:29,37`, `AGENTS.md`):
-   ```sh
-   make ci
-   ```
-   - Source: `Makefile:6-13` delegates to `mise run ci`, defined via `mise.toml:1-2` (`git::https://github.com/augentic/toolkit.git//mise/rust.toml?ref=v0.7.0`) and mirrored by `.github/workflows/ci.yaml:14-19`. This runs `fmt-check`, `lint` (`lint-host` and `lint-wasm` over `WASM32_PACKAGES` with `-D warnings`), `test` (`cargo nextest run --workspace --all-features --locked --no-tests=pass`, which includes `xtask`'s `wit-check` in `mise.toml:27-29`), `test-docs`, `docs`, `vet`, and `deny`.
-   - **Never** build or run `examples` ad hoc (`cargo build --example`, `cargo build -p examples`, `cargo run --example`) as verification (`AGENTS.md`).
-   - If dependency changes cause `vet` to fail on `supply-chain/` metadata, run `make vet-regen` (`Makefile:6-13`, `mise.toml:1-2`), fold the updated `supply-chain/` files into the signed DCO commit, and re-run `make ci`.
-   - **Fallback if `mise` is unavailable** (`Makefile:8-11`, `AGENTS.md`): run the underlying checks directly (`cargo +nightly fmt --all --check`; `RUSTFLAGS=-Dwarnings cargo clippy --locked --workspace --all-targets --all-features -- -D warnings` plus per-feature and `--target wasm32-wasip3` passes; `RUSTFLAGS=-Dwarnings cargo nextest run --workspace --all-features --locked --no-tests=pass`; `RUSTFLAGS=-Dwarnings cargo test --doc --all-features --workspace --locked`; `RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --workspace --all-features --locked`; `cargo vet --locked`; `cargo deny --workspace check` per `mise.toml:1-2` and `.github/workflows/ci.yaml:14-19`) and explicitly report why `make ci` could not run and which checks ran instead.
-2. Run conditional checks matching push/branch workflows when relevant paths changed:
-   - When `crates/*/wit`, `crates/plugin/wit`, or `crates/sdk/src/bindings` changed, verify against published WIT releases (`.github/workflows/ci.yaml:23-42`, `mise.toml:31-33`, `xtask/src/main.rs:45-50`):
-     ```sh
-     mise run wit-verify
-     ```
-   - When `docs/**` changed, build the mdBook and linkcheck if `mdbook` is installed (`.github/workflows/docs.yaml:32-33`):
-     ```sh
-     mdbook build docs
-     ```
-3. Confirm `git --no-optional-locks status` shows no uncommitted changes belonging to the PR (formatting or generated files must be committed before pushing). If any verification check fails and cannot be cleanly resolved in scope, stop and report that nothing has been merged.
+1. Fetch the target branch again before pushing. If it moved, return to branch
+   preparation and verification on the new base. Compare the complete outgoing
+   commit range and proposed PR diff against that base. Stop if either includes
+   work outside the named authorization, including work already on a reused
+   branch. Push only the scoped feature branch to the verified GitHub remote.
+   Reuse its existing open PR or create one non-interactively with a title,
+   summary, applicable issue link, and checks run. Update existing PR text
+   without overwriting maintainer edits. Never force-push without specific
+   permission and confirmation no collaborator's work would be lost.
+2. Record the pushed commit SHA and wait for checks to register. Verify the PR
+   still points to that SHA. Derive the required checks and their expected
+   sources from the live repository rules and CI configuration; do not assume
+   names or reusable workflows copied from another project. Confirm each
+   required check passed on the pushed SHA and came from its expected source.
+   Pending, skipped, neutral, failing, missing, or unverifiable results are
+   not passes. Scheduled audits and deployment workflows are not PR checks
+   unless the repository requires them. If the head changes, verify the new
+   candidate and rerun any invalidated evidence.
+3. Require the maintainer approval and any other reviews, signatures, and
+   status checks the repository's contribution policy and active rules require.
+   Report missing approval or any other blocker. Do not dismiss reviews or
+   treat a bypass as satisfying policy.
 
-## 5. Publish Branch, Open/Update PR, and Verify Remote Checks
+## Maintainer merge gate
 
-1. Push the feature branch to `origin`:
-   ```sh
-   git push -u origin HEAD
-   ```
-   If updating an existing feature branch after rebasing onto `origin/<target>`, use `git push --force-with-lease origin HEAD`.
-2. Create or update the pull request against `<target>` on `augentic/omnia`:
-   - Check for an existing open PR:
-     ```sh
-     gh pr list --repo augentic/omnia --head "<branch>" --base "<target>" --state open --json number,url,title,body
-     ```
-   - Include `Closes #<n>` or `Part of #<n>` in the PR description when the change resolves or contributes to an issue (`CONTRIBUTING.md:31`), plus a concise summary of changes and verification run.
-   - Create (`gh pr create --repo augentic/omnia --base "<target>" --head "<branch>" --title "..." --body "..."`) or update (`gh pr edit <number> --repo augentic/omnia --title "..." --body "..."`) non-interactively. Ensure the PR is marked ready for review (not draft) unless a blocker prevents readiness.
-3. Wait for **all** remote checks on the exact pushed `HEAD` commit:
-   - Record `LOCAL_SHA=$(git rev-parse HEAD)`.
-   - Watch checks until completion:
-     ```sh
-     gh pr checks <number> --repo augentic/omnia --watch
-     ```
-   - Verify exact head commit alignment and check conclusions:
-     ```sh
-     gh pr view <number> --repo augentic/omnia --json headRefOid,state,reviewDecision,mergeStateStatus,statusCheckRollup,url
-     ```
-   - Confirm `headRefOid` equals `LOCAL_SHA`, check runs have registered (`.github/workflows/ci.yaml:14-42` `ci / Deny`, `ci / Format`, `ci / Vet`, `ci / Clippy`, `ci / Test`, `ci / Docs`, `WIT`, plus repository `CodeQL` / quality checks), none remain `IN_PROGRESS` or `QUEUED`, and none failed or cancelled.
-   - If any remote check fails, stays pending past timeout, or cannot be verified on `LOCAL_SHA`, treat that as a blocker and report failure clearly.
-
-## 6. Manual Admin Squash-Merge Gate
-
-- Once the branch is rebased onto `origin/<target>`, local verification passed, the PR is open/updated on `origin`, and all remote checks on `headRefOid` have passed, **stop here**.
-- Do **not** run `gh pr merge`. Squash-merging into `main` (or `release-*`) requires a manual admin step on GitHub.
-- Unless `gh pr view` shows `state: "MERGED"` (already merged externally), explicitly report that **the changes have not been merged yet** because the workflow stops at the manual admin squash-merge gate, and provide:
-  - Pull request URL and number
-  - Head branch, target branch, and verified `headRefOid`
-  - Local checks run and remote check conclusions
-  - Current review/merge status (`reviewDecision`, `mergeStateStatus`) so the maintainer can perform the manual squash-merge on GitHub.
+Stop at the GitHub maintainer gate. For an open PR, compare the live target
+branch SHA with the verified base immediately before handoff. If it differs,
+report **needs update**, not ready: checks for the feature head do not prove
+the change against the new base. Give the maintainer the PR URL and number,
+head SHA, target branch, verified base and tree, local and remote check
+results, and review status. An open PR has not merged. If GitHub already shows
+it merged, verify the final commit is on the target branch and report that
+result. Do not perform the merge yourself.
