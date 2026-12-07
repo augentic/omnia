@@ -7,6 +7,7 @@
 
 use std::collections::VecDeque;
 use std::convert::Infallible;
+use std::path::Path;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
@@ -177,6 +178,25 @@ impl Exchange {
             reply,
         }
     }
+}
+
+// Stage `bytes` as the release `package` names, in the `local` backend rooted at `root`.
+pub fn stage(root: &Path, package: &str, bytes: impl AsRef<[u8]>) {
+    let (name, version) = package.split_once('@').expect("test packages pin versions");
+    let (namespace, name) = name.split_once(':').expect("test packages are namespaced");
+    let dir = root.join(namespace).join(name);
+    std::fs::create_dir_all(&dir).expect("creating package directory");
+    std::fs::write(dir.join(format!("{version}.wasm")), bytes).expect("staging package");
+}
+
+// The `registries` settings that serve the registry `name` from the `local` backend at `root`.
+//
+// They route no package to it.
+pub fn local(name: &str, root: &Path) -> String {
+    format!(
+        "[registry.\"{name}\"]\ndefault = \"local\"\n\n[registry.\"{name}\".local]\nroot = {:?}\n\n",
+        root.display().to_string()
+    )
 }
 
 /// A reply with `status`, `headers`, and `body`.

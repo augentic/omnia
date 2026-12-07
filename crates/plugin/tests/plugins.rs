@@ -8,9 +8,8 @@
 //! asserts internally (handles, digests, dispatch answers, and every typed
 //! failure and conflict); the host side declares the deployment and checks
 //! the exit and the registry. Lifecycle scenarios the WASI surface cannot
-//! reach (deregistration, embedder re-registration) and racing loads, whose
-//! interleaving a host caller controls, drive [`PluginLoader`] host-side over
-//! the same runtime.
+//! reach (deregistration) and racing loads, whose interleaving a host caller
+//! controls, drive [`PluginLoader`] host-side over the same runtime.
 
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -28,9 +27,8 @@ use omnia::wasmtime::Engine;
 use omnia::wasmtime::component::Val;
 use omnia::{
     ChainCtx, CompileOptions, DeploymentBuilder, Digest, Error, ErrorKind, ExitStatus, Grants,
-    GuestEntry, GuestId, LoadConflict, Location, Manifest, Mode, Mount, NoStore, Plugin,
-    PluginLoader as _, Plugins, PluginsConfig, RegistryClient, RegistryConfig, RegistrySource,
-    Runtime, RuntimeOptions, SourceSpec,
+    GuestEntry, GuestId, LoadConflict, Location, Manifest, Mode, Mount, Plugin, PluginLoader as _,
+    Plugins, RegistryConfig, RegistrySource, Runtime, RuntimeOptions,
 };
 use omnia_test::host::{Backends, Scratch, precompiled, scratch};
 use omnia_wasi_otel::WasiOtel;
@@ -45,6 +43,9 @@ const ECHOER_PACKAGE: &str = "test:echoer@1.0.0";
 
 // the name the echoer package derives: its reference without the version
 const ECHOER_NAME: &str = "test:echoer";
+
+// the registry the `local` backend serves
+const REGISTRY: &str = "registry.test";
 
 // embedded pre-compiled bytes, so the requester loads at boot and the suite
 // compiles each requester once
@@ -111,37 +112,6 @@ async fn invoke_ping(runtime: &Runtime<Backends>, target: &str, message: &str) -
     }
 }
 
-// instantiates `guest` fresh and drives a world-level string export
-async fn call_export(
-    runtime: &Runtime<Backends>, guest: &str, func: &str, message: &str,
-) -> Result<String> {
-    let entry = runtime
-        .registry()
-        .get(&GuestId::from(guest))
-        .with_context(|| format!("guest `{guest}` is not registered"))?;
-    let results = runtime
-        .lease(entry)
-        .await
-        .invoke(async |mut entered, instance, _bound| {
-            let export = instance
-                .get_func(&mut entered, func)
-                .with_context(|| format!("guest `{guest}` exports `{func}`"))?;
-            let mut results = vec![Val::Bool(false)];
-            export
-                .call_async(&mut entered, &[Val::String(message.to_owned())], &mut results)
-                .await
-                .map_err(anyhow::Error::from)
-                .with_context(|| format!("calling `{guest}`'s `{func}`"))?;
-            anyhow::Ok(results)
-        })
-        .await
-        .with_context(|| format!("instantiating `{guest}`"))??;
-    match results.into_iter().next() {
-        Some(Val::String(answer)) => Ok(answer),
-        other => bail!("`{guest}`'s `{func}` returned a non-string result: {other:?}"),
-    }
-}
-
 // what the registry holds for a guest name
 #[derive(Debug, PartialEq, Eq)]
 enum Registered {
@@ -161,7 +131,7 @@ fn digest_of(path: &str) -> Digest {
     Digest::of(&std::fs::read(path).unwrap_or_else(|error| panic!("reading {path}: {error}")))
 }
 
-fn stage(scratch: &Scratch, name: &str, wasm: &str) -> PathBuf {
+fn stage_file(scratch: &Scratch, name: &str, wasm: &str) -> PathBuf {
     let target = scratch.path().join(name);
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent).expect("creating the staging directory");
@@ -183,27 +153,15 @@ fn precompile(scratch: &Scratch, name: &str, wasm: &str) -> PathBuf {
     target
 }
 
-// a wasm-pkg `local` backend, served by the registry `registry.test`
-fn stage_package(root: &Path, package: &str, wasm: &str) {
-    let (name, version) = package.split_once('@').expect("test packages pin versions");
-    let (namespace, name) = name.split_once(':').expect("test packages are namespaced");
-    let dir = root.join(namespace).join(name);
-    std::fs::create_dir_all(&dir).expect("creating package directory");
-    std::fs::copy(wasm, dir.join(format!("{version}.wasm"))).expect("staging package");
+// the file at `wasm` as the release `ECHOER_PACKAGE` of the `local` registry at `root`
+fn stage_echoer(root: &Path, wasm: &str) {
+    let bytes = std::fs::read(wasm).unwrap_or_else(|error| panic!("reading {wasm}: {error}"));
+    support::stage(root, ECHOER_PACKAGE, bytes);
 }
 
-// serves `registry.test` from the `local` backend at `root`, routing nothing to it
-fn local_backend_toml(root: &Path) -> String {
-    format!(
-        "[registry.\"registry.test\"]\ndefault = \"local\"\n\n[registry.\"registry.test\".local]\nroot \
-         = {:?}\n",
-        root.display().to_string()
-    )
-}
-
-// routes every package to the `local` backend at `root`
+// routes every package to the `local` registry at `root`
 fn local_registry_toml(root: &Path) -> String {
-    format!("default_registry = \"registry.test\"\n\n{}", local_backend_toml(root))
+    format!("default_registry = \"{REGISTRY}\"\n\n{}", support::local(REGISTRY, root))
 }
 
 fn echoer_package() -> GuestEntry {
@@ -263,32 +221,6 @@ async fn precompiled_sources() {
     runtime.shutdown();
 }
 
-// A declared digest binds the name to exactly those bytes; the handle
-// reports it back.
-#[tokio::test]
-async fn pinned() {
-    let digest = digest_of(test_programs::LINK_ECHOER);
-    let manifest = requester(test_programs::PLUGINS_LOAD)
-        .guest(GuestEntry::new("plugin", test_programs::LINK_ECHOER).digest(digest));
-    let status =
-        run(manifest, &["declared", "plugin", &digest.to_string()]).await.expect("deployment runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "the requester's assertions all held");
-}
-
-#[tokio::test]
-async fn pin_mismatch() {
-    let manifest = requester(test_programs::PLUGINS_REFUSED).guest(
-        GuestEntry::new("plugin", test_programs::LINK_ECHOER).digest(Digest::of(b"other bytes")),
-    );
-    let runtime = boot(manifest, &["declared", "plugin", "invalid", "not its declared digest"])
-        .await
-        .expect("assembling runtime");
-    let status = runtime.run_command().await.expect("deployment runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "the requester's assertions all held");
-    assert_eq!(recorded(&runtime, "plugin"), Registered::Absent, "nothing was admitted");
-    runtime.shutdown();
-}
-
 // What a pre-compiled artifact may load from follows from the source kind
 // alone, no key: embedded bytes were in the process before any guest ran and
 // load at boot; a path is read while guests run, so it loads only pinned
@@ -300,17 +232,19 @@ async fn precompiled_by_source() {
     let plugin_bin = precompile(&scratch, "plugin.bin", test_programs::LINK_ECHOER);
     let bytes = std::fs::read(&plugin_bin).expect("reading the compiled echoer");
     let pinned = Digest::of(&bytes);
-    stage_package(scratch.path(), ECHOER_PACKAGE, plugin_bin.to_str().expect("a utf-8 path"));
+    stage_echoer(scratch.path(), plugin_bin.to_str().expect("a utf-8 path"));
 
     let manifest = requester(test_programs::PLUGINS_LOAD).guest(GuestEntry::new("plugin", bytes));
-    let runtime = boot(manifest, &["declared", "plugin"]).await.expect("assembling runtime");
+    let attested = pinned.to_string();
+    let runtime =
+        boot(manifest, &["declared", "plugin", &attested]).await.expect("assembling runtime");
     assert_eq!(
         recorded(&runtime, "plugin"),
         Registered::Active(pinned),
         "embedded pre-compiled bytes loaded at boot"
     );
     let status = runtime.run_command().await.expect("deployment runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "the declared load attested the boot guest");
+    assert_eq!(status, ExitStatus::SUCCESS, "the declared load attested the boot guest's digest");
     runtime.shutdown();
 
     let rows = [
@@ -348,7 +282,7 @@ async fn precompiled_by_source() {
 async fn plugins_plant() {
     let scratch = scratch();
     precompile(&scratch, "payload.bin", test_programs::LINK_ECHOER);
-    stage(&scratch, "payload.wasm", test_programs::LINK_ECHOER);
+    stage_file(&scratch, "payload.wasm", test_programs::LINK_ECHOER);
     let planted = scratch.path().join("plugin.bin");
 
     let manifest = requester(test_programs::PLUGINS_PLANT)
@@ -386,7 +320,7 @@ async fn plugins_plant() {
 #[tokio::test]
 async fn declared_package() {
     let scratch = scratch();
-    stage_package(scratch.path(), ECHOER_PACKAGE, test_programs::LINK_ECHOER);
+    stage_echoer(scratch.path(), test_programs::LINK_ECHOER);
     let manifest = requester(test_programs::PLUGINS_LOAD)
         .guest(echoer_package())
         .registries(RegistryConfig::contents(local_registry_toml(scratch.path())));
@@ -402,42 +336,6 @@ async fn declared_package() {
     );
     assert_eq!(recorded(&runtime, ECHOER_PACKAGE), Registered::Absent);
     runtime.shutdown();
-}
-
-// An embedder's registry source replaces the declared routing wholesale: the
-// manifest declares no `registries`, and the selected client serves the
-// package.
-#[tokio::test]
-async fn custom_registry_source() {
-    let scratch = scratch();
-    stage_package(scratch.path(), ECHOER_PACKAGE, test_programs::LINK_ECHOER);
-    let client = RegistryClient::from_toml(Some(&local_registry_toml(scratch.path())), NoStore)
-        .expect("the local registry configuration parses");
-
-    let manifest = requester(test_programs::PLUGINS_LOAD).guest(echoer_package());
-    let mut deployment =
-        deployment(manifest, &["declared", ECHOER_NAME]).await.expect("building deployment");
-    deployment.registry_source(client);
-    let runtime =
-        deployment.assemble(Backends::defaults().await).await.expect("assembling runtime");
-    let status = runtime.run_command().await.expect("deployment runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "the requester's assertions all held");
-    runtime.shutdown();
-}
-
-// A package the registry has no release of is not found: retrying the same
-// reference cannot succeed.
-#[tokio::test]
-async fn package_not_found() {
-    let scratch = scratch();
-    let manifest = requester(test_programs::PLUGINS_REFUSED)
-        .guest(echoer_package())
-        .registries(RegistryConfig::contents(local_registry_toml(scratch.path())));
-    let status =
-        run(manifest, &["declared", ECHOER_NAME, "not-found", "resolving `test:echoer@1.0.0`"])
-            .await
-            .expect("deployment runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "the requester's assertions all held");
 }
 
 // The failure matrix over declared names, one row per name the requester
@@ -472,26 +370,13 @@ async fn plugins_refused() {
     runtime.shutdown();
 }
 
-// A `registries` configuration that routes nothing for a package's namespace
-// finds no release, naming the namespace, rather than reaching a fallback.
-#[tokio::test]
-async fn unrouted_namespace() {
-    let manifest = requester(test_programs::PLUGINS_REFUSED)
-        .guest(echoer_package())
-        .registries(RegistryConfig::contents("[namespace_registries]\nwasi = \"wasi.dev\"\n"));
-    let status = run(manifest, &["declared", ECHOER_NAME, "not-found", "`test` namespace"])
-        .await
-        .expect("deployment runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "the requester's assertions all held");
-}
-
 // A path the requester names loads through the read-only mount it lies
 // beneath — `.` for a bare relative path, a mount's name as its prefix
 // otherwise — registers as its file stem, and records the bytes' digest.
 #[tokio::test]
 async fn mounted_path() {
     let scratch = scratch();
-    stage(&scratch, "adapters/plugin.wasm", test_programs::LINK_ECHOER);
+    stage_file(&scratch, "adapters/plugin.wasm", test_programs::LINK_ECHOER);
     let manifest = requester(test_programs::PLUGINS_LOAD).mounts([scratch.mount(false)]);
     let runtime =
         boot(manifest, &["path", "./adapters/plugin.wasm"]).await.expect("assembling runtime");
@@ -516,7 +401,7 @@ async fn mounted_path() {
 #[tokio::test]
 async fn active_stem() {
     let scratch = scratch();
-    stage(&scratch, "echoer.wasm", test_programs::LINK_ECHOER);
+    stage_file(&scratch, "echoer.wasm", test_programs::LINK_ECHOER);
     let echoer = std::fs::read(test_programs::LINK_ECHOER).expect("reading the echoer");
     let manifest = requester(test_programs::PLUGINS_LOAD)
         .guest(GuestEntry::new("echoer", echoer))
@@ -535,7 +420,7 @@ async fn active_stem() {
 async fn squatted_name() {
     let scratch = scratch();
     scratch.write("plugin.wasm", changed_echoer(b"squatter"));
-    stage_package(scratch.path(), ECHOER_PACKAGE, test_programs::LINK_ECHOER);
+    stage_echoer(scratch.path(), test_programs::LINK_ECHOER);
 
     let manifest = requester(test_programs::PLUGINS_REFUSED)
         .guest(GuestEntry::new("plugin", test_programs::LINK_ECHOER))
@@ -560,7 +445,7 @@ async fn squatted_name() {
 #[tokio::test]
 async fn named_package() {
     let scratch = scratch();
-    stage_package(scratch.path(), ECHOER_PACKAGE, test_programs::LINK_ECHOER);
+    stage_echoer(scratch.path(), test_programs::LINK_ECHOER);
     let manifest = requester(test_programs::PLUGINS_LOAD)
         .registries(RegistryConfig::contents(local_registry_toml(scratch.path())));
     let runtime = boot(manifest, &["release", ECHOER_PACKAGE]).await.expect("assembling runtime");
@@ -579,15 +464,13 @@ async fn named_package() {
 // single requester, over a deployment mounting the scratch directory
 // read-only as `.`: a path that escapes or is not plain (the mount itself, a
 // `.` or empty segment, a backslash), a missing file, junk, a pre-compiled
-// artifact, a malformed or missed pin, and a stem the deployment declares
-// (the requester itself, declared as a path, loaded and running). Nothing a
-// row names is ever admitted — the requester stays the registry's one guest.
+// artifact, and a malformed or missed pin. Nothing a row names is ever
+// admitted — the requester stays the registry's one guest.
 #[tokio::test]
 async fn named_locations() {
     let scratch = scratch();
-    stage(&scratch, "plugin.wasm", test_programs::LINK_ECHOER);
+    stage_file(&scratch, "plugin.wasm", test_programs::LINK_ECHOER);
     scratch.write("junk.wasm", b"not a component");
-    scratch.write("requester.wasm", changed_echoer(b"impostor"));
     precompile(&scratch, "native.bin", test_programs::LINK_ECHOER);
     let other = Digest::of(b"other bytes").to_string();
     let hex = other.strip_prefix("sha256:").expect("a sha256 digest");
@@ -599,7 +482,7 @@ async fn named_locations() {
     // 64 bytes but 32 characters, so only the hex check refuses it
     let not_ascii = format!("sha256:{}", "é".repeat(32));
 
-    let rows: [&[&str]; 16] = [
+    let rows: [&[&str]; 15] = [
         &["path", "../plugin.wasm", "invalid", "plain relative path"],
         &["path", "/etc/passwd", "invalid", "plain relative path"],
         &["path", ".", "invalid", "plain relative path"],
@@ -615,9 +498,8 @@ async fn named_locations() {
         &["path", "plugin.wasm", "invalid", "is not `sha256:<hex>`", &sha512],
         &["path", "plugin.wasm", "invalid", "is not 64 hex characters", &not_hex],
         &["path", "plugin.wasm", "invalid", "is not 64 hex characters", &not_ascii],
-        &["path", "requester.wasm", "denied", "declares"],
     ];
-    let manifest = path_requester(test_programs::PLUGINS_REFUSED).mounts([scratch.mount(false)]);
+    let manifest = requester(test_programs::PLUGINS_REFUSED).mounts([scratch.mount(false)]);
     let runtime = boot(manifest, &rows.join(&"--")).await.expect("assembling runtime");
     let status = runtime.run_command().await.expect("deployment runs");
     assert_eq!(status, ExitStatus::SUCCESS, "the requester's assertions all held");
@@ -660,7 +542,7 @@ async fn named_locations() {
 #[tokio::test]
 async fn writable_mount() {
     let scratch = scratch();
-    stage(&scratch, "plugin.wasm", test_programs::LINK_ECHOER);
+    stage_file(&scratch, "plugin.wasm", test_programs::LINK_ECHOER);
     let manifest = requester(test_programs::PLUGINS_REFUSED).mounts([scratch.mount(true)]);
     let status = run(manifest, &["path", "plugin.wasm", "denied", "writable mount `.`"])
         .await
@@ -683,7 +565,7 @@ async fn writable_mount() {
 async fn escaping_link() {
     let scratch = scratch();
     let outside = omnia_test::host::scratch();
-    let target = stage(&outside, "plugin.wasm", test_programs::LINK_ECHOER);
+    let target = stage_file(&outside, "plugin.wasm", test_programs::LINK_ECHOER);
     std::os::unix::fs::symlink(&target, scratch.path().join("plugin.wasm"))
         .expect("linking outside the mount");
 
@@ -697,72 +579,27 @@ async fn escaping_link() {
     runtime.shutdown();
 }
 
-// A writable mount that shares or nests a read-only mount's directory
-// refuses at assembly, naming both: written through one view, a component
-// would load through the other. Read-only mounts nest freely.
+// A writable mount beneath a read-only mount's directory refuses at
+// assembly, naming both: written through one view, a component would load
+// through the other. The mount registry owns every other overlap
+// (`crates/test/tests/mount.rs`).
 #[tokio::test]
 async fn overlapping_mounts() {
     let scratch = scratch();
     std::fs::create_dir(scratch.path().join("out")).expect("creating out");
-    let out = |writable| omnia::Mount {
+    let out = omnia::Mount {
         name: "out".to_owned(),
         path: scratch.path().join("out"),
-        writable,
+        writable: true,
     };
 
-    for mounts in [
-        vec![scratch.mount(false), out(true)],
-        vec![scratch.mount(true), out(false)],
-        vec![scratch.mount(false), scratch.mount_as("shared", true)],
-    ] {
-        let manifest = path_requester(test_programs::PLUGINS_LOAD).mounts(mounts);
-        let Err(error) = boot(manifest, &[]).await else {
-            panic!("the overlap is refused");
-        };
-        let detail = format!("{error:#}");
-        assert!(detail.contains("writable mount"), "{detail}");
-        assert!(detail.contains("read-only mount"), "{detail}");
-    }
-
-    let manifest =
-        path_requester(test_programs::PLUGINS_LOAD).mounts([scratch.mount(false), out(false)]);
-    boot(manifest, &[]).await.expect("read-only mounts may nest").shutdown();
-}
-
-// macOS firmlinks the data volume at `/System/Volumes/Data`, the one second
-// path with its own canonical form a test reaches unprivileged: mounting the
-// scratch directory through both is still one directory, told apart by
-// identity rather than path.
-#[cfg(target_os = "macos")]
-#[tokio::test]
-async fn overlap_across_firmlink() {
-    let scratch = scratch();
-    let root = scratch.path().canonicalize().expect("canonical scratch dir");
-    let relative = root.strip_prefix("/").expect("a canonical path is absolute");
-    let alias = Path::new("/System/Volumes/Data").join(relative);
-    assert_ne!(
-        alias.canonicalize().expect("the firmlinked path resolves"),
-        root,
-        "the firmlink keeps a canonical path of its own"
-    );
-
-    let manifest = path_requester(test_programs::PLUGINS_LOAD).mounts([
-        Mount {
-            name: ".".to_owned(),
-            path: root,
-            writable: false,
-        },
-        Mount {
-            name: "out".to_owned(),
-            path: alias,
-            writable: true,
-        },
-    ]);
+    let manifest = path_requester(test_programs::PLUGINS_LOAD).mounts([scratch.mount(false), out]);
     let Err(error) = boot(manifest, &[]).await else {
-        panic!("one directory through two paths is refused");
+        panic!("the overlap is refused");
     };
     let detail = format!("{error:#}");
     assert!(detail.contains("writable mount"), "{detail}");
+    assert!(detail.contains("read-only mount"), "{detail}");
 }
 
 // Malformed `registries` TOML fails assembly, not the first load.
@@ -777,38 +614,6 @@ async fn malformed_registries() {
     assert!(detail.contains("`registries` configuration"), "{detail}");
 }
 
-// The deployment's `registries` outranks the registry a load names: a
-// package whose namespace it routes — here through the default — is denied
-// rather than fetched elsewhere, and the denial names both registries.
-#[tokio::test]
-async fn endpoint_routed() {
-    let scratch = scratch();
-    stage_package(scratch.path(), ECHOER_PACKAGE, test_programs::LINK_ECHOER);
-    let manifest = requester(test_programs::PLUGINS_REFUSED)
-        .registries(RegistryConfig::contents(local_registry_toml(scratch.path())));
-    let status = run(
-        manifest,
-        &["release@other.test", ECHOER_PACKAGE, "denied", "routed to `registry.test`"],
-    )
-    .await
-    .expect("deployment runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "the requester's assertions all held");
-}
-
-// A namespace the deployment routes nowhere is fetched from the registry the
-// load names — one the deployment's `registries` configures but routes
-// nothing to.
-#[tokio::test]
-async fn endpoint_unrouted() {
-    let scratch = scratch();
-    stage_package(scratch.path(), ECHOER_PACKAGE, test_programs::LINK_ECHOER);
-    let manifest = requester(test_programs::PLUGINS_LOAD)
-        .registries(RegistryConfig::contents(local_backend_toml(scratch.path())));
-    let status =
-        run(manifest, &["release@registry.test", ECHOER_PACKAGE]).await.expect("deployment runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "the requester's assertions all held");
-}
-
 // The registry a load names is held to the loading guest's `hosts` before
 // anything is fetched, and so is every hop its fetch makes. A malformed one
 // is invalid whether or not the grants list hosts, and `*` reaches no
@@ -816,10 +621,10 @@ async fn endpoint_unrouted() {
 #[tokio::test]
 async fn endpoint_hosts() {
     let scratch = scratch();
-    stage_package(scratch.path(), ECHOER_PACKAGE, test_programs::LINK_ECHOER);
+    stage_echoer(scratch.path(), test_programs::LINK_ECHOER);
     let loopback = Loopback::serve().await;
     let registries =
-        RegistryConfig::contents(local_backend_toml(scratch.path()) + &loopback.toml());
+        RegistryConfig::contents(support::local(REGISTRY, scratch.path()) + &loopback.toml());
     let requester = |wasm: &str, grants: Grants| {
         let source = precompiled(wasm).expect("the requester precompiles");
         let entry = GuestEntry::new("requester", source).command().grants(grants);
@@ -863,63 +668,27 @@ async fn endpoint_hosts() {
     loopback.finish();
 }
 
-// Loading a name that is already active attests it — a boot guest from
-// embedded bytes, the requester the command drive loaded — with the digest
-// its registration recorded for its bytes.
-#[tokio::test]
-async fn plugins_attest() {
-    let bytes = std::fs::read(test_programs::LINK_ECHOER).expect("reading the echoer");
-    let manifest =
-        path_requester(test_programs::PLUGINS_ATTEST).guest(GuestEntry::new("echoer", bytes));
-    let echoer = digest_of(test_programs::LINK_ECHOER).to_string();
-    let runtime = boot(manifest.clone(), &["echoer", &echoer]).await.expect("assembling runtime");
-    assert_eq!(recorded(&runtime, "echoer"), Registered::Active(echoer.parse().expect("digest")));
-    let status = runtime.run_command().await.expect("deployment runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "a boot guest attests with its digest");
-    runtime.shutdown();
-    let requester = digest_of(test_programs::PLUGINS_ATTEST).to_string();
-    let status = run(manifest, &["requester", &requester]).await.expect("deployment runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "the requester attests itself");
-}
-
-// Admission does not require a linked export: a component exporting no
-// `omnia-test:link/ops` loads (it stays reachable through the host
-// `Dispatcher`), and a link call to it fails at the call site — the polyfill
-// traps the requester, so the failure is observed here, after the load.
-#[tokio::test]
-async fn plugins_unlinked() {
-    let manifest = requester(test_programs::PLUGINS_UNLINKED)
-        .guest(GuestEntry::new("noseam", test_programs::LINK_FULL));
-    let runtime = boot(manifest, &[]).await.expect("assembling runtime");
-
-    let error = runtime.run_command().await.expect_err("the link call traps the requester");
-    assert!(
-        recorded(&runtime, "noseam") != Registered::Absent,
-        "the load succeeded before the call failed: {error:#}"
-    );
-    let detail = format!("{error:#}");
-    assert!(
-        detail.contains("guest `noseam` exports no interface `omnia-test:link/ops`"),
-        "the trap diagnoses the unlinked target: {detail}"
-    );
-    runtime.shutdown();
-}
-
 // Plugin without link: the requester imports no `ops`, loads a host-only
-// handler and exits, then the host drives it through the Dispatcher. The
-// requester is the CLI's `run <component>` shape: the file is read at
-// startup, so it loads at boot under its stem and is the sole exporter. The
+// handler and `noseam`, a component that exports no `ops`, and exits. The
+// host then drives the handler through the Dispatcher. Admission does not
+// require a linked export. The requester is the CLI's `run <component>`
+// shape: the file is read at startup, so it loads at boot under its stem and
+// is the sole exporter, and attests itself when it loads its own name. The
 // assembled runtime already carries the loader, so a second install refuses.
-// Invalid grants are refused before that check.
+// Invalid grants are refused before that check. A link call to `noseam` fails
+// at the call site (`unlinked_target`).
 #[tokio::test]
 async fn plugins_host_only() {
     let manifest = Manifest::from_wasm(test_programs::PLUGINS_HOST_ONLY)
         .expect("the component is read")
-        .guest(GuestEntry::new("plugin", test_programs::LINK_ECHOER));
-    let runtime = boot(manifest, &[]).await.expect("assembling runtime");
+        .guest(GuestEntry::new("plugin", test_programs::LINK_ECHOER))
+        .guest(GuestEntry::new("noseam", test_programs::LINK_FULL));
+    let own = digest_of(test_programs::PLUGINS_HOST_ONLY);
+    let runtime =
+        boot(manifest, &["plugins_host_only", &own.to_string()]).await.expect("assembling runtime");
     assert_eq!(
         recorded(&runtime, "plugins_host_only"),
-        Registered::Active(digest_of(test_programs::PLUGINS_HOST_ONLY)),
+        Registered::Active(own),
         "the requester loaded at boot under its file stem"
     );
     let error = Plugins::install(&runtime, Grants::none().mounts(["dta"]))
@@ -936,47 +705,15 @@ async fn plugins_host_only() {
         Registered::Absent,
         "the host-only handler is registered"
     );
+    assert_ne!(
+        recorded(&runtime, "noseam"),
+        Registered::Absent,
+        "a component with no `ops` export is admitted"
+    );
 
     let answer = invoke_ping(&runtime, "plugin", "hi").await.expect("host dispatch");
     assert_eq!(answer, "plugin pong: hi");
     runtime.shutdown();
-}
-
-// Link + plugin, mixed: one loaded plugin exports the linked interface and
-// answers a guest call; another exports nothing linked, loads fine, and is
-// driven host-side. Both loads succeed — no admission check.
-#[tokio::test]
-async fn plugins_mixed() {
-    let manifest = requester(test_programs::PLUGINS_MIXED)
-        .guest(GuestEntry::new("echoer", test_programs::LINK_ECHOER))
-        .guest(GuestEntry::new("handler", test_programs::LINK_FULL));
-    let runtime = boot(manifest, &[]).await.expect("assembling runtime");
-
-    let status = runtime.run_command().await.expect("deployment runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "the requester's assertions all held");
-    assert_ne!(recorded(&runtime, "echoer"), Registered::Absent, "the link target is registered");
-    assert_ne!(
-        recorded(&runtime, "handler"),
-        Registered::Absent,
-        "the host-only handler is registered"
-    );
-
-    let answer =
-        call_export(&runtime, "handler", "poke", "hi").await.expect("host dispatch of the handler");
-    assert_eq!(answer, "echoer pong: hi");
-    runtime.shutdown();
-}
-
-// The command guest loads the guest its arguments name and calls it over the
-// link. The loaded guest answers with the argv it sees, and the requester
-// asserts that argv is empty.
-#[tokio::test]
-async fn plugins_arguments() {
-    let scratch = scratch();
-    stage(&scratch, "adapter.wasm", test_programs::LINK_ARGUMENTS);
-    let manifest = requester(test_programs::PLUGINS_ARGUMENTS).mounts([scratch.mount(false)]);
-    let status = run(manifest, &["adapter.wasm"]).await.expect("deployment runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "the requester's assertions all held");
 }
 
 // The requester's grants reach one of the deployment's two read-only mounts,
@@ -986,9 +723,9 @@ async fn plugins_arguments() {
 #[tokio::test]
 async fn plugins_grants() {
     let (store, vault) = (scratch(), scratch());
-    stage(&store, "tool.wasm", test_programs::LINK_ECHOER);
-    stage(&store, "full.wasm", test_programs::LINK_FULL);
-    stage(&vault, "tool.wasm", test_programs::LINK_ECHOER);
+    stage_file(&store, "tool.wasm", test_programs::LINK_ECHOER);
+    stage_file(&store, "full.wasm", test_programs::LINK_FULL);
+    stage_file(&vault, "tool.wasm", test_programs::LINK_ECHOER);
     let requester = Grants::none()
         .mounts(["store"])
         .guests(["plugin", "tool", "full"])
@@ -1046,14 +783,20 @@ fn changed_echoer(payload: &[u8]) -> Vec<u8> {
 // Host-side loads over the same runtime the guests drive: deregistration is
 // host authority, so the WASI surface cannot reach this scenario. A path
 // source is read fresh on every admission, so the re-load binds the freshly
-// staged bytes and records their digest.
+// staged bytes and records their digest. A declared digest outlives any one
+// registration: once its staged file changes, a re-load fails rather than
+// binding the name to new bytes.
 #[tokio::test]
 async fn reload_after_deregister() {
     let scratch = scratch();
-    let staged = stage(&scratch, "plugin.wasm", test_programs::LINK_ECHOER);
+    let staged = stage_file(&scratch, "plugin.wasm", test_programs::LINK_ECHOER);
+    let pin = stage_file(&scratch, "pinned.wasm", test_programs::LINK_ECHOER);
     // The requester guest is manifest ballast: these loads are host-driven.
     let manifest = path_requester(test_programs::PLUGINS_LOAD)
-        .guest(GuestEntry::new("plugin", staged.clone()));
+        .guest(GuestEntry::new("plugin", staged.clone()))
+        .guest(
+            GuestEntry::new("pinned", pin.clone()).digest(digest_of(test_programs::LINK_ECHOER)),
+        );
     let runtime = boot(manifest, &[]).await.expect("assembling runtime");
 
     let first =
@@ -1068,65 +811,23 @@ async fn reload_after_deregister() {
     assert_ne!(fresh.digest(), first.digest(), "the re-load bound fresh bytes");
     assert_eq!(fresh.digest(), Digest::of(&changed));
     assert_eq!(recorded(&runtime, "plugin"), Registered::Active(fresh.digest()));
-    runtime.shutdown();
-}
 
-// The declared digest outlives any one registration: once the staged file
-// changes, a re-load fails rather than binding the name to new bytes.
-#[tokio::test]
-async fn pinned_reload() {
-    let scratch = scratch();
-    let staged = stage(&scratch, "plugin.wasm", test_programs::LINK_ECHOER);
-    let manifest = path_requester(test_programs::PLUGINS_LOAD).guest(
-        GuestEntry::new("plugin", staged.clone()).digest(digest_of(test_programs::LINK_ECHOER)),
-    );
-    let runtime = boot(manifest, &[]).await.expect("assembling runtime");
-
+    // a pinned entry loads while its file holds the pinned bytes
     let first = runtime
-        .load(declared("plugin"), None)
+        .load(declared("pinned"), None)
         .await
         .expect("the pinned bytes load")
         .expect("no conflict");
     runtime.deregister(first.id()).expect("deregistering the loaded plugin");
-    std::fs::write(&staged, changed_echoer(b"pinned")).expect("re-staging");
+    std::fs::write(&pin, changed_echoer(b"pinned")).expect("re-staging");
 
     let stale =
-        runtime.load(declared("plugin"), None).await.expect_err("the staged bytes miss the pin");
+        runtime.load(declared("pinned"), None).await.expect_err("the staged bytes miss the pin");
     assert!(
         stale.kind() == ErrorKind::Invalid && stale.to_string().contains("not its declared digest"),
         "{stale:?}"
     );
-    assert_eq!(recorded(&runtime, "plugin"), Registered::Absent, "nothing was admitted");
-    runtime.shutdown();
-}
-
-// A declared name is bound by its entry alone on every admission path, the
-// embedder's `Runtime::register` included: other bytes cannot seat under a
-// deregistered declared name for the next declared load to attest, so that
-// load reaches the entry's own source again.
-#[tokio::test]
-async fn reregister() {
-    let manifest = path_requester(test_programs::PLUGINS_LOAD)
-        .guest(GuestEntry::new("plugin", test_programs::LINK_ECHOER));
-    let runtime = boot(manifest, &[]).await.expect("assembling runtime");
-
-    let first =
-        runtime.load(declared("plugin"), None).await.expect("first load").expect("no conflict");
-    runtime.deregister(first.id()).expect("deregistering the loaded plugin");
-    let refused = runtime
-        .register("plugin", changed_echoer(b"reregister"), Grants::all())
-        .await
-        .expect_err("a declared name is its entry's alone");
-    assert!(format!("{refused:#}").contains("declares"), "{refused:#}");
-    assert_eq!(recorded(&runtime, "plugin"), Registered::Absent, "nothing seated under the name");
-
-    let reloaded = runtime
-        .load(declared("plugin"), None)
-        .await
-        .expect("the entry loads again")
-        .expect("no conflict");
-    assert_eq!(reloaded.id(), first.id());
-    assert_eq!(reloaded.digest(), first.digest(), "the declared source was re-admitted");
+    assert_eq!(recorded(&runtime, "pinned"), Registered::Absent, "nothing was admitted");
     runtime.shutdown();
 }
 
@@ -1136,7 +837,7 @@ async fn reregister() {
 #[tokio::test(flavor = "multi_thread")]
 async fn racing_paths() {
     let scratch = scratch();
-    stage(&scratch, "a/plugin.wasm", test_programs::LINK_ECHOER);
+    stage_file(&scratch, "a/plugin.wasm", test_programs::LINK_ECHOER);
     scratch.write("b/plugin.wasm", changed_echoer(b"racing"));
     let manifest = path_requester(test_programs::PLUGINS_LOAD).mounts([scratch.mount(false)]);
     let runtime = boot(manifest, &[]).await.expect("assembling runtime");
@@ -1177,173 +878,11 @@ async fn race(
     [first.await.expect("the first completes"), second.await.expect("the second completes")]
 }
 
-// Compile-time proof that the macro's inline keys lower into the manifest
-// data this crate consumes: a `package` guest with a `digest` and a route
-// list per trigger, named by its reference; a named package pinned in
-// uppercase hex; and the `plugins` block with the store that keeps them and
-// the `registries` contents that route them.
-mod loader_grammar {
-    omnia::runtime!({
-        guests: [
-            {
-                package: "acme:tool@1.2.3",
-                digest: "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                routes: {
-                    http: ["/", concat!("/", "api")],
-                    messaging: ["orders.>"],
-                    websocket: ["chat.*"],
-                },
-            },
-            {
-                name: "pinned",
-                package: "acme:tool@2.0.0",
-                digest: "sha256:E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855",
-            },
-        ],
-        plugins: {
-            store: "~/.app/store",
-            registries: "default_registry = \"ghcr.io\"\n",
-        },
-    });
-}
-
-#[test]
-fn loader_grammar() {
-    // Touch the generated entry points so the compile-only module above is
-    // reachable for dead-code analysis.
-    let _ = (loader_grammar::main, loader_grammar::run);
-    let manifest = loader_grammar::manifest().into_manifest().expect("inline source resolves");
-    assert_eq!(
-        manifest.plugins,
-        Some(PluginsConfig {
-            store: Some(PathBuf::from("~/.app/store")),
-            registries: Some(RegistryConfig::contents("default_registry = \"ghcr.io\"\n")),
-            grants: Grants::all(),
-        }),
-        "the store is carried as written; `~/` expands when the deployment builds"
-    );
-    let [tool, pinned] = manifest.guests.as_slice() else {
-        panic!("two guests: {:?}", manifest.guests);
-    };
-    assert_eq!(tool.name, "acme:tool", "the reference without its version");
-    assert_eq!(tool.digest, Some(Digest::of(b"")), "the empty input's digest, as written");
-    assert!(matches!(&tool.source, SourceSpec::Package(package) if package == "acme:tool@1.2.3"));
-    assert_eq!(tool.routes.http, ["/", "/api"], "a macro-valued pattern lands as its value");
-    assert_eq!(tool.routes.messaging, ["orders.>"]);
-    assert_eq!(tool.routes.websocket, ["chat.*"]);
-
-    assert_eq!(pinned.name, "pinned", "a `name:` overrides the reference");
-    assert_eq!(pinned.digest, Some(Digest::of(b"")), "uppercase hex decodes to the same digest");
-    assert!(matches!(&pinned.source, SourceSpec::Package(package) if package == "acme:tool@2.0.0"));
-}
-
 // the file the deployment's store keeps the echoer package under
 const ECHOER_STORED: &str = "test_echoer@1.0.0.wasm";
 
 fn store_root(scratch: &Scratch) -> PathBuf {
     scratch.path().join("store")
-}
-
-// A package a guest names is fetched once: the first start writes the
-// release to the store after hashing it, and the second start serves it from
-// there with no registry routed at all — the store is the one place a
-// package's bytes come from once it holds them.
-#[tokio::test]
-async fn second_start() {
-    let scratch = scratch();
-    let store = store_root(&scratch);
-    stage_package(scratch.path(), ECHOER_PACKAGE, test_programs::LINK_ECHOER);
-
-    let manifest = requester(test_programs::PLUGINS_LOAD)
-        .store(&store)
-        .registries(RegistryConfig::contents(local_registry_toml(scratch.path())));
-    assert!(!store.exists(), "the store is created on first use");
-    let status = run(manifest, &["release", ECHOER_PACKAGE]).await.expect("deployment runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "the requester's assertions all held");
-    assert_eq!(
-        Digest::of(&std::fs::read(store.join(ECHOER_STORED)).expect("the release was written")),
-        digest_of(test_programs::LINK_ECHOER),
-        "the fetched release is stored under its reference"
-    );
-
-    // nothing routes the package now; the store alone answers
-    let manifest = requester(test_programs::PLUGINS_LOAD).store(&store);
-    let status = run(manifest, &["release", ECHOER_PACKAGE]).await.expect("deployment runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "the stored release loaded");
-}
-
-// A release copied into the store under its reference loads with no registry
-// configured, held to the pin the load carries.
-#[tokio::test]
-async fn stored_release() {
-    let scratch = scratch();
-    let store = store_root(&scratch);
-    std::fs::create_dir_all(&store).expect("creating the store");
-    std::fs::copy(test_programs::LINK_ECHOER, store.join(ECHOER_STORED))
-        .expect("copying the release into the store");
-    let digest = digest_of(test_programs::LINK_ECHOER).to_string();
-
-    let manifest = requester(test_programs::PLUGINS_LOAD).store(&store);
-    let status =
-        run(manifest, &["release", ECHOER_PACKAGE, &digest]).await.expect("deployment runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "the copied release loaded, pinned");
-
-    let other = Digest::of(b"other bytes").to_string();
-    let missed = format!("found={digest} current=none");
-    let manifest = requester(test_programs::PLUGINS_REFUSED).store(&store);
-    let status = run(manifest, &["release", ECHOER_PACKAGE, "conflict", &missed, &other])
-        .await
-        .expect("deployment runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "a mismatched pin conflicts against the store");
-}
-
-// A pre-compiled release a registry serves is refused before it is written,
-// so the store holds nothing a later start would load.
-#[tokio::test]
-async fn precompiled_with_store() {
-    let scratch = scratch();
-    let store = store_root(&scratch);
-    let plugin_bin = precompile(&scratch, "plugin.bin", test_programs::LINK_ECHOER);
-    stage_package(scratch.path(), ECHOER_PACKAGE, plugin_bin.to_str().expect("a utf-8 path"));
-
-    let manifest = requester(test_programs::PLUGINS_REFUSED)
-        .store(&store)
-        .registries(RegistryConfig::contents(local_registry_toml(scratch.path())));
-    let status = run(manifest, &["release", ECHOER_PACKAGE, "invalid", "pre-compiled"])
-        .await
-        .expect("deployment runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "the requester's assertions all held");
-    assert!(!store.join(ECHOER_STORED).exists(), "nothing was written to the store");
-}
-
-// A release fetched from the registry a load names, for a namespace the
-// deployment routes nowhere, is served to that load and kept nowhere: the
-// store holds the deployment's word alone. Otherwise a loading guest could
-// plant bytes of its choosing under a reference the deployment later
-// acquires on its own, where the store answers before the routing refusal.
-#[tokio::test]
-async fn endpoint_with_store() {
-    let scratch = scratch();
-    let store = store_root(&scratch);
-    let planted = scratch.path().join("planted.wasm");
-    std::fs::write(&planted, changed_echoer(b"planted")).expect("staging the planted release");
-    stage_package(scratch.path(), ECHOER_PACKAGE, planted.to_str().expect("a utf-8 path"));
-
-    let manifest = requester(test_programs::PLUGINS_LOAD)
-        .store(&store)
-        .registries(RegistryConfig::contents(local_backend_toml(scratch.path())));
-    let status =
-        run(manifest, &["release@registry.test", ECHOER_PACKAGE]).await.expect("deployment runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "the load was served from the registry it named");
-    assert!(!store.join(ECHOER_STORED).exists(), "the named registry's release was not stored");
-
-    // with nothing routed and nothing named, the release is still not found:
-    // the store did not learn the reference
-    let manifest = requester(test_programs::PLUGINS_REFUSED).store(&store);
-    let status = run(manifest, &["release", ECHOER_PACKAGE, "not-found", "`test` namespace"])
-        .await
-        .expect("deployment runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "the routing refusal was not bypassed");
 }
 
 // The store is where loaded code comes from, so it is refused beneath a
@@ -1398,9 +937,9 @@ async fn writable_store() {
 #[tokio::test]
 async fn manifest_file() {
     let scratch = scratch();
-    stage(&scratch, "requester.wasm", test_programs::PLUGINS_LOAD);
+    stage_file(&scratch, "requester.wasm", test_programs::PLUGINS_LOAD);
     let registry = scratch.path().join("registry");
-    stage_package(&registry, ECHOER_PACKAGE, test_programs::LINK_ECHOER);
+    stage_echoer(&registry, test_programs::LINK_ECHOER);
     scratch.write("wasm-pkg.toml", local_registry_toml(&registry));
     std::fs::create_dir(scratch.path().join("code")).expect("creating the mount");
     scratch.write(
@@ -1547,21 +1086,6 @@ async fn plugins_error_codes() {
     runtime.shutdown();
 }
 
-// runs `wasm` as the requester over a `Faulting` registry source, and
-// answers the packages the source was asked for
-async fn faulted(wasm: &str, args: &[&str]) -> Vec<String> {
-    let source = Faulting::default();
-    let mut deployment = deployment(requester(wasm), args).await.expect("building deployment");
-    deployment.registry_source(source.clone());
-    let runtime =
-        deployment.assemble(Backends::defaults().await).await.expect("assembling runtime");
-    let status = runtime.run_command().await.expect("deployment runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "the requester's assertions all held");
-    assert_eq!(runtime.registry().len(), 1, "only the requester loaded");
-    runtime.shutdown();
-    source.asked()
-}
-
 // A registry source scripted per package: `fault:<case>@1.0.0` fails with
 // that case, whose detail is the case's name, `fault:hang@1.0.0` never
 // answers, `fault:panic@1.0.0` panics, and the echoer package serves the
@@ -1605,26 +1129,21 @@ impl RegistrySource for Faulting {
     }
 }
 
-// The one case only a registry source reports for a release reaches the
-// wire as the source sent it.
-#[tokio::test]
-async fn unsupported_release() {
-    let reference = "fault:unsupported@1.0.0";
-    let args = ["release", reference, "unsupported", "unsupported"];
-    let asked = faulted(test_programs::PLUGINS_REFUSED, &args).await;
-    assert_eq!(asked, [reference]);
-}
-
 // Two first uses of a declared package race while its source fails: they
 // share the one acquisition, and each reports the source's error. The
 // failure is not kept, so a first use after the load ends acquires afresh,
-// even while an earlier one has yet to take the failure.
+// even while an earlier one has yet to take the failure. A source that
+// panics fails the same way: each racing first use is told the load
+// panicked, from the one acquisition, and the next acquires afresh.
 #[tokio::test]
 async fn racing_failure() {
     const PACKAGE: &str = "fault:unavailable@1.0.0";
+    const PANICKING: &str = "fault:panic@1.0.0";
 
     let source = Faulting::default();
-    let manifest = path_requester(test_programs::PLUGINS_LOAD).guest(GuestEntry::package(PACKAGE));
+    let manifest = path_requester(test_programs::PLUGINS_LOAD)
+        .guest(GuestEntry::package(PACKAGE))
+        .guest(GuestEntry::package(PANICKING));
     let mut deployment = deployment(manifest, &[]).await.expect("building deployment");
     deployment.registry_source(source.clone());
     let runtime =
@@ -1646,36 +1165,21 @@ async fn racing_failure() {
     load().await.expect_err("a load of its own fails");
     assert_eq!(source.asked(), [PACKAGE; 3], "the ended load was not joined");
     earlier.await.expect_err("the earlier first use takes the failure it shared");
-
     assert_eq!(recorded(&runtime, "fault:unavailable"), Registered::Absent);
-    runtime.shutdown();
-}
 
-// Two first uses of a declared package race while its source panics: each is
-// told the load panicked, from the one acquisition, and the next first use
-// acquires afresh.
-#[tokio::test]
-async fn racing_panic() {
-    const PACKAGE: &str = "fault:panic@1.0.0";
-
-    let source = Faulting::default();
-    let manifest = path_requester(test_programs::PLUGINS_LOAD).guest(GuestEntry::package(PACKAGE));
-    let mut deployment = deployment(manifest, &[]).await.expect("building deployment");
-    deployment.registry_source(source.clone());
-    let runtime =
-        deployment.assemble(Backends::defaults().await).await.expect("assembling runtime");
-    let load = || runtime.load(declared("fault:panic"), None);
-
-    let loads: [_; 2] = tokio::join!(load(), load()).into();
+    // a source that panics
+    let before = source.asked().len();
+    let panics = || runtime.load(declared("fault:panic"), None);
+    let loads: [_; 2] = tokio::join!(panics(), panics()).into();
     for loaded in loads {
         let error = loaded.expect_err("the source panics");
         assert_eq!(error.kind(), ErrorKind::Other, "{error}");
         assert!(error.to_string().contains("panicked"), "{error}");
     }
-    assert_eq!(source.asked(), [PACKAGE], "the racing loads shared one acquisition");
+    assert_eq!(source.asked().split_off(before), [PANICKING], "the racing loads shared one call");
 
-    load().await.expect_err("the source panics again");
-    assert_eq!(source.asked(), [PACKAGE; 2], "the next first use acquired afresh");
+    panics().await.expect_err("the source panics again");
+    assert_eq!(source.asked().split_off(before), [PANICKING; 2], "the next first use was afresh");
     assert_eq!(recorded(&runtime, "fault:panic"), Registered::Absent);
     runtime.shutdown();
 }

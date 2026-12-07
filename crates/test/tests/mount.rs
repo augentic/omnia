@@ -81,6 +81,31 @@ async fn beneath_writable() {
     }
 }
 
+// macOS firmlinks the data volume at `/System/Volumes/Data`, the one second
+// path with its own canonical form a test reaches unprivileged: mounting the
+// scratch directory through both is still one directory, told apart by
+// identity rather than path.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn firmlinked_path() {
+    let scratch = scratch();
+    let root = scratch.path().canonicalize().expect("canonical scratch dir");
+    let relative = root.strip_prefix("/").expect("a canonical path is absolute");
+    let alias = Path::new("/System/Volumes/Data").join(relative);
+    assert_ne!(
+        alias.canonicalize().expect("the firmlinked path resolves"),
+        root,
+        "the firmlink keeps a canonical path of its own"
+    );
+
+    let mounts = [mount(".", &root, false), mount("out", &alias, true)];
+    let Err(error) = boot(mounts, "original").await else {
+        panic!("one directory through two paths is refused");
+    };
+    let detail = format!("{error:#}");
+    assert!(detail.contains("writable mount"), "{detail}");
+}
+
 // No guest can write through either mount, so read-only mounts nest.
 #[tokio::test]
 async fn nested_read_only() {

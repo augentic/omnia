@@ -41,7 +41,6 @@ hyper-util = { workspace = true, features = ["tokio"] }
 omnia = { path = "../omnia", features = ["loader", "link"] }
 omnia-test = { path = "../test", default-features = false, features = ["host"] }
 omnia-wasi-otel = { path = "../wasi-otel" }
-serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 tempfile.workspace = true
 test-programs.workspace = true
