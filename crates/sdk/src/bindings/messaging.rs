@@ -3,7 +3,7 @@
 //   * runtime_path: "wasip3::wit_bindgen::rt"
 //   * with "omnia:types/types@0.1.0" = "crate::bindings::imports::omnia::types::types"
 //   * with "omnia:messaging/types@0.1.0" = "crate::bindings::imports::omnia::messaging::types"
-//   * type_section_suffix: "rust-omnia-sdk-0.39.0-messaging-world"
+//   * type_section_suffix: "rust-omnia-sdk-0.40.0-messaging-world"
 //   * default-bindings-module: "$crate"
 //   * export-macro-name: _export_messaging
 //   * pub-export-macro
@@ -476,7 +476,7 @@ macro_rules! __export_messaging_impl {
         with_types_in $($path_to_types_root)*::
         exports::omnia::messaging::incoming_handler); const _ : () = { #[rustfmt::skip]
         #[cfg_attr(target_family = "wasm", unsafe (link_section =
-        "component-type:wit-bindgen:0.64.0:omnia:sdk@0.39.0:messaging:imports and exportsrust-omnia-sdk-0.39.0-messaging-world"))]
+        "component-type:wit-bindgen:0.64.0:omnia:sdk@0.40.0:messaging:imports and exportsrust-omnia-sdk-0.40.0-messaging-world"))]
         #[doc(hidden)] #[allow(clippy::octal_escapes)] pub static
         __WIT_BINDGEN_COMPONENT_TYPE : [u8; 893] = *
         b"\
@@ -498,11 +498,11 @@ ms\x17\x04\0\x07release\x03\0\x18\x01q\x02\x06reject\x01s\0\x07release\x01\x19\0
 \x03\x02\x03\0\x01\x08delivery\x02\x03\0\x01\x06settle\x01B\x07\x02\x03\x02\x01\x04\
 \x04\0\x08delivery\x03\0\0\x02\x03\x02\x01\x05\x04\0\x06settle\x03\0\x02\x01j\0\x01\
 \x03\x01C\x01\x08delivery\x01\0\x04\x04\0\x06handle\x01\x05\x04\0&omnia:messagin\
-g/incoming-handler@0.1.0\x05\x06\x04\0\x1aomnia:sdk/messaging@0.39.0\x04\0\x0b\x0f\
+g/incoming-handler@0.1.0\x05\x06\x04\0\x1aomnia:sdk/messaging@0.40.0\x04\0\x0b\x0f\
 \x01\0\x09messaging\x03\0\0\0G\x09producers\x01\x0cprocessed-by\x02\x0dwit-compo\
 nent\x070.264.0\x10wit-bindgen-rust\x060.64.0";
         #[cfg(not(target_family = "wasm"))] const _ : () = { #[unsafe (export_name =
-        "__wit_bindgen_world_omniaX3AsdkX400X2E39X2E0X2Fmessagingrust_omnia_sdk_0X2E39X2E0_messaging_world")]
+        "__wit_bindgen_world_omniaX3AsdkX400X2E40X2E0X2Fmessagingrust_omnia_sdk_0X2E40X2E0_messaging_world")]
         unsafe extern "C" fn __wit_bindgen_world(len : * mut usize) -> * const u8 { if !
         len.is_null() { unsafe { * len = __WIT_BINDGEN_COMPONENT_TYPE.len(); } }
         __WIT_BINDGEN_COMPONENT_TYPE.as_ptr() } }; };
@@ -514,7 +514,7 @@ pub use __export_messaging_impl as _export_messaging;
 #[cfg_attr(
     target_family = "wasm",
     unsafe(
-        link_section = "component-type:wit-bindgen:0.64.0:omnia:sdk@0.39.0:messaging-with-all-of-its-exports-removed:encoded worldrust-omnia-sdk-0.39.0-messaging-world"
+        link_section = "component-type:wit-bindgen:0.64.0:omnia:sdk@0.40.0:messaging-with-all-of-its-exports-removed:encoded worldrust-omnia-sdk-0.40.0-messaging-world"
     )
 )]
 #[doc(hidden)]
@@ -535,13 +535,13 @@ tadata\x0a\x04\0\x07message\x03\0\x10\x01k\x0c\x01ky\x01k\x03\x01r\x07\x05topic\
 ms\x17\x04\0\x07release\x03\0\x18\x01q\x02\x06reject\x01s\0\x07release\x01\x19\0\
 \x04\0\x06settle\x03\0\x1a\x01i\x0d\x01j\x01\x1c\x01\x01\x01C\x01\x04names\0\x1d\
 \x04\0\x16[static]client.connect\x01\x1e\x03\0\x1bomnia:messaging/types@0.1.0\x05\
-\x03\x04\0:omnia:sdk/messaging-with-all-of-its-exports-removed@0.39.0\x04\0\x0b/\
+\x03\x04\0:omnia:sdk/messaging-with-all-of-its-exports-removed@0.40.0\x04\0\x0b/\
 \x01\0)messaging-with-all-of-its-exports-removed\x03\0\0\0G\x09producers\x01\x0c\
 processed-by\x02\x0dwit-component\x070.264.0\x10wit-bindgen-rust\x060.64.0";
 #[cfg(not(target_family = "wasm"))]
 const _: () = {
     #[unsafe(
-        export_name = "__wit_bindgen_world_omniaX3AsdkX400X2E39X2E0X2Fmessaging_with_all_of_its_exports_removedrust_omnia_sdk_0X2E39X2E0_messaging_world"
+        export_name = "__wit_bindgen_world_omniaX3AsdkX400X2E40X2E0X2Fmessaging_with_all_of_its_exports_removedrust_omnia_sdk_0X2E40X2E0_messaging_world"
     )]
     unsafe extern "C" fn __wit_bindgen_world(len: *mut usize) -> *const u8 {
         if !len.is_null() {
