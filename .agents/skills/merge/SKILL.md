@@ -43,10 +43,11 @@ Never publish to Delta's filesystem remote `local`.
 3. Follow the repository's contribution and governance instructions. Check for
    prior issue discussion and link the issue when required. Apply its test,
    release, versioning, and documentation rules.
-4. If `HEAD` is on the target branch, the default branch, or any branch you may
-   not push, such as a protected or `release-*` branch, create and switch to a
-   dedicated feature branch before staging or committing, so that branch never
-   advances locally. Stage only authorized changes and
+4. Create and switch to a new feature branch for the named work before staging
+   or committing. Never commit on the target, default, `release-*`, or any
+   other protected branch. A backport is also a new feature branch, whose PR
+   targets the release branch. Reuse an existing branch only when it is this
+   work's own feature branch with an open PR. Stage only authorized changes and
    inspect the complete staged diff. Where DCO sign-off is required, confirm
    the contributor's real-name identity and acceptance before adding it. Commit
    non-interactively with a concise subject and all required sign-offs.
