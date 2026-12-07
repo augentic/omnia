@@ -78,8 +78,11 @@ than guessing. Create a PR only on first submission or explicit instruction.
    the fetched commit as `$start` for a new PR. Stop if either command fails:
 
    ```sh
+   set -e
+   : "${base:?}"
    git fetch origin "+refs/heads/$base:refs/remotes/origin/$base"
    start=$(git rev-parse --verify "refs/remotes/origin/$base^{commit}")
+   printf 'Fetched base: %s\n' "$start"
    ```
 
 2. Inspect the index, working tree and untracked files. **Capture uncommitted
@@ -115,10 +118,13 @@ than guessing. Create a PR only on first submission or explicit instruction.
    pushed. Stop if any check fails:
 
    ```sh
+   set -e
+   : "${candidate_dir:?}" "${start:?}"
    candidate=$(git -C "$candidate_dir" rev-parse --verify 'HEAD^{commit}')
    git -C "$candidate_dir" merge-base --is-ancestor "$start" "$candidate"
    git -C "$candidate_dir" log --show-signature "$start..$candidate"
    git -C "$candidate_dir" diff "$start...$candidate"
+   printf 'Inspected candidate: %s\n' "$candidate"
    ```
 
    Every new commit must be signed and signed off, and the diff must match
@@ -131,10 +137,12 @@ than guessing. Create a PR only on first submission or explicit instruction.
 1. For an update, recheck the same PR before pushing. If it closed, changed
    base or head branch, or its `headRefOid` no longer equals `$start`, stop
    and reassess. For a new PR, verify the proposed topic name is unused on
-   `origin`. Push the inspected SHA, not a worktree's current `HEAD`:
+   `origin`. If the push runs in a fresh shell, supply the recorded worktree
+   path, inspected SHA and verified branch there. If any value was lost,
+   repeat inspection and the PR or branch check; never substitute `HEAD`.
 
    ```sh
-   git -C "$candidate_dir" push origin "$candidate:refs/heads/$branch"
+   git -C "${candidate_dir:?}" push origin "${candidate:?}:refs/heads/${branch:?}"
    ```
 
    Never force-push. If a concurrent update rejects the push, fetch and compare
