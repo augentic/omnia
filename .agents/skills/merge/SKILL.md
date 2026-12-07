@@ -74,11 +74,12 @@ than guessing. Create a PR only on first submission or explicit instruction.
 
 ## Prepare the topic branch
 
-1. Fetch `$base` into its tracking ref, even in a single-branch clone. Stop if
-   the fetch fails:
+1. Fetch `$base` into its tracking ref, even in a single-branch clone. Record
+   the fetched commit as `$start` for a new PR. Stop if either command fails:
 
    ```sh
    git fetch origin "+refs/heads/$base:refs/remotes/origin/$base"
+   start=$(git rev-parse --verify "refs/remotes/origin/$base^{commit}")
    ```
 
 2. Inspect the index, working tree and untracked files. **Capture uncommitted
@@ -92,26 +93,35 @@ than guessing. Create a PR only on first submission or explicit instruction.
    (`GIT_EDITOR=true git commit -s -S -m "$title"`).
    For already committed work, use the existing commits instead.
 3. Never push to `$base`, the default branch, `release-*`, or another protected
-   or long-lived branch. Prepare the candidate for the selected path:
+   or long-lived branch. Set `$candidate_dir` to the absolute path of the
+   worktree where the final PR commit will be prepared:
    - **Existing PR:** run `git fetch origin "+refs/heads/$branch:refs/remotes/origin/$branch"`.
-     Start from that remote tip in a clean worktree; confirm it matches the PR's
-     `headRefOid`. Apply only the thread edits still missing there, preserving
+     Confirm the fetched tip matches the PR's recorded `headRefOid`. For this
+     update, set `$start` to that SHA and start the clean worktree there.
+     Apply only the thread edits still missing there, preserving
      commits and edits added by reviewers or collaborators. Do not replace whole
      files from a stale parent checkout or rebase the published branch. If the
      change is already present, return the verified PR URL without pushing.
    - **New PR, same line:** use a dedicated topic branch for the thread's unpublished
-     commits. From the clean topic, rebase with `GIT_EDITOR=true git rebase -S "origin/$base"`.
-   - **New backport or mixed history:** start a fresh `$branch` at `origin/$base`
-     (`git switch --no-track -c "$branch" "origin/$base"` in a clean worktree).
+     commits. From the clean topic, rebase with `GIT_EDITOR=true git rebase -S "$start"`.
+   - **New backport or mixed history:** start a fresh `$branch` at the fetched base
+     (`git switch --no-track -c "$branch" "$start"` in a clean worktree).
      Replay only the named commits, oldest first, with
      `GIT_EDITOR=true git cherry-pick -x -s -S <commit>`. Never rebase or merge
      the development line onto a release line.
 
    Stop if the intended resolution of a conflict is unclear.
-4. Inspect the commits and diff you are about to publish. Use the fetched PR
-   head as `$start` for an update, or `origin/$base` for a new PR. Check
-   `git log --show-signature "$start..HEAD"` and `git diff "$start...HEAD"`:
-   every new commit must be signed and signed off, and the diff must match
+4. Pin the finished commit in that worktree and inspect exactly what will be
+   pushed. Stop if any check fails:
+
+   ```sh
+   candidate=$(git -C "$candidate_dir" rev-parse --verify 'HEAD^{commit}')
+   git -C "$candidate_dir" merge-base --is-ancestor "$start" "$candidate"
+   git -C "$candidate_dir" log --show-signature "$start..$candidate"
+   git -C "$candidate_dir" diff "$start...$candidate"
+   ```
+
+   Every new commit must be signed and signed off, and the diff must match
    the submission scope. Report checks already run, including if none ran.
    Do not repeat passing checks just to submit; stop if a check required for
    requesting review is unmet.
@@ -119,12 +129,12 @@ than guessing. Create a PR only on first submission or explicit instruction.
 ## Push and verify the handoff
 
 1. For an update, recheck the same PR before pushing. If it closed, changed
-   base or head, or advanced during preparation, stop and reassess. Require
-   `git merge-base --is-ancestor "$start" HEAD`. For a new PR, verify the
-   proposed topic name is unused on `origin`. Push only the topic branch:
+   base or head branch, or its `headRefOid` no longer equals `$start`, stop
+   and reassess. For a new PR, verify the proposed topic name is unused on
+   `origin`. Push the inspected SHA, not a worktree's current `HEAD`:
 
    ```sh
-   git push --set-upstream origin "HEAD:refs/heads/$branch"
+   git -C "$candidate_dir" push origin "$candidate:refs/heads/$branch"
    ```
 
    Never force-push. If a concurrent update rejects the push, fetch and compare
@@ -141,8 +151,8 @@ than guessing. Create a PR only on first submission or explicit instruction.
    ```
 
 3. Read back the original PR number (or the URL just created) with `gh pr view`
-   as above. Verify the PR is open, with the intended base, topic branch and
-   pushed `HEAD` SHA. A new PR must have `isDraft: false`; an update must retain its prior
-   `isDraft` value. Report any discrepancy rather than undoing a maintainer's
+   as above. Verify the PR is open, with the intended base and topic branch,
+   and `headRefOid` equals `$candidate`. A new PR must have `isDraft: false`;
+   an update must retain its prior `isDraft` value. Report any discrepancy rather than undoing a maintainer's
    change. Return the URL and `head → base`. Do not wait for remote CI, enable
    auto-merge or merge the PR.
