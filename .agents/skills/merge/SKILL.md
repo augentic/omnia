@@ -1,8 +1,8 @@
 ---
 name: merge
 description: >-
-  Push a named change to its existing pull request in an augentic Rust repository,
-  or open a draft for a new change.
+  Push the thread's pending work to its open pull request in an augentic Rust
+  repository, or open a ready-for-review PR on first submission.
   Use only when the maintainer invokes /merge or Merge Change, not when reviewing
   code or editing this skill.
 disable-model-invocation: true
@@ -12,10 +12,11 @@ metadata:
 
 # Submit or update a PR for an augentic Rust repository
 
-Invoking this skill for a named change authorizes committing that change,
-pushing to its verified `origin` topic branch, and opening a draft PR if this
-is a new submission, subject to the repository's rules. If the scope or authorization is
-unclear, ask before publishing. Maintainer review and merge are outside this skill.
+`/merge` submits this thread's pending work. It authorizes committing that work,
+pushing its topic branch to the verified `origin`, and opening a PR for review
+on first submission. A maintainer can explicitly narrow the scope. Leave unrelated
+checkout edits out; ask if you cannot distinguish them from the thread's work.
+Review and merge are maintainer actions.
 
 ## Identify the repository and PR base
 
@@ -43,15 +44,19 @@ unclear, ask before publishing. Maintainer review and merge are outside this ski
 A release line is a PR base, never the push destination. Do not cut a release
 branch, bump a version for release, tag, publish or dispatch a workflow.
 
-## Find this change's PR before choosing a branch
+## Find the thread's PR before choosing a branch
 
-Use the maintainer's PR URL or number first. Otherwise look for the PR **reported
-as the result of submitting this change** in this thread or its previous Merge
-subthread. If the handoff isn't in context, use `delta-threads` to read the
-previous Merge subthread or ask for the PR number. A new Merge subthread can
-start on the default branch even after publication. If only the published head branch is known,
-use `gh pr list --repo "$repo" --head "$branch" --state all` to find the PR.
-A similar title, file list, or a PR merely mentioned in the conversation is not a match.
+Use the maintainer's explicit PR URL or number first. Otherwise use the PR
+reported as submitted by the parent thread or one of its Merge subthreads.
+The association is with the **thread, not the topic**: if it has one open
+PR for this repository and base, push subsequent thread work there even
+when the subject changes. Do not open a second PR or ask for a change name.
+
+If the handoff isn't in context, use `delta-threads` to read previous Merge
+subthreads. A new Merge subthread can start on the default branch after publication.
+If only the published branch is known, use
+`gh pr list --repo "$repo" --head "$branch" --state all`. A similar title,
+file list, or PR merely discussed in the thread is not evidence of a handoff.
 
 Read the candidate from GitHub:
 
@@ -60,12 +65,12 @@ gh pr view "$pr" --repo "$repo" \
   --json number,url,state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid
 ```
 
-For an update, record the number, draft status and head SHA. Require an open PR
-in `$repo`, with a same-repository head and the intended `$base`; take `$branch`
-from `headRefName`. **Draft and ready-for-review PRs are both updatable.** If a
-known PR is closed, merged, mismatched or ambiguous, or a retry cannot be
-traced to its PR, ask rather than creating a replacement. Only a new change
-with no prior PR takes the create path.
+For an update, verify the URL belongs to `$repo`, the PR is open, the head
+is in the same repository, and the base is `$base`. Record the number,
+`isDraft`, `headRefName` (`$branch`) and `headRefOid`. A ready PR stays ready;
+a PR a maintainer left in draft stays draft. If several open PRs match, the
+known PR is closed or mismatched, or a retry cannot be traced, ask rather
+than guessing. Create a PR only on first submission or explicit instruction.
 
 ## Prepare the topic branch
 
@@ -78,9 +83,9 @@ with no prior PR takes the create path.
 
 2. Inspect the index, working tree and untracked files. **Capture uncommitted
    work at the current `HEAD` before changing bases.** If all edits belong to
-   the change, use `git switch -c <topic>` there or keep the existing topic
+   the submission, use `git switch -c <topic>` there or keep the existing topic
    branch. If edits are mixed, start the topic in a separate clean worktree at
-   `HEAD` and copy only the named hunks and new files. Leave the original index
+   `HEAD` and copy only the thread's pending hunks and new files. Leave the original index
    and working tree untouched.
    Stage and inspect the intended change for secrets. Follow the repository's
    commit-title convention and use a real-name DCO sign-off and signature
@@ -90,11 +95,11 @@ with no prior PR takes the create path.
    or long-lived branch. Prepare the candidate for the selected path:
    - **Existing PR:** run `git fetch origin "+refs/heads/$branch:refs/remotes/origin/$branch"`.
      Start from that remote tip in a clean worktree; confirm it matches the PR's
-     `headRefOid`. Apply only the named edits still missing there, preserving
+     `headRefOid`. Apply only the thread edits still missing there, preserving
      commits and edits added by reviewers or collaborators. Do not replace whole
      files from a stale parent checkout or rebase the published branch. If the
      change is already present, return the verified PR URL without pushing.
-   - **New PR, same line:** use a dedicated topic branch for the named unpublished
+   - **New PR, same line:** use a dedicated topic branch for the thread's unpublished
      commits. From the clean topic, rebase with `GIT_EDITOR=true git rebase -S "origin/$base"`.
    - **New backport or mixed history:** start a fresh `$branch` at `origin/$base`
      (`git switch --no-track -c "$branch" "origin/$base"` in a clean worktree).
@@ -106,9 +111,10 @@ with no prior PR takes the create path.
 4. Inspect the commits and diff you are about to publish. Use the fetched PR
    head as `$start` for an update, or `origin/$base` for a new PR. Check
    `git log --show-signature "$start..HEAD"` and `git diff "$start...HEAD"`:
-   every new commit must be signed and signed off, and only the named change
-   should be added. Report checks already run, including if none ran. Do not
-   rerun them just to submit; stop if a required repository check is unmet.
+   every new commit must be signed and signed off, and the diff must match
+   the submission scope. Report checks already run, including if none ran.
+   Do not repeat passing checks just to submit; stop if a check required for
+   requesting review is unmet.
 
 ## Push and verify the handoff
 
@@ -125,18 +131,18 @@ with no prior PR takes the create path.
    again; do not create another PR to get around it.
 
 2. **Existing PR:** the push itself updates the PR. Do not run `gh pr create`,
-   retarget it, or change its draft status. **New PR only:** open a draft.
+   retarget it, or change its draft status. **New PR only:** open it ready for review.
    Summarize the change and checks, link the issue when applicable, and for a
    backport identify the release line and source PR or commit.
 
    ```sh
-   gh pr create --draft --repo "$repo" --base "$base" --head "$branch" \
+   gh pr create --repo "$repo" --base "$base" --head "$branch" \
      --title "$title" --body "$body"
    ```
 
 3. Read back the original PR number (or the URL just created) with `gh pr view`
    as above. Verify the PR is open, with the intended base, topic branch and
-   pushed `HEAD` SHA. A new PR must be draft; an update must retain its prior
+   pushed `HEAD` SHA. A new PR must have `isDraft: false`; an update must retain its prior
    `isDraft` value. Report any discrepancy rather than undoing a maintainer's
    change. Return the URL and `head → base`. Do not wait for remote CI, enable
    auto-merge or merge the PR.
