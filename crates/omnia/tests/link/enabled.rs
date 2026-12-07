@@ -103,8 +103,12 @@ async fn link_echoer() {
     assert_eq!(concurrent, "echoer pong-async: hi");
     assert_eq!(count.load(Ordering::Relaxed), 2);
 
-    // Nothing calls `shutdown`, so once a link call has run the runtime must
-    // hold no handle to itself.
+    dropped_runtime(runtime);
+}
+
+// Nothing calls `shutdown`, so once a link call has run the runtime must hold
+// no handle to itself.
+fn dropped_runtime(runtime: Runtime<()>) {
     let weak = runtime.downgrade();
     drop(runtime);
     assert!(weak.upgrade().is_none(), "the runtime outlived its last handle");
@@ -121,10 +125,14 @@ async fn link_partial() {
     let answer = call(&runtime, "partial", "poke", "hi").await.expect("subset dispatch");
     assert_eq!(answer, "echoer pong: hi");
 
-    // `register` is the embedder's untrusted-bytes path, so it admits raw wasm
-    // alone: `omnia compile` output is refused there, and reaches `admit` only
-    // through the `unsafe` `Verified::trusted`, the embedder's word that the
-    // artifact came from its own toolchain.
+    register_precompiled(&runtime).await;
+}
+
+// `register` is the embedder's untrusted-bytes path, so it admits raw wasm
+// alone: `omnia compile` output is refused there, and reaches `admit` only
+// through the `unsafe` `Verified::trusted`, the embedder's word that the
+// artifact came from its own toolchain.
+async fn register_precompiled(runtime: &Runtime<()>) {
     let artifact = Path::new(env!("CARGO_TARGET_TMPDIR")).join("full.cwasm");
     omnia::compile::compile(
         Path::new(test_programs::LINK_FULL),
@@ -150,7 +158,7 @@ async fn link_partial() {
         .admit("full".into(), trusted, Grants::all())
         .await
         .expect("the embedder's own artifact is admitted");
-    let sync = call(&runtime, "full", "poke", "trusted").await.expect("sync dispatch");
+    let sync = call(runtime, "full", "poke", "trusted").await.expect("sync dispatch");
     assert_eq!(sync, "echoer pong: trusted");
 }
 
@@ -180,18 +188,7 @@ async fn declared_importer_and_exporter() {
     assert!(runtime.registry().get(&GuestId::from("full")).is_none(), "absent until used");
     assert!(runtime.registry().get(&GuestId::from("echoer")).is_none(), "absent until used");
 
-    // A declared name is bound by its entry alone before the entry ever loads:
-    // `register` and `admit` are refused under it with nothing seated, and the
-    // first use that follows still reaches the entry's own bytes.
-    let full = std::fs::read(test_programs::LINK_FULL).expect("reading the full guest");
-    let err =
-        runtime.register("echoer", full.clone(), Grants::all()).await.expect_err("a declared name");
-    assert!(format!("{err:#}").contains("declares"), "unexpected error: {err:#}");
-    let verified = Verified::wasm(full).expect("the full guest is raw wasm");
-    let err =
-        runtime.admit("echoer".into(), verified, Grants::all()).await.expect_err("a declared name");
-    assert!(format!("{err:#}").contains("declares"), "unexpected error: {err:#}");
-    assert!(runtime.registry().get(&GuestId::from("echoer")).is_none(), "nothing was admitted");
+    register_declared(&runtime).await;
 
     let sync = call(&runtime, "full", "poke", "hi").await.expect("sync dispatch");
     assert_eq!(sync, "echoer pong: hi");
@@ -206,6 +203,21 @@ async fn declared_importer_and_exporter() {
     let runtime = assemble(manifest, |builder| builder).await.expect("deployment boots");
     let err = call(&runtime, "full", "poke", "hi").await.expect_err("the exporter cannot load");
     assert!(format!("{err:#}").contains("/nonexistent/echoer.wasm"), "unexpected error: {err:#}");
+}
+
+// A declared name is bound by its entry alone before the entry ever loads:
+// `register` and `admit` are refused under it with nothing seated, and the
+// first use that follows still reaches the entry's own bytes.
+async fn register_declared(runtime: &Runtime<()>) {
+    let full = std::fs::read(test_programs::LINK_FULL).expect("reading the full guest");
+    let err =
+        runtime.register("echoer", full.clone(), Grants::all()).await.expect_err("a declared name");
+    assert!(format!("{err:#}").contains("declares"), "unexpected error: {err:#}");
+    let verified = Verified::wasm(full).expect("the full guest is raw wasm");
+    let err =
+        runtime.admit("echoer".into(), verified, Grants::all()).await.expect_err("a declared name");
+    assert!(format!("{err:#}").contains("declares"), "unexpected error: {err:#}");
+    assert!(runtime.registry().get(&GuestId::from("echoer")).is_none(), "nothing was admitted");
 }
 
 // The target is registered but does not export the interface the call names,
@@ -373,18 +385,25 @@ async fn link_relay() {
         assert!(text.contains(needle), "`{needle}` missing from: {text}");
     }
 
-    // The host→guest hop is entered from a root, so it is depth 1 and with a
-    // bound of 3 the relay may hop twice more: `2` lands exactly on the bound,
-    // `3` would need depth 4. Were the dispatcher to restart the chain at 0,
-    // `3` would succeed.
-    let answer = ping(&runtime, ChainCtx::server(), "echoer", "echoer", "2")
+    relay_at_bound(&runtime).await;
+    relay_over_bound(&runtime).await;
+}
+
+// The host→guest hop is entered from a root, so it is depth 1 and with a bound
+// of 3 the relay may hop twice more: `2` lands exactly on the bound, `3` would
+// need depth 4. Were the dispatcher to restart the chain at 0, `3` would
+// succeed.
+async fn relay_at_bound(runtime: &Runtime<()>) {
+    let answer = ping(runtime, ChainCtx::server(), "echoer", "echoer", "2")
         .await
         .expect("chain within the bound");
     assert_eq!(answer, vec![Val::String("echoer relayed to the end".into())]);
+}
 
-    // The over-bound hop fails inside a guest polyfill; its trap propagates
-    // back through every fresh callee to the dispatcher's caller.
-    let err = ping(&runtime, ChainCtx::server(), "echoer", "echoer", "3")
+// The over-bound hop fails inside a guest polyfill; its trap propagates back
+// through every fresh callee to the dispatcher's caller.
+async fn relay_over_bound(runtime: &Runtime<()>) {
+    let err = ping(runtime, ChainCtx::server(), "echoer", "echoer", "3")
         .await
         .expect_err("chain exceeds the bound");
     assert!(format!("{err:#}").contains("exceeds maximum"), "unexpected error: {err:#}");
@@ -481,9 +500,13 @@ async fn full_gate() {
     let answer = poke.await.expect("the hop waits on no slot").expect("sync dispatch");
     assert_eq!(answer, "echoer pong: hi");
 
-    // A call through the runtime's dispatcher is a root invocation, so it
-    // waits on a full gate as a trigger does rather than running beside the
-    // slot's holder. With the only slot held, the dispatch waits for it.
+    queued_dispatch(&runtime).await;
+}
+
+// A call through the runtime's dispatcher is a root invocation, so it waits on
+// a full gate as a trigger does rather than running beside the slot's holder.
+async fn queued_dispatch(runtime: &Runtime<()>) {
+    // with the only slot held, the dispatch waits for it
     let echoer = runtime.guest(&GuestId::from("echoer")).await.expect("resolving the guest");
     let lease = runtime.try_lease(echoer, "test").expect("the gate is empty");
     let release = async {
@@ -491,7 +514,7 @@ async fn full_gate() {
         assert_eq!(runtime.invocations().waiting, 1);
         drop(lease);
     };
-    let dispatch = ping(&runtime, ChainCtx::server(), "echoer", "echoer", "hi");
+    let dispatch = ping(runtime, ChainCtx::server(), "echoer", "echoer", "hi");
     let ((), answer) = tokio::join!(release, dispatch);
     assert_eq!(answer.expect("host dispatch"), vec![Val::String("echoer pong: hi".into())]);
     assert_eq!(runtime.invocations().in_flight, 0);
