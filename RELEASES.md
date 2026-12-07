@@ -183,6 +183,90 @@ Unreleased
 - Keep credentials and guest data out of the logs. At `trace`, every WASI host logged each call's arguments and results, strings in full, so a deployment's logs held `omnia:identity` access tokens, `omnia:config` values, `omnia:docstore` documents, and the credentials in an `omnia:vcs` remote's address. At `debug`, the HTTP trigger logged each request's query string and each response's headers, `Set-Cookie` included. At `trace`, `omnia_sdk::http` logged the headers of each request a guest served or sent and of each response it answered with, and each upstream reply's headers and body. A host now logs no call's arguments or results. The trigger and the SDK log a request's method and path and a response's status, and the SDK an upstream reply's body length. Every `omnia-wasi-identity`, `omnia-wasi-vcs`, and `omnia-wasi-http` release up to 0.38.1 is affected, as are `omnia-wasi-config`, `omnia-wasi-docstore`, and `omnia-sdk` 0.38.0 and 0.38.1 ([#522](https://github.com/augentic/omnia/issues/522)).
 - Name each `omnia_sdk::http::cache` entry after the whole request apart from its `Cache-Control`. An entry was named after the request's `If-None-Match` tag alone, so a request under a stored tag received that entry's response whatever its URL, credentials, other headers, method, or body, and whichever guest sent it. A guest that fetched for several users under one tag could hand one user's data to another. A stored response now answers only an identical request. Every guest that opens the bucket can read its entries, so the cache also stores nothing RFC 9111 keeps out of a shared cache unless the guest opts in. `omnia-sdk` 0.38.0 and 0.38.1, the only releases with the cache, are affected ([#523](https://github.com/augentic/omnia/issues/523)).
 
+<!-- Release notes generated using configuration in .github/release.yaml at 7263c9e478222011df6626c3d6b473fed64d328f -->
+
+## What's Changed
+### Other Changes
+* Bump to 0.39.0 by @augentic-releases[bot] in https://github.com/augentic/omnia/pull/443
+* Regenerate 0.39.0 SDK bindings and update dependencies by @andrew-goldie in https://github.com/augentic/omnia/pull/452
+* Preserve pending blobstore put writes across polls by @andrew-goldie in https://github.com/augentic/omnia/pull/453
+* Grant pull-requests read permission in patch workflow by @andrew-goldie in https://github.com/augentic/omnia/pull/457
+* Per-guest hosts egress grants by @andrewweston in https://github.com/augentic/omnia/pull/456
+* Metric events by @andrewweston in https://github.com/augentic/omnia/pull/458
+* Per-guest guests grant by @andrewweston in https://github.com/augentic/omnia/pull/459
+* Restrict command arguments to command run  by @andrewweston in https://github.com/augentic/omnia/pull/460
+* Make `ModelClient::limits` required by @andrewweston in https://github.com/augentic/omnia/pull/461
+* Runtime::enter returns single guard by @andrewweston in https://github.com/augentic/omnia/pull/462
+* A dropped HTTP request stops its guest by @andrewweston in https://github.com/augentic/omnia/pull/464
+* One deadline per HTTP invocation by @andrewweston in https://github.com/augentic/omnia/pull/468
+* Messaging uses concurrency gate by @andrewweston in https://github.com/augentic/omnia/pull/469
+* Share first-use loads by @andrewweston in https://github.com/augentic/omnia/pull/470
+* Verify import/export signatures match for guest-to-guest calls by @andrewweston in https://github.com/augentic/omnia/pull/471
+* Update outdated documentation by @andrewweston in https://github.com/augentic/omnia/pull/472
+* Remove unused API by @andrewweston in https://github.com/augentic/omnia/pull/474
+* Single invocation driver by @andrewweston in https://github.com/augentic/omnia/pull/475
+* Small duplications and inconsistencies by @andrewweston in https://github.com/augentic/omnia/pull/476
+* Single dispatch path by @andrewweston in https://github.com/augentic/omnia/pull/478
+* Require vcs hosts grant by @andrewweston in https://github.com/augentic/omnia/pull/479
+* Hold a registry fetch to a hosts grant by @andrewweston in https://github.com/augentic/omnia/pull/480
+* Restrict omnia:vcs to guest mounts by @andrewweston in https://github.com/augentic/omnia/pull/481
+* Pool reset batching by @andrewweston in https://github.com/augentic/omnia/pull/483
+* Concurrency gate refinements by @andrewweston in https://github.com/augentic/omnia/pull/484
+* Drain messaging and WebSockets on shutdown by @andrewweston in https://github.com/augentic/omnia/pull/485
+* Concurrency gate refinements by @andrewweston in https://github.com/augentic/omnia/pull/488
+* Unify guest and host OTLP telemetry export by @andrewweston in https://github.com/augentic/omnia/pull/489
+* Update docs by @andrewweston in https://github.com/augentic/omnia/pull/491
+* Refuse a repeated key in a `--mount` spec by @andrewweston in https://github.com/augentic/omnia/pull/518
+* Update README to warn of pre-release status by @andrewweston in https://github.com/augentic/omnia/pull/524
+* Prevent a writable mount from being repointed to a nested mount by @andrewweston in https://github.com/augentic/omnia/pull/525
+* Harden workspace lends for model backends by @andrewweston in https://github.com/augentic/omnia/pull/526
+* Fail blob calls for deleted containers by @andrewweston in https://github.com/augentic/omnia/pull/533
+* Cap package fetches by time and response size by @andrewweston in https://github.com/augentic/omnia/pull/535
+* Refuse `HTTP_CONNECT_TIMEOUT=0` by @andrewweston in https://github.com/augentic/omnia/pull/532
+* Cursor issue resolution by @andrewweston in https://github.com/augentic/omnia/pull/536
+* Matching backends share a connection by @andrewweston in https://github.com/augentic/omnia/pull/534
+* Document provider contract with rows a guest can check by @andrewweston in https://github.com/augentic/omnia/pull/537
+* Compose a key-value provider into the contract guest by @andrewweston in https://github.com/augentic/omnia/pull/539
+* Check WIT version from guest perspective before release by @andrewweston in https://github.com/augentic/omnia/pull/538
+* Name published release in the production backends guide by @andrewweston in https://github.com/augentic/omnia/pull/540
+* Prevent secret logging by @andrewweston in https://github.com/augentic/omnia/pull/541
+* Fix the HTTP cache's tag-only key by @andrewweston in https://github.com/augentic/omnia/pull/542
+* Validate interface's contract from single function by @andrewweston in https://github.com/augentic/omnia/pull/543
+* Route WebSocket messages by the path a client connected on by @andrewweston in https://github.com/augentic/omnia/pull/545
+* Reject permanent host errors in the messaging router by @andrewweston in https://github.com/augentic/omnia/pull/548
+* Send counters and histograms as running totals by @andrewweston in https://github.com/augentic/omnia/pull/549
+* Blob etags by @andrewweston in https://github.com/augentic/omnia/pull/550
+* Blob write size limit by @andrewweston in https://github.com/augentic/omnia/pull/552
+* Enforce HTTP connection limits by @andrewweston in https://github.com/augentic/omnia/pull/553
+* VC backends should fail invalid or unsupported calls by @andrewweston in https://github.com/augentic/omnia/pull/554
+* SQL result limit by @andrewweston in https://github.com/augentic/omnia/pull/555
+* Token request timeout by @andrewweston in https://github.com/augentic/omnia/pull/558
+* Enforce WebSocket server constraints by @andrewweston in https://github.com/augentic/omnia/pull/559
+* Endless guests loops stall host by @andrewweston in https://github.com/augentic/omnia/pull/560
+* Simplify omnia-sdk by @andrewweston in https://github.com/augentic/omnia/pull/588
+* Simplify core by @andrewweston in https://github.com/augentic/omnia/pull/591
+* Simplify deployment settings by @andrewweston in https://github.com/augentic/omnia/pull/592
+* Simplify core API surface by @andrewweston in https://github.com/augentic/omnia/pull/593
+* Simplify runtime macro surface by @andrewweston in https://github.com/augentic/omnia/pull/594
+* Unify guest error types by @andrewweston in https://github.com/augentic/omnia/pull/595
+* Remove test harness stale public surface by @andrewweston in https://github.com/augentic/omnia/pull/596
+* Fold the host CLI grammar into omnia by @andrewweston in https://github.com/augentic/omnia/pull/598
+* Merge in-process guest linking into omnia by @andrewweston in https://github.com/augentic/omnia/pull/599
+* Tighten the WASI host crates (#569) by @andrewweston in https://github.com/augentic/omnia/pull/601
+* Hand model and vcs backends the generated WIT records by @andrewweston in https://github.com/augentic/omnia/pull/622
+* Require Wasmtime 51.0.1 by @andrewweston in https://github.com/augentic/omnia/pull/623
+* Let an application serve a WASI host under its own namespace by @andrew-goldie in https://github.com/augentic/omnia/pull/625
+* omnia merge skill for Delta by @andrew-goldie in https://github.com/augentic/omnia/pull/627
+* refactor: prepare link imports per guest by @andrew-goldie in https://github.com/augentic/omnia/pull/626
+* Let a guest move a bookmark only while it names an expected commit by @keith-chew-gh in https://github.com/augentic/omnia/pull/628
+* Improve the Omnia merge skill by @andrewweston in https://github.com/augentic/omnia/pull/632
+* Trim duplicate tests and extra boots in the plugin and link suites by @keith-chew-gh in https://github.com/augentic/omnia/pull/633
+
+## New Contributors
+* @keith-chew-gh made their first contribution in https://github.com/augentic/omnia/pull/628
+
+**Full Changelog**: https://github.com/augentic/omnia/compare/v0.38.1...v0.39.0
+
 ---
 
 Release notes for previous releases can be found on the respective release branches of the repository.
