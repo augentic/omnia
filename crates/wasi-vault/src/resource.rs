@@ -3,8 +3,7 @@ use std::sync::Arc;
 
 pub use omnia_core::FutureResult;
 
-/// Providers implement the [`Locker`] trait to allow the host to
-/// interact with different backend lockers (stores).
+/// One locker of secrets, as a backend serves it to the host.
 ///
 /// A backend stores every portable name and value, and fails one it cannot
 /// store with [`Error::Invalid`](crate::Error::Invalid):

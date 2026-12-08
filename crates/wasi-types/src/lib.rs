@@ -3,7 +3,11 @@
 //! # WASI Types
 //!
 //! This crate owns `omnia:types`, the WIT every interface crate vendors, and
-//! binds it once so every host shares one [`Error`].
+//! binds it once so every host shares one [`Error`]. It also holds the rules
+//! the store hosts apply alike: [`page_size`], [`distinct`], [`Revision`],
+//! and [`Precondition`].
+
+mod revision;
 
 #[expect(missing_docs, reason = "bindgen documents no host trait or linker function")]
 mod generated {
@@ -18,6 +22,7 @@ mod generated {
     });
 }
 
+use std::collections::HashSet;
 use std::fmt;
 
 use omnia_core::HostView;
@@ -25,6 +30,7 @@ use wasmtime::component::ResourceTableError;
 
 pub use self::generated::Error;
 pub use self::generated::omnia::types::types;
+pub use self::revision::{Precondition, Revision};
 
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
 
@@ -43,6 +49,35 @@ impl Default for Limits {
     fn default() -> Self {
         Self { max_bytes: MAX_BYTES }
     }
+}
+
+/// The most entries one page of a listing holds, whatever its `limit` asks
+/// for.
+pub const MAX_PAGE: u32 = 1_000;
+
+/// The entries one page holds for a guest's `limit`.
+///
+/// No `limit` holds [`MAX_PAGE`], and a larger one is capped at it.
+///
+/// # Errors
+///
+/// A zero `limit` is [`Error::Invalid`].
+pub fn page_size(limit: Option<u32>) -> Result<u32, Error> {
+    match limit {
+        Some(0) => Err(Error::Invalid("a listing limit must be at least 1".to_owned())),
+        limit => Ok(limit.map_or(MAX_PAGE, |limit| limit.min(MAX_PAGE))),
+    }
+}
+
+/// Check that a batch names each of its keys once.
+///
+/// # Errors
+///
+/// The first key given more than once is [`Error::Invalid`].
+pub fn distinct<'a>(keys: impl IntoIterator<Item = &'a str>) -> Result<(), Error> {
+    let mut seen = HashSet::new();
+    let repeated = keys.into_iter().find(|key| !seen.insert(*key));
+    repeated.map_or(Ok(()), |key| Err(Error::Invalid(format!("`{key}` is given more than once"))))
 }
 
 impl<C: ?Sized> types::Host for HostView<'_, C> {

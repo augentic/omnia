@@ -2,11 +2,10 @@ use std::fmt::Debug;
 use std::ops::Range;
 
 use bytes::Bytes;
-use omnia_core::Digest;
 pub use omnia_core::FutureResult;
+pub use omnia_wasi_types::{Precondition, Revision as Etag};
 
-/// Providers implement the [`Container`] trait to allow the host to
-/// interact with different backend containers.
+/// One container of objects, as a backend serves it to the host.
 ///
 /// An [`Etag`] changes whenever an object's bytes change, and a backend that
 /// keeps none of its own reports [`Etag::of`] the stored bytes. A
@@ -38,9 +37,16 @@ pub trait Container: Debug + Send + Sync + 'static {
 
     /// One page of the objects whose names start with `prefix`, in name order.
     ///
-    /// `after` is the [`next`](Page::next) cursor of the previous page, or
-    /// `None` for the first page. A backend may answer every object in one
-    /// page.
+    /// `after` is one of:
+    ///
+    /// - `None`, which starts at the first name;
+    /// - the [`next`](Page::next) of this backend's previous page, which the
+    ///   host passes back unchanged to resume that listing;
+    /// - a bound the host made, which is exclusive in name order and need
+    ///   not be any object's name. The page holds only names that sort after
+    ///   it.
+    ///
+    /// A backend may answer every object in one page.
     fn list_objects(&self, prefix: String, after: Option<String>) -> FutureResult<Page>;
 
     /// Delete the object `name`, and with `when` only while it has that etag.
@@ -118,69 +124,14 @@ impl ObjectMetadata {
     }
 }
 
-/// A token for one stored state of an object, compared only for equality.
-///
-/// It changes whenever the object's bytes change. Two states that hold the
-/// same bytes may share one.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Etag(String);
-
-impl Etag {
-    /// The etag of a state that holds `data`, for a backend that keeps no
-    /// etag of its own.
-    ///
-    /// Two states that hold the same bytes share it.
-    #[must_use]
-    pub fn of(data: &[u8]) -> Self {
-        Self(Digest::of(data).to_string())
-    }
-
-    /// The token as the guest sees it.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl From<String> for Etag {
-    fn from(token: String) -> Self {
-        Self(token)
-    }
-}
-
-impl From<Etag> for String {
-    fn from(etag: Etag) -> Self {
-        etag.0
-    }
-}
-
-/// What must hold for a write to take effect.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Precondition {
-    /// No object is stored under the name.
-    Absent,
-    /// The object stored under the name has this etag.
-    Matches(Etag),
-}
-
-impl Precondition {
-    /// Whether the precondition holds over `current`, the etag stored under
-    /// the name, or `None` when the object is absent.
-    #[must_use]
-    pub fn holds(&self, current: Option<&Etag>) -> bool {
-        match self {
-            Self::Absent => current.is_none(),
-            Self::Matches(etag) => current == Some(etag),
-        }
-    }
-}
-
 /// One page of the objects [`Container::list_objects`] lists.
 #[derive(Clone, Debug)]
 pub struct Page {
     /// The objects on this page, in name order.
     pub objects: Vec<ObjectMetadata>,
-    /// The cursor that resumes the listing after this page, `None` on the
-    /// last page.
+    /// The `after` that resumes this backend's listing past this page, `None`
+    /// on the last page.
+    ///
+    /// The host passes it back unchanged.
     pub next: Option<String>,
 }

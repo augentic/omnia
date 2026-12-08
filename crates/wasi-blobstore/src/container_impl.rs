@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use omnia_core::HostView;
+use omnia_wasi_types::page_size;
 use wasmtime::component::{Access, Accessor, FutureReader, Resource, StreamReader};
 
 use crate::generated::omnia::blobstore::container::{
@@ -14,8 +15,6 @@ use crate::{
     BlobStoreClient, Container, Error, Etag, Limits, ObjectMetadata, Precondition, Result,
     WasiBlobStore,
 };
-
-const PAGE_LIMIT: u32 = 1_000;
 
 // Sorts after any character a name holds past a folded prefix, so a cursor
 // ending in it resumes after every name under that prefix.
@@ -73,11 +72,7 @@ impl ContainerHandle {
     async fn list(
         &self, prefix: String, listing: Listing, after: Option<String>, limit: Option<u32>,
     ) -> Result<wit::Page> {
-        let limit = match limit {
-            Some(0) => return Err(Error::Invalid("a listing limit must be at least 1".to_owned())),
-            Some(limit) => limit.min(PAGE_LIMIT) as usize,
-            None => PAGE_LIMIT as usize,
-        };
+        let limit = page_size(limit)? as usize;
         let delimited = matches!(listing, Listing::Delimited);
         let mut objects = Vec::new();
         let mut common_prefixes: Vec<String> = Vec::new();

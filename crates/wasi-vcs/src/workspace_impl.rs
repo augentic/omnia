@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use omnia_core::{Grants, HostView, StoreCtx};
+use omnia_wasi_types::page_size;
 use wasmtime::component::{Access, Accessor, Resource};
 
 use crate::generated::omnia::vcs::types::{
@@ -14,9 +15,6 @@ use crate::generated::omnia::vcs::workspace::{
 };
 use crate::location::Intent;
 use crate::{Error as BackendError, FutureResult, Merged, Place, VcsClient, WasiVcs};
-
-// The most entries a page holds, whatever `limit` asks for.
-const MAX_PAGE_SIZE: u32 = 1000;
 
 // The host's side of a guest's `workspace` handle: the place it opened.
 // Every call on a handle `remove` marked fails.
@@ -127,7 +125,7 @@ impl<T> HostWorkspaceWithStore<T> for WasiVcs {
         base: Option<String>, after: Option<String>, limit: Option<u32>,
     ) -> Result<LogPage, Error> {
         let workspace = WorkspaceHandle::lookup(accessor, &self_)?;
-        let limit = page_size(limit)?;
+        let limit = page_size(limit)? as usize;
         let Some(base) = base else {
             return Err(Error::Unsupported("this backend logs back to a base only".to_owned()));
         };
@@ -153,7 +151,7 @@ impl<T> HostWorkspaceWithStore<T> for WasiVcs {
         limit: Option<u32>,
     ) -> Result<StatusPage, Error> {
         let workspace = WorkspaceHandle::lookup(accessor, &self_)?;
-        let limit = page_size(limit)?;
+        let limit = page_size(limit)? as usize;
         let mut changes = workspace.call(accessor, |client, place| client.pending(place)).await?;
 
         // a page resumes after the last path the previous one held
@@ -251,15 +249,6 @@ pub fn laid<R>(answer: Result<R, BackendError>) -> Result<Result<R, Occupied>, E
 fn sorted(mut paths: Vec<String>) -> Vec<String> {
     paths.sort();
     paths
-}
-
-// The entries a page holds: `limit`, capped at `MAX_PAGE_SIZE`, which is
-// also what no `limit` asks for.
-fn page_size(limit: Option<u32>) -> Result<usize, Error> {
-    match limit {
-        Some(0) => Err(Error::Invalid("a page `limit` must be at least 1".to_owned())),
-        limit => Ok(limit.map_or(MAX_PAGE_SIZE, |limit| limit.min(MAX_PAGE_SIZE)) as usize),
-    }
 }
 
 impl Host for HostView<'_, dyn VcsClient> {}
