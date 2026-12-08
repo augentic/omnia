@@ -507,6 +507,7 @@ impl From<&Path> for RegistryConfig {
 /// A single workspace mount: a host directory preopened into the guest
 /// sandbox under a guest-visible name.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Mount {
     /// Guest-visible name `preopens.get-directories()` returns (e.g. `.`).
     pub name: String,
@@ -725,6 +726,15 @@ mod tests {
             .validate(Features { loader: false })
             .expect_err("not a variable pattern");
         assert!(error.to_string().contains("`[env] inherit` entry `ORDERS-URL`"), "{error}");
+    }
+
+    #[test]
+    fn mount_table() {
+        let error = toml::from_str::<Manifest>(
+            "[[mount]]\nname = \"data\"\npath = \"data\"\nwriteable = true\n",
+        )
+        .expect_err("an unknown key is refused");
+        assert!(error.to_string().contains("unknown field `writeable`"), "{error}");
     }
 
     #[test]
