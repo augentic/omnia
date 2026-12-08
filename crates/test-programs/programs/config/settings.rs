@@ -7,6 +7,7 @@
 
 use std::fmt::Debug;
 
+use omnia_sdk::sql::{Field, FromRow, Row};
 use omnia_sdk::{ErrorKind, Result, Settings, config};
 
 omnia_sdk::command::export!(scenario);
@@ -15,6 +16,7 @@ omnia_sdk::command::export!(scenario);
 #[setting(prefix = "ORDERS_")]
 struct Orders {
     region: String,
+    r#type: String,
     #[setting(key = "RETRIES")]
     retries: u8,
     currency: Option<String>,
@@ -34,11 +36,29 @@ struct Mistyped {
     region: u16,
 }
 
+#[derive(FromRow)]
+struct Record {
+    r#type: String,
+}
+
 async fn scenario() {
+    let row = Row {
+        fields: vec![Field {
+            name: "type".to_owned(),
+            value: "order".into(),
+        }],
+    };
+    let record = Record::from_row(&row).expect("the plain column name is present");
+    assert_eq!(record.r#type, "order");
+
     // a struct loads each field from its key, and an unset optional one as `None`
-    assert_eq!(Orders::KEYS, ["ORDERS_REGION", "RETRIES", "ORDERS_CURRENCY", "ORDERS_DISCOUNT"]);
+    assert_eq!(
+        Orders::KEYS,
+        ["ORDERS_REGION", "ORDERS_TYPE", "RETRIES", "ORDERS_CURRENCY", "ORDERS_DISCOUNT"]
+    );
     let orders = Orders::load().await.expect("every required key is seeded");
     assert_eq!((orders.region.as_str(), orders.retries), ("eu", 3));
+    assert_eq!(orders.r#type, "order");
     assert_eq!((orders.currency.as_deref(), orders.discount), (Some("nzd"), None));
     expect_code(Unset::load().await, "not-found");
     expect_code(Mistyped::load().await, "invalid");

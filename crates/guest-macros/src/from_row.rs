@@ -2,6 +2,7 @@
 
 use proc_macro2::TokenStream;
 use quote::quote;
+use syn::ext::IdentExt as _;
 use syn::{Data, DataStruct, DeriveInput, Error, Fields, Result};
 
 pub fn expand(input: &DeriveInput) -> Result<TokenStream> {
@@ -18,7 +19,7 @@ pub fn expand(input: &DeriveInput) -> Result<TokenStream> {
 
     let reads = fields.named.iter().filter_map(|field| {
         let ident = field.ident.as_ref()?;
-        let column = ident.to_string();
+        let column = ident.unraw().to_string();
         Some(quote! {
             #ident: row.get(#column)?,
         })
