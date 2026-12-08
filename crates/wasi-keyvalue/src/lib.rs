@@ -62,9 +62,6 @@ impl<B: Provides<Self>> Host<B> for WasiKeyValue {
 }
 
 /// Service contract for key-value backends.
-///
-/// This is implemented by the resource-specific provider of Key-Value
-/// functionality. For example, an in-memory store, or a Redis-backed store.
 pub trait KeyValueClient: Debug + Send + Sync + 'static {
     /// Open a bucket the deployment declares.
     ///

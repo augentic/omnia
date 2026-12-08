@@ -30,6 +30,20 @@ shares.
 - Each backend states its `Limits` through its client trait's `limits`
   method, and its host fails a call past them as `invalid`.
 
+## Store rules
+
+The store hosts apply these rules alike:
+
+- `page_size` turns a guest's listing `limit` into the entries a page
+  holds. No limit holds `MAX_PAGE`, 1,000, and a larger one is capped at
+  it. A zero limit is `invalid`.
+- `distinct` refuses, as `invalid`, a batch that names a key more than
+  once, before anything is written.
+- `Revision` is a token for one stored state of a value, and
+  `Precondition` is what must hold for a write to take effect. Key-value
+  storage re-exports both, and blob storage re-exports `Revision` as
+  `Etag`.
+
 ## License
 
 MIT OR Apache-2.0

@@ -55,9 +55,6 @@ impl<B: Provides<Self>> Host<B> for WasiVault {
 }
 
 /// Service contract for `omnia:vault` backends.
-///
-/// This is implemented by the resource-specific provider of Vault
-/// functionality.
 pub trait VaultClient: Debug + Send + Sync + 'static {
     /// Open the locker the deployment declares under `identifier`.
     ///

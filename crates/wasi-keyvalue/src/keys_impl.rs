@@ -1,22 +1,17 @@
 use omnia_core::HostView;
+use omnia_wasi_types::page_size;
 use wasmtime::component::{Accessor, Resource};
 
 use crate::bucket_impl::BucketHandle;
 use crate::generated::omnia::keyvalue::keys::{Host, HostWithStore, Page};
-use crate::{Error, KeyValueClient, Result, WasiKeyValue};
-
-const PAGE_LIMIT: u32 = 1_000;
+use crate::{KeyValueClient, Result, WasiKeyValue};
 
 impl<T> HostWithStore<T> for WasiKeyValue {
     async fn list(
         accessor: &Accessor<T, Self>, bucket: Resource<BucketHandle>, prefix: String,
         after: Option<String>, limit: Option<u32>,
     ) -> Result<Page> {
-        let limit = match limit {
-            Some(0) => return Err(Error::Invalid("a listing limit must be at least 1".to_owned())),
-            Some(limit) => limit.min(PAGE_LIMIT) as usize,
-            None => PAGE_LIMIT as usize,
-        };
+        let limit = page_size(limit)? as usize;
         let keys = BucketHandle::lookup(accessor, &bucket)?.keys().await?;
         Ok(page(keys, &prefix, after.as_deref(), limit))
     }

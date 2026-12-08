@@ -1,8 +1,8 @@
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
 use omnia_core::HostView;
+use omnia_wasi_types::distinct;
 use wasmtime::component::{Access, Accessor, Resource};
 
 use crate::generated::omnia::keyvalue::bucket::{Host, HostBucket, HostBucketWithStore};
@@ -88,9 +88,7 @@ impl<T> HostBucketWithStore<T> for WasiKeyValue {
         entries: Vec<(String, Vec<u8>)>, lifetime: types::Lifetime,
     ) -> Result<()> {
         let lifetime = Lifetime::try_from(lifetime)?;
-        if let Some(key) = repeated(&entries) {
-            return Err(Error::Invalid(format!("`{key}` is given more than once")));
-        }
+        distinct(entries.iter().map(|(key, _)| key.as_str()))?;
         let bucket = BucketHandle::lookup(accessor, &self_)?;
         for (key, value) in entries {
             let written = bucket.inner.set(key.clone(), value, lifetime, None).await?;
@@ -179,11 +177,6 @@ impl From<Option<Entry>> for types::Conflict {
             current: current.map(types::Entry::from),
         }
     }
-}
-
-fn repeated(entries: &[(String, Vec<u8>)]) -> Option<&str> {
-    let mut seen = HashSet::new();
-    entries.iter().map(|(key, _)| key.as_str()).find(|key| !seen.insert(*key))
 }
 
 impl Host for HostView<'_, dyn KeyValueClient> {}

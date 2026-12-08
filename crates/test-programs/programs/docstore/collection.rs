@@ -9,7 +9,8 @@
 //! - A delete answers whether it removed a document.
 //! - A filter's groups read as `a and (b or c)`.
 //! - A small `limit` walks every match once, even past a document deleted
-//!   from an earlier page, and a page holds at most 1,000 documents.
+//!   from an earlier page, and a page holds at most 1,000 documents, with or
+//!   without a `limit`.
 //! - Malformed bodies, filters, limits, and cursors are `invalid`.
 //! - The calls the backend trait cannot express yet are `unsupported`.
 
@@ -117,6 +118,11 @@ async fn scenario() {
     let tail = query.query(Vec::new(), Vec::new(), Some(after), None).await.expect("query");
     assert_eq!(tail.next, None);
     assert_eq!(full.documents.len() + tail.documents.len(), 1005);
+
+    // a larger limit is capped at 1,000 documents
+    let capped = query.query(Vec::new(), Vec::new(), None, Some(u32::MAX)).await.expect("query");
+    assert_eq!(capped.documents.len(), 1000);
+    assert!(capped.next.is_some(), "a capped page resumes");
 
     // refused as `invalid`
     let raw = docs.put("raw".to_owned(), "not json".to_owned(), None).await;

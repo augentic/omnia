@@ -22,8 +22,6 @@ use crate::{
 };
 
 /// Options used to connect to the in-memory document store.
-///
-/// This struct is used to load connection options from environment variables.
 #[derive(Debug, Clone, FromEnv)]
 pub struct ConnectOptions {
     /// The collections a guest may open (`DOCSTORE_COLLECTIONS`, comma-separated, default: `default`).

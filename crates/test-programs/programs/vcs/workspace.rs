@@ -94,10 +94,11 @@ async fn scenario() {
         "each change keeps its kind"
     );
 
-    refused(
-        project.log("long-0".to_owned(), Some(BASE.to_owned()), None, Some(0)).await.err(),
-        "invalid",
-        "at least 1",
+    // a zero limit fails with the message every listing shares
+    let zero = project.log("long-0".to_owned(), Some(BASE.to_owned()), None, Some(0)).await;
+    assert!(
+        matches!(&zero, Err(Error::Invalid(detail)) if detail == "a listing limit must be at least 1"),
+        "{zero:?}"
     );
     refused(dirty.status(None, Some(0)).await.err(), "invalid", "at least 1");
 

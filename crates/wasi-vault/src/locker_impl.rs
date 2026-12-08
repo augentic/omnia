@@ -1,11 +1,10 @@
 use omnia_core::HostView;
+use omnia_wasi_types::page_size;
 use wasmtime::component::{Access, Accessor, Resource};
 
 use crate::generated::omnia::vault::locker::{Host, HostLocker, HostLockerWithStore, Names};
 use crate::resource::LockerProxy;
-use crate::{Error, Result, VaultClient, WasiVault};
-
-const PAGE_LIMIT: u32 = 1_000;
+use crate::{Result, VaultClient, WasiVault};
 
 impl<T> HostLockerWithStore<T> for WasiVault {
     async fn get(
@@ -36,11 +35,7 @@ impl<T> HostLockerWithStore<T> for WasiVault {
         accessor: &Accessor<T, Self>, self_: Resource<LockerProxy>, prefix: String,
         after: Option<String>, limit: Option<u32>,
     ) -> Result<Names> {
-        let limit = match limit {
-            Some(0) => return Err(Error::Invalid("a listing limit must be at least 1".to_owned())),
-            Some(limit) => limit.min(PAGE_LIMIT) as usize,
-            None => PAGE_LIMIT as usize,
-        };
+        let limit = page_size(limit)? as usize;
         let names = get_locker(accessor, &self_)?.list_ids().await?;
         Ok(page(names, &prefix, after.as_deref(), limit))
     }

@@ -58,10 +58,6 @@ impl<B: Provides<Self>> Host<B> for WasiDocStore {
 
 /// Service contract for `omnia:docstore` backends.
 ///
-/// This is implemented by the resource-specific provider of `DocStore`
-/// functionality. For example, the in-memory default, or Azure Table
-/// Storage.
-///
 /// A backend picks the kind of a failure by returning an [`Error`], and any
 /// other error reaches the guest as [`Error::Other`].
 pub trait DocStoreClient: Debug + Send + Sync + 'static {

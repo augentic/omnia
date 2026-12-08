@@ -67,9 +67,6 @@ impl<B: Provides<Self>> Host<B> for WasiSql {
 }
 
 /// Service contract for SQL backends.
-///
-/// This is implemented by the resource-specific provider of SQL
-/// functionality. For example, `PostgreSQL`, `MySQL`, `SQLite`, etc.
 pub trait SqlClient: Debug + Send + Sync + 'static {
     /// Open a connection to the database `name`.
     ///
