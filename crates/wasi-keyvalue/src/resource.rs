@@ -1,11 +1,10 @@
 use std::fmt::Debug;
 use std::time::Duration;
 
-use omnia_core::Digest;
 pub use omnia_core::FutureResult;
+pub use omnia_wasi_types::{Precondition, Revision};
 
-/// Providers implement the [`Bucket`] trait to allow the host to
-/// interact with different backend buckets (stores).
+/// One bucket of entries, as a backend serves it to the host.
 ///
 /// Every write is atomic, and a precondition is checked in the same step as
 /// the write it guards. A [`Revision`] changes whenever an entry's bytes
@@ -69,42 +68,6 @@ pub struct Entry {
     pub revision: Revision,
 }
 
-/// A token for one stored state of an entry, compared only for equality.
-///
-/// It changes whenever the entry's bytes change. Two states that hold the
-/// same bytes may share one.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Revision(String);
-
-impl Revision {
-    /// The revision of a state that holds `value`, for a backend that keeps
-    /// no revision of its own.
-    ///
-    /// Two states that hold the same bytes share it.
-    #[must_use]
-    pub fn of(value: &[u8]) -> Self {
-        Self(Digest::of(value).to_string())
-    }
-
-    /// The token as the guest sees it.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl From<String> for Revision {
-    fn from(token: String) -> Self {
-        Self(token)
-    }
-}
-
-impl From<Revision> for String {
-    fn from(revision: Revision) -> Self {
-        revision.0
-    }
-}
-
 /// What a write does to an entry's lifetime.
 ///
 /// A TTL counts from the write and rounds up to the store's resolution, so
@@ -116,25 +79,4 @@ pub enum Lifetime {
     /// An existing entry keeps the time it has left, and a new one expires
     /// after the TTL.
     Keep(Option<Duration>),
-}
-
-/// What must hold for a write to take effect.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Precondition {
-    /// No entry is stored at the key.
-    Absent,
-    /// The entry stored at the key has this revision.
-    Matches(Revision),
-}
-
-impl Precondition {
-    /// Whether the precondition holds over `current`, the revision stored at
-    /// the key, or `None` when the key is absent.
-    #[must_use]
-    pub fn holds(&self, current: Option<&Revision>) -> bool {
-        match self {
-            Self::Absent => current.is_none(),
-            Self::Matches(revision) => current == Some(revision),
-        }
-    }
 }

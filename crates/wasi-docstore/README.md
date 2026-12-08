@@ -22,10 +22,7 @@ one `DocStoreClient` per backend.
   holds when any of its conditions does. A page holds at most 1,000
   documents, and its `next` cursor resumes the query.
 - The host answers `unsupported` for what `DocStoreClient` cannot express
-  yet:
-  - a `put` with `matches`;
-  - a `delete` with a revision;
-  - an `array-contains` test.
+  yet: a `put` with `matches`, and a `delete` with a revision.
 
 See the [`DocStore` Interface Reference](../../docs/reference/docstore.md) for the operations, the portable query, the filter language and its host-enforced limits, and the backends.
 
@@ -33,7 +30,8 @@ See the [`DocStore` Interface Reference](../../docs/reference/docstore.md) for t
 
 - **Default**: In-memory document store. Filters, sorting, and pagination are evaluated directly
   over the stored JSON; state is process-local and lost on exit. It serves the collections
-  `DOCSTORE_COLLECTIONS` declares (comma-separated, default `default`).
+  `DOCSTORE_COLLECTIONS` declares (comma-separated, default `default`). It answers
+  `unsupported` for a query with an `array-contains` test.
 
 - **Production**: [`omnia-azure-table`](https://github.com/augentic/omnia-backends/tree/main/crates/azure-table) (Azure Table Storage) — a one-line swap in the host, guests untouched (see the [Production Backends guide](https://github.com/augentic/omnia/blob/main/docs/guides/production-backends.md)).
 

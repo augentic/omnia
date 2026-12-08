@@ -1,4 +1,3 @@
-use std::mem;
 use std::sync::Arc;
 
 use omnia_core::HostView;
@@ -161,7 +160,7 @@ impl Task {
         if let Ok(connection) = task.state.as_ref().map(Arc::clone)
             && roll_back(&*connection).await.is_ok()
         {
-            drop(task.end(Ended::RolledBack));
+            task.end(Ended::RolledBack);
         }
     }
 
@@ -205,11 +204,11 @@ impl Task {
         let connection = self.connection()?;
         let committed = connection.commit().await.map_err(Error::from);
         match &committed {
-            Ok(()) => drop(self.end(Ended::Committed)),
-            Err(Error::Unavailable(_)) => drop(self.end(Ended::Unknown)),
+            Ok(()) => self.end(Ended::Committed),
+            Err(Error::Unavailable(_)) => self.end(Ended::Unknown),
             Err(_) => {
                 if roll_back(&*connection).await.is_ok() {
-                    drop(self.end(Ended::RolledBack));
+                    self.end(Ended::RolledBack);
                 }
             }
         }
@@ -222,7 +221,7 @@ impl Task {
         }
         let connection = self.connection()?;
         connection.rollback().await?;
-        drop(self.end(Ended::RolledBack));
+        self.end(Ended::RolledBack);
         Ok(())
     }
 
@@ -236,17 +235,16 @@ impl Task {
             && let Ok(connection) = self.connection()
             && roll_back(&*connection).await.is_ok()
         {
-            drop(self.end(Ended::RolledBack));
+            self.end(Ended::RolledBack);
         }
         outcome
     }
 
-    // The connection of a transaction still open, which ends as `ended`.
-    fn end(&mut self, ended: Ended) -> Option<Arc<dyn Connection>> {
-        if self.state.is_err() {
-            return None;
+    // Releases the connection, unless the transaction has already ended.
+    fn end(&mut self, ended: Ended) {
+        if self.state.is_ok() {
+            self.state = Err(ended);
         }
-        mem::replace(&mut self.state, Err(ended)).ok()
     }
 }
 

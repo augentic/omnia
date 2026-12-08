@@ -75,9 +75,6 @@ impl<B: Provides<Self>> Host<B> for WasiBlobStore {
 
 /// Service contract for blobstore backends.
 ///
-/// This is implemented by the resource-specific provider of Blobstore
-/// functionality. For example, an in-memory store, or a Redis-backed store.
-///
 /// A backend picks a failure's kind by returning an [`Error`] inside its
 /// [`anyhow::Error`], and any other failure is [`Error::Other`].
 pub trait BlobStoreClient: Debug + Send + Sync + 'static {

@@ -1,8 +1,7 @@
 mod filter;
 
-use std::collections::HashSet;
-
 use omnia_core::{Digest, HostView};
+use omnia_wasi_types::{distinct, page_size};
 use serde_json::Value;
 use wasmtime::component::{Access, Accessor, Resource};
 
@@ -14,9 +13,6 @@ use crate::{
     DocStoreClient, Document, Error, Filter, FutureResult, QueryOpts, Result, SortField,
     WasiDocStore,
 };
-
-// The most documents a page holds, whatever `limit` asks for.
-const MAX_PAGE_SIZE: u32 = 1000;
 
 // The host's side of a guest's `collection` handle. It keeps the name the
 // guest opened, which every call hands the backend.
@@ -115,9 +111,7 @@ impl<T> HostCollectionWithStore<T> for WasiDocStore {
         accessor: &Accessor<T, Self>, self_: Resource<CollectionHandle>,
         documents: Vec<(String, String)>,
     ) -> Result<()> {
-        if let Some(id) = repeated(&documents) {
-            return Err(Error::Invalid(format!("`{id}` is given more than once")));
-        }
+        distinct(documents.iter().map(|(id, _)| id.as_str()))?;
         for (id, data) in &documents {
             object(id, data)?;
         }
@@ -160,10 +154,7 @@ impl<T> HostCollectionWithStore<T> for WasiDocStore {
         order_by: Vec<SortField>, after: Option<String>, limit: Option<u32>,
     ) -> Result<Page> {
         let collection = CollectionHandle::lookup(accessor, &self_)?;
-        let limit = match limit {
-            Some(0) => return Err(Error::Invalid("a query `limit` must be at least 1".to_owned())),
-            limit => limit.map_or(MAX_PAGE_SIZE, |limit| limit.min(MAX_PAGE_SIZE)),
-        };
+        let limit = page_size(limit)?;
         filter::check(&filter)?;
         let options = QueryOpts {
             order_by,
@@ -215,11 +206,6 @@ impl TryFrom<Document> for types::Document {
             .map_or_else(|_| Digest::of(data.as_bytes()).to_string(), |body| revision(&body));
         Ok(Self { id, data, revision })
     }
-}
-
-fn repeated(documents: &[(String, String)]) -> Option<&str> {
-    let mut seen = HashSet::new();
-    documents.iter().map(|(id, _)| id.as_str()).find(|id| !seen.insert(*id))
 }
 
 impl Host for HostView<'_, dyn DocStoreClient> {}

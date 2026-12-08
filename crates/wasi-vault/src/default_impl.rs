@@ -15,8 +15,6 @@ use crate::resource::{FutureResult, Locker};
 use crate::{Error, VaultClient};
 
 /// Options used to connect to the in-memory vault.
-///
-/// This struct is used to load connection options from environment variables.
 #[derive(Debug, Clone, FromEnv)]
 pub struct ConnectOptions {
     /// The lockers a guest may open (`VAULT_LOCKERS`, comma-separated, default: `default`).

@@ -17,8 +17,6 @@ use crate::resource::{Bucket, Entry, FutureResult, Lifetime, Precondition, Revis
 use crate::{Error, KeyValueClient};
 
 /// Options used to connect to the in-memory key-value store.
-///
-/// This struct is used to load connection options from environment variables.
 #[derive(Debug, Clone, FromEnv)]
 pub struct ConnectOptions {
     /// The buckets a guest may open (`KEYVALUE_BUCKETS`, comma-separated, default: `default`).

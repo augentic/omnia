@@ -53,6 +53,8 @@ Implements `omnia:sql`, the interface the SDK's `sql` module binds, over one
   statement. It refuses, as `denied`, any statement that reaches a file
   beyond its database, and runs in `SQLite`'s defensive mode.
 
+- **Production**: [`omnia-postgres`](https://github.com/augentic/omnia-backends/tree/main/crates/postgres) (`PostgreSQL`) — a one-line swap in the host, guests untouched (see the [Production Backends guide](https://github.com/augentic/omnia/blob/main/docs/guides/production-backends.md)).
+
 ## Configuration
 
 `SqlDefault` holds one `SQLite` database per declared name and refuses to open any other. Names match case-insensitively, and dates, times, and timestamps are stored as the text they are given.
@@ -66,10 +68,6 @@ Implements `omnia:sql`, the interface the SDK's `sql` module binds, over one
 ## Cargo features
 
 - `sqlite` *(default)*: the bundled-SQLite default backend (`SqlDefault`). Disable it (`default-features = false`) when supplying your own `SqlClient` backend to skip compiling bundled `SQLite`.
-
-## Features
-
-- **Production**: [`omnia-postgres`](https://github.com/augentic/omnia-backends/tree/main/crates/postgres) (`PostgreSQL`) — a one-line swap in the host, guests untouched (see the [Production Backends guide](https://github.com/augentic/omnia/blob/main/docs/guides/production-backends.md)).
 
 ## Usage
 
