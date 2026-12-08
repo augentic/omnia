@@ -78,6 +78,7 @@ async fn config_seeded() {
 async fn config_settings() {
     let backends = omnia_test::host::Backends::defaults().await.config([
         ("ORDERS_REGION", "eu"),
+        ("ORDERS_TYPE", "order"),
         ("RETRIES", "3"),
         ("ORDERS_CURRENCY", "nzd"),
     ]);

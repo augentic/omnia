@@ -2,6 +2,7 @@
 
 use proc_macro2::TokenStream;
 use quote::quote;
+use syn::ext::IdentExt as _;
 use syn::{
     Attribute, Data, DataStruct, DeriveInput, Error, Field, Fields, GenericArgument, LitStr,
     PathArguments, Result, Type, TypePath,
@@ -106,7 +107,7 @@ fn field_key(field: &Field, prefix: Option<&str>) -> Result<String> {
     if let Some(key) = explicit {
         return Ok(key);
     }
-    let base = field.ident.as_ref().expect("named field").to_string().to_ascii_uppercase();
+    let base = field.ident.as_ref().expect("named field").unraw().to_string().to_ascii_uppercase();
     Ok(prefix.map_or_else(|| base.clone(), |prefix| format!("{prefix}{base}")))
 }
 
