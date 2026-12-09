@@ -20,6 +20,40 @@ use wasmtime::{
 };
 
 #[test]
+fn resource_without_attributes() {
+    check_resource(None, "resource-suite", env!("CARGO_PKG_VERSION"));
+}
+
+#[test]
+fn resource_with_empty_version() {
+    check_resource(Some("service.version="), "resource-suite", "");
+}
+
+#[test]
+fn resource_with_empty_namespace() {
+    check_resource(Some("service.namespace="), "", env!("CARGO_PKG_VERSION"));
+}
+
+fn check_resource(attributes: Option<&str>, namespace: &'static str, version: &'static str) {
+    // SAFETY: nextest runs each test in a process of its own, and telemetry
+    // starts only after the environment is written.
+    #[expect(unsafe_code, reason = "resource detection reads the process environment")]
+    unsafe {
+        match attributes {
+            Some(attributes) => std::env::set_var("OTEL_RESOURCE_ATTRIBUTES", attributes),
+            None => std::env::remove_var("OTEL_RESOURCE_ATTRIBUTES"),
+        }
+    }
+    Telemetry::new("resource-suite").build().expect("telemetry builds");
+    let resource = telemetry::resource().expect("the resource publishes");
+    assert_eq!(
+        resource.get(&Key::from_static_str("service.namespace")),
+        Some(Value::from(namespace))
+    );
+    assert_eq!(resource.get(&Key::from_static_str("service.version")), Some(Value::from(version)));
+}
+
+#[test]
 fn installed_subscriber() {
     tracing_subscriber::registry().init();
     telemetry::count_message("early");

@@ -250,21 +250,33 @@ const INSTANCE_ID: Key = Key::from_static_str("service.instance.id");
 // An instance id set in `OTEL_RESOURCE_ATTRIBUTES` stands. Two processes
 // must never share one, since each keeps its own running totals.
 fn resource_for(name: &str) -> Result<Resource> {
+    let detected = Resource::builder().build();
     let mut attributes = vec![
-        KeyValue::new("service.namespace", name.to_string()),
-        KeyValue::new("service.version", env!("CARGO_PKG_VERSION")),
         KeyValue::new("telemetry.sdk.name", "opentelemetry"),
         KeyValue::new("instrumentation.provider", "opentelemetry"),
     ];
-    let detected = Resource::builder().build().get(&INSTANCE_ID);
-    if detected.is_none_or(|id| id.as_str().is_empty()) {
+    for default in [
+        KeyValue::new("service.namespace", name.to_string()),
+        KeyValue::new("service.version", env!("CARGO_PKG_VERSION")),
+    ] {
+        if detected.get(&default.key).is_none() {
+            attributes.push(default);
+        }
+    }
+    if detected.get(&INSTANCE_ID).is_none_or(|id| id.as_str().is_empty()) {
         let id = match env::var("HOSTNAME") {
             Ok(hostname) if !hostname.is_empty() => hostname,
             _ => random_instance_id()?,
         };
         attributes.push(KeyValue::new(INSTANCE_ID, id));
     }
-    Ok(Resource::builder().with_service_name(name.to_string()).with_attributes(attributes).build())
+    Ok(Resource::builder_empty()
+        .with_attributes(
+            detected.iter().map(|(key, value)| KeyValue::new(key.clone(), value.clone())),
+        )
+        .with_service_name(name.to_string())
+        .with_attributes(attributes)
+        .build())
 }
 
 // a UUID v4, which the semantic conventions advise for an instance with no stable name

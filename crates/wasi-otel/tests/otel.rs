@@ -961,7 +961,11 @@ async fn collector_delta() {
     )]
     unsafe {
         std::env::set_var("OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE", "delta");
-        std::env::set_var("OTEL_RESOURCE_ATTRIBUTES", "service.instance.id=suite");
+        std::env::set_var(
+            "OTEL_RESOURCE_ATTRIBUTES",
+            "service.instance.id=suite,service.namespace=ops,service.version=9.9.9,service.name=ignored",
+        );
+        std::env::set_var("OTEL_SERVICE_NAME", "also-ignored");
         std::env::set_var("OTEL_METRIC_EXPORT_INTERVAL", "600000");
     }
     let collector = deliver_batches().await;
@@ -971,9 +975,15 @@ async fn collector_delta() {
     assert_eq!(counts, [Some(Value::AsInt(25)), Some(Value::AsInt(25))]);
     assert_eq!(deliveries[1].1.start_time_unix_nano, deliveries[0].1.time_unix_nano);
 
-    let suite = AnyValue::StringValue("suite".into());
     for (attributes, _) in &deliveries {
-        assert_eq!(attribute(attributes, "service.instance.id"), Some(&suite));
+        for (key, value) in [
+            ("service.instance.id", "suite"),
+            ("service.namespace", "ops"),
+            ("service.version", "9.9.9"),
+            ("service.name", "otel-e2e"),
+        ] {
+            assert_eq!(attribute(attributes, key), Some(&AnyValue::StringValue(value.into())));
+        }
     }
 }
 

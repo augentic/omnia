@@ -5,6 +5,8 @@ Unreleased
 ### Fixed
 
 - Refuse a misspelt `[[mount]]` key at startup, naming the key ([#580](https://github.com/augentic/omnia/issues/580)).
+- An operator's `service.namespace` and `service.version` in `OTEL_RESOURCE_ATTRIBUTES` now win over omnia's defaults, including empty values ([#579](https://github.com/augentic/omnia/issues/579)).
+
 ### Added
 
 - `omnia_wasi_types::{page_size, MAX_PAGE, distinct}`, the listing and batch rules the store hosts share, and `omnia_wasi_types::{Revision, Precondition}`, the conditional-write types key-value and blob storage share ([#570](https://github.com/augentic/omnia/issues/570)).
