@@ -2,8 +2,9 @@
 name: merge
 description: >-
   Push the thread's pending work to its open pull request in an augentic Rust
-  repository, or open a ready-for-review PR on first submission. Follow CI and
-  automated reviews, and repair verified issues within a bounded budget.
+  repository, or open a ready-for-review PR on first submission. Write the PR
+  summary, follow CI and automated reviews, and repair verified issues within
+  a bounded budget.
   Use only when the maintainer invokes /merge or Merge Change, not when reviewing
   code or editing this skill.
 disable-model-invocation: true
@@ -164,6 +165,24 @@ the issue body.
    Missing local results do not block submission. Use GitHub's checks on the
    published head to determine whether the PR is green.
 
+## Write the PR summary
+
+`/merge` writes the summary in the **PR description**. Use the full diff from
+the merge base to the candidate (`git diff "origin/$base...$candidate"`), not
+just the latest push. Tell the reviewer what changes and why. Call out a
+compatibility change, risk or rollout step only when it matters. A short
+paragraph or a few bullets is enough. Do not copy or wait for Bugbot's summary;
+its review findings are still triaged below.
+
+Keep the summary between `<!-- MERGE_SUMMARY -->` and `<!-- /MERGE_SUMMARY -->`
+with a visible `## Summary` heading inside. On an existing PR, refresh that
+block only if the summary needs to change. On first use, replace a clearly
+delimited `<!-- CURSOR_SUMMARY -->` … `<!-- /CURSOR_SUMMARY -->` block in place,
+or add the new block if neither exists. Preserve contributor text, checks,
+issue references and thread links outside the block. If the boundaries are
+ambiguous, ask rather than guessing what to delete. If Cursor resumes writing
+summaries, flag its **PR Summary** setting instead of repeatedly removing them.
+
 ## Push and verify the handoff
 
 1. For an update, recheck the same PR before pushing. If it closed, changed
@@ -182,7 +201,7 @@ the issue body.
 
 2. **Existing PR:** the push itself updates the PR. Do not run `gh pr create`,
    retarget it, or change its draft status. **New PR only:** open it ready for review.
-   Summarize the change and checks, and for a backport identify the release
+   Include the summary and the checks actually run. For a backport identify the release
    line and source PR or commit. When the work resolves an issue, as after
    `/implement`, include the implementation thread link, `Closes #<n>` (or
    `Part of #<n>`), each **Accepted when** item with its evidence, and any
@@ -199,12 +218,14 @@ the issue body.
    an update must retain its prior `isDraft` value. Stop on a discrepancy rather
    than undoing a maintainer's change.
 
-   For an issue-backed PR, verify the implementation link unless its omission
-   was agreed, even on updates with no new commits. Leave a correct link alone;
-   ask before replacing a different one. If missing, append it to the freshly
-   read description, preserving all contributor text. Use `gh pr edit` with
-   the verified number, `--repo "$repo"` and `--body-file`, then read it back.
-   Unless asked to submit only, continue below on this verified head.
+   Check the summary against this head, including after repair pushes or when
+   no new commit was needed. For an issue-backed PR, also verify the implementation
+   link unless its omission was agreed; add a missing link but ask before
+   replacing a different one. Make both changes to the freshly read description
+   in a single `gh pr edit` with the verified number, `--repo "$repo"` and
+   `--body-file`. Skip the edit if nothing changed; otherwise read back the body
+   and head to verify it. “Monitor only” never edits the PR. Unless asked to
+   submit only, continue below on this verified head.
 
 ## Follow the PR to green
 
