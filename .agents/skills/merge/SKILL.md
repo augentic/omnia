@@ -67,7 +67,7 @@ Read the candidate from GitHub:
 
 ```sh
 gh pr view "$pr" --repo "$repo" \
-  --json number,url,state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid
+  --json number,url,state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid,body
 ```
 
 For an update, verify the URL belongs to `$repo`, the PR is open, the head
@@ -76,6 +76,29 @@ is in the same repository, and the base is `$base`. Record the number,
 a PR a maintainer left in draft stays draft. If several open PRs match, the
 known PR is closed or mismatched, or a retry cannot be traced, ask rather
 than guessing. Create a PR only on first submission or explicit instruction.
+
+## Link the issue's implementation thread
+
+For an issue-backed PR, put `Delta thread: <share URL>` next to `Closes #<n>`
+or `Part of #<n>` in the description. Link the **implementation discussion**,
+not the Merge or review subthread. Skip this step for “monitor only”.
+
+1. If running in a Merge subthread, use `delta-threads` → `tree --format json`
+   to identify its parent. If running directly in the implementation thread,
+   use that thread.
+2. Reuse its HTTPS share URL from the handoff, maintainer, or verified PR.
+   If none is available and the implementation thread is the top-level thread,
+   run `delta_thread` with `{"commands":["share --current"]}` before submission
+   and use the returned `url` unchanged. This shares the top-level thread,
+   its subthreads and files with the Delta organization. Respect any instruction
+   not to share. If the intended thread is nested or sharing is unavailable,
+   ask for its share link or permission to omit it. Never guess a URL from
+   an ID or post a local `delta://` link.
+
+The PR is the default home for the link. If the maintainer asks to link the
+issue too, add one comment with the verified PR and thread URLs after the
+handoff. Check existing comments first; do not duplicate the link or edit
+the issue body.
 
 ## Prepare the topic branch
 
@@ -161,8 +184,9 @@ than guessing. Create a PR only on first submission or explicit instruction.
    retarget it, or change its draft status. **New PR only:** open it ready for review.
    Summarize the change and checks, and for a backport identify the release
    line and source PR or commit. When the work resolves an issue, as after
-   `/implement`, write `Closes #<n>` (or `Part of #<n>`), each **Accepted when**
-   item with its evidence, and any drift from the issue the implementation noted.
+   `/implement`, include the implementation thread link, `Closes #<n>` (or
+   `Part of #<n>`), each **Accepted when** item with its evidence, and any
+   drift from the issue the implementation noted.
 
    ```sh
    gh pr create --repo "$repo" --base "$base" --head "$branch" \
@@ -173,8 +197,14 @@ than guessing. Create a PR only on first submission or explicit instruction.
    as above. Verify the PR is open, with the intended base and topic branch,
    and `headRefOid` equals `$candidate`. A new PR must have `isDraft: false`;
    an update must retain its prior `isDraft` value. Stop on a discrepancy rather
-   than undoing a maintainer's change. Unless asked to submit only, continue
-   below on this verified head.
+   than undoing a maintainer's change.
+
+   For an issue-backed PR, verify the implementation link unless its omission
+   was agreed, even on updates with no new commits. Leave a correct link alone;
+   ask before replacing a different one. If missing, append it to the freshly
+   read description, preserving all contributor text. Use `gh pr edit` with
+   the verified number, `--repo "$repo"` and `--body-file`, then read it back.
+   Unless asked to submit only, continue below on this verified head.
 
 ## Follow the PR to green
 
