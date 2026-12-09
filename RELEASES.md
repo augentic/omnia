@@ -20,6 +20,7 @@ Unreleased
 ### Fixed
 
 - `FromRow` and `Settings` read a raw-identifier field under its plain name ([#581](https://github.com/augentic/omnia/issues/581)).
+- Lending a model workspace subpath that names a file returns `not-found`, and one that escapes the mount through a symlink returns `denied`, rather than `other` ([#584](https://github.com/augentic/omnia/issues/584)).
 
 ---
 

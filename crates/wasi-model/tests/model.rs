@@ -648,12 +648,14 @@ async fn model_workspace_denied() {
 #[tokio::test]
 async fn model_workspace_escape() {
     let workspace = scratch();
-    run_scripted(
+    let model = run_scripted(
         test_programs::MODEL_WORKSPACE_ESCAPE,
-        vec![workspace.mount(false)],
+        vec![workspace.mount(true)],
         ScriptedModel::default(),
     )
     .await;
+    assert!(model.seen().is_empty(), "invalid lends never reach the backend");
+    assert!(model.lent().is_empty(), "no workspace is lent to the backend");
 }
 
 #[tokio::test]
