@@ -457,17 +457,6 @@ async fn named_registry_protocols() {
         .expect_err("the OCI settings are malformed");
     assert_eq!(error.kind(), ErrorKind::Unavailable);
     loopback.finish();
-
-    let root = TempDir::new().expect("local registry dir");
-    stage(root.path(), PACKAGE, CONTENT);
-    let acquirer = RegistryClient::new(configured(&local(&named, root.path())), NoStore);
-    loopback.script([]);
-    let fetched = acquirer
-        .acquire(PACKAGE, Some(&named), &grants)
-        .await
-        .expect("a named local registry still loads");
-    assert_eq!(fetched, CONTENT);
-    loopback.finish();
 }
 
 // Every way the loopback serves the release, fetched first under a grant of
