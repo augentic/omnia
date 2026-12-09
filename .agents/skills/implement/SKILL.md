@@ -74,8 +74,9 @@ implementation or weaken a criterion to make the change pass. Note incidental
 drift, such as a moved line, for the PR description and carry on. If new
 evidence changes the fix or an acceptance criterion, stop and raise it with
 the maintainer in this thread, then return to step 2 or 3 with their decision.
-If they can't decide now, follow the `AGENTS.md` stop rule: comment on the
-issue explaining why and stop.
+If they can't decide now, stop and use the repository's `AGENTS.md` stop rule
+to determine where to record the blocker. Never put private advisory details
+in a public issue or PR.
 
 Review the final diff against the plan. Run `make ci` before calling the change
 ready for `/merge`. Fix in-scope failures and recheck the final tree. Report

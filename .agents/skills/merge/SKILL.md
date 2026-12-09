@@ -24,6 +24,12 @@ Leave unrelated checkout edits out; ask if you cannot distinguish them from
 the thread's work. Approval and merge remain maintainer actions. Never enable
 auto-merge.
 
+When taking work from implementation, read its latest handoff. Stop before
+committing or pushing if the handoff says **blocked**, a check required for
+submission failed or did not run, or an **Accepted when** item is known to be
+unmet. A missing result for an optional check is not a blocker. Repairing CI
+on an already submitted change is covered by the follow-up loop below.
+
 ## Identify the repository and PR base
 
 1. Work in the named checkout. Confirm it contains a Rust crate or workspace
@@ -159,11 +165,16 @@ the issue body.
    ```
 
    Every new commit must be signed and signed off, and the diff must match
-   the submission scope. `/merge` publishes; it does not run `make ci` or
-   any other local verification suite before opening or updating the PR.
-   Report checks already run, including skipped, interrupted or failed checks.
-   Missing local results do not block submission. Use GitHub's checks on the
-   published head to determine whether the PR is green.
+   the submission scope. Unless the repository requires a local submission
+   check, do not rerun the implementation suite to publish. Use GitHub's checks
+   on the published head to determine whether the PR is green.
+
+   In the PR description, identify the revision tested for each check and
+   acceptance item (group results from the same revision). If checks ran on
+   uncommitted edits, say “working tree based on `<SHA>`”; that base commit is
+   not the tested tree. After a rebase, signing, or a repair, label earlier
+   results “not run on this PR head” unless rerun there. If the revision is
+   unknown, say so. Report skipped, failed and interrupted checks as such.
 
 ## Write the PR summary
 
@@ -218,10 +229,11 @@ summaries, flag its **PR Summary** setting instead of repeatedly removing them.
    an update must retain its prior `isDraft` value. Stop on a discrepancy rather
    than undoing a maintainer's change.
 
-   Check the summary against this head, including after repair pushes or when
-   no new commit was needed. For an issue-backed PR, also verify the implementation
-   link unless its omission was agreed; add a missing link but ask before
-   replacing a different one. Make both changes to the freshly read description
+   Check the summary and revision labels on the evidence against this head,
+   including after repair pushes or when no new commit was needed. For an
+   issue-backed PR, verify the implementation link unless its omission was
+   agreed; add a missing link but ask before replacing a different one.
+   Apply updates to the freshly read description
    in a single `gh pr edit` with the verified number, `--repo "$repo"` and
    `--body-file`. Skip the edit if nothing changed; otherwise read back the body
    and head to verify it. “Monitor only” never edits the PR. Unless asked to
@@ -291,8 +303,8 @@ result within that deadline; stop if another push is needed.
 3. **Repair in batches.** If monitoring only, report what needs fixing instead.
    Otherwise fix verified, in-scope causes together on the current PR tip.
    If useful, run a focused regression test for the specific failure and
-   record the evidence. Do not run `make ci` or its equivalent for a repair;
-   GitHub runs the full suite on the updated PR head.
+   record the evidence. Apply the repository's submission policy to repair
+   pushes too; otherwise leave the full suite to CI on the updated PR head.
    Use the **existing PR** prepare, push and read-back steps above for each
    batch: `$start` is the last verified PR head, `$candidate` its inspected
    descendant. If somebody else moved the head, stop and report it; do not

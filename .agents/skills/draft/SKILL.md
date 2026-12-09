@@ -128,9 +128,10 @@ A change across repos is one issue per repo, each linking the others. A downstre
 ## Before you post
 
 1. Check every claim against the current `main`, and record the commit under Scope. Check a claim about what a library does in the source of the version the lockfile pins.
-2. Count the visible words, headings included: `awk '/^<details>/{exit} {n+=NF} END{print n}' issue.md`. Over the budget, cut, or move the detail into the agent instructions.
+2. Count the visible words, headings included but sub-issue entries excluded: `awk '/^<details>/{exit} /^## /{subs=($0=="## Sub-issues"); n+=NF; next} !subs{n+=NF} END{print n+0}' issue.md`. Over the budget, cut, or move the detail into the agent instructions.
 3. Run the cold-reader check, and revise until it passes.
-4. Post from a file: `gh issue create --body-file <file>` or `gh issue edit <n> --body-file <file>`.
+4. Verify the intended GitHub `HOST/OWNER/REPO` against this checkout's `origin` and any supplied issue reference. Stop on a mismatch. Use that value as `--repo "$repo"` on every issue read, edit and comment; do not rely on `gh`'s default repository.
+5. Create with `gh issue create --repo "$repo" --title "$title" --body-file "$file"`. For an edit, use `gh issue edit "$number" --repo "$repo" --body-file "$file"` and add `--title "$title"` only if the reviewed title changed. Read back the saved title and body from the same repository.
 
 Post only when the maintainer asked you to file or update the issue, directly or through a skill such as `/implement`. Otherwise show the draft and stop.
 
