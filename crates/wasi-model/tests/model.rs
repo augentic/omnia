@@ -15,8 +15,8 @@ use omnia::{Connect as _, ExitStatus, GuestEntry, Mount};
 use omnia_test::host::{Backends, Deployment, Lent, ScriptedModel, scratch};
 use omnia_test::{Exchange, SeenFormat, SeenWorker};
 use omnia_wasi_model::{
-    Answer, Budget, ConnectOptions, Error, Exhausted, Format, FutureResult, Grants, Limits,
-    Message, ModelClient, ModelDefault, Request, Role, Schema, ToolHost, Usage, WasiModel,
+    Answer, Budget, CommandRun, ConnectOptions, Error, Exhausted, Format, FutureResult, Grants,
+    Limits, Message, ModelClient, ModelDefault, Request, Role, Schema, ToolHost, Usage, WasiModel,
 };
 
 // Every guest program in `crates/test-programs` must have a matching test
@@ -364,6 +364,7 @@ async fn model_answer_flow() {
             cache_read_tokens: Some(2),
             cache_write_tokens: None,
         }),
+        runs: Vec::new(),
         transcript: None,
     };
     let script = [Answer::from(r#"{"verdict":"pass"}"#.to_owned()), usage];
@@ -461,6 +462,60 @@ async fn unheeded<M: ModelClient + Clone>(model: M, expected: &str) {
         .await
         .expect("guest runs");
     assert_eq!(status, ExitStatus::SUCCESS, "the guest saw another outcome than `{expected}`");
+}
+
+fn run(
+    command: &str, directory: Option<&str>, exit_status: Option<i32>, output: &str,
+) -> CommandRun {
+    CommandRun {
+        command: command.to_owned(),
+        directory: directory.map(str::to_owned),
+        exit_status,
+        output: output.to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn model_command_report() {
+    // a pass, a failure, a lost result, and a directory that is no subpath
+    let runs = || {
+        [
+            run("cargo test", Some(""), Some(0), "test result: ok"),
+            run("cargo clippy", Some("crates/sdk"), Some(1), "error: unused import"),
+            run("cargo build", None, None, "Compiling"),
+            run("ls", Some("../escape"), Some(0), "Cargo.toml"),
+        ]
+    };
+
+    // the fourth turn reports runs the request did not ask for, the fifth none
+    let model = ScriptedModel::answering(["hi", "hi", PASS, "hi", "hi"])
+        .running(0, runs())
+        .running(1, runs())
+        .running(2, runs())
+        .running(3, runs());
+    let model = run_scripted(test_programs::MODEL_COMMAND_REPORT, vec![], model).await;
+    let observed: Vec<bool> = model.seen().iter().map(|seen| seen.observe).collect();
+    assert_eq!(observed, [true, true, true, false, true]);
+}
+
+#[tokio::test]
+async fn model_command_bound() {
+    let mut runs: Vec<CommandRun> =
+        (0..256).map(|index| run(&format!("run {index}"), Some(""), Some(0), "ok")).collect();
+    let output = format!("{}é{}", "a".repeat(1023), "b".repeat(4095));
+    runs.push(run("run 256", Some(""), Some(0), &output));
+    let model = ScriptedModel::answering(["hi"]).running(0, runs);
+    run_scripted(test_programs::MODEL_COMMAND_BOUND, vec![], model).await;
+}
+
+#[tokio::test]
+async fn model_command_unsupported() {
+    // one turn, for the request that does not observe: the refused ones
+    // never reach the backend
+    let model = ScriptedModel::answering(["hi"]).unobserved();
+    let model = run_scripted(test_programs::MODEL_COMMAND_UNSUPPORTED, vec![], model).await;
+    let observed: Vec<bool> = model.seen().iter().map(|seen| seen.observe).collect();
+    assert_eq!(observed, [false]);
 }
 
 #[tokio::test]
@@ -730,6 +785,7 @@ fn mixed_roles() {
         tools: vec![],
         grants: Grants { workspace: None },
         check: false,
+        observe: false,
     }
     .to_string();
     assert!(

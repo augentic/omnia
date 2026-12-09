@@ -13,6 +13,9 @@
 //! capability shares. The longest preopen whose name prefixes the path is the
 //! lent root descriptor, and the remainder is the location's subpath.
 //!
+//! A request that sets [`Request::observe`] gets each [`Command`] the
+//! backend's worker ran in its reply's `commands`.
+//!
 //! A completion that spends a budget before it has an answer is the inner
 //! `Err`, an [`Exhausted`]. The typed [`Question`] judges each candidate as a
 //! `JsonSchema + Deserialize` answer type.
@@ -29,8 +32,8 @@ use wasip3::filesystem::preopens;
 pub use self::question::{Findings, Question, ToolFuture, Tools};
 pub use crate::bindings::imports::omnia::model::completion::Model;
 pub use crate::bindings::imports::omnia::model::types::{
-    Budget, Candidate, Effort, Exhausted, Format, Generation, Message, Reply, Role, Schema, Tool,
-    ToolCall, Usage, WorkerGrant,
+    Budget, Candidate, Command, Effort, Exhausted, Format, Generation, Message, Reply, Role,
+    Schema, Tool, ToolCall, Usage, WorkerGrant,
 };
 pub use crate::bindings::imports::omnia::model::*;
 use crate::lend::resolve_lend;
@@ -97,6 +100,14 @@ pub struct Request {
     /// What the backend's worker may reach beyond the
     /// [`workspace`](Self::workspace), `None` to grant nothing more.
     pub worker: Option<WorkerGrant>,
+    /// Whether the reply reports the commands the backend's worker ran.
+    ///
+    /// When set, the reply's `commands` lists each [`Command`] the worker
+    /// started, in order, and is empty only where it ran none. When not, it
+    /// is empty. A backend that cannot observe its worker refuses the
+    /// request as `unsupported`.
+    #[builder(default)]
+    pub observe: bool,
 }
 
 impl Request {
@@ -131,6 +142,8 @@ impl Request {
     /// - the request sets a [`worker`](Self::worker) without a
     ///   [`workspace`](Self::workspace), as `invalid`;
     /// - the [`workspace`](Self::workspace) matches no preopen, as `denied`;
+    /// - the request sets [`observe`](Self::observe) and the backend cannot
+    ///   observe its worker, as `unsupported`;
     /// - the host rejects the request or fails the completion.
     ///
     /// An [`Exhausted`] is the inner `Err`: the completion spent a budget
@@ -210,6 +223,7 @@ impl Request {
                 }),
             },
             check: check.is_some(),
+            observe: self.observe,
         };
 
         // begin the completion on the model the request names
