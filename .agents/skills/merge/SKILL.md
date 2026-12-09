@@ -25,10 +25,12 @@ the thread's work. Approval and merge remain maintainer actions. Never enable
 auto-merge.
 
 When taking work from implementation, read its latest handoff. Stop before
-committing or pushing if the handoff says **blocked**, a check required for
-submission failed or did not run, or an **Accepted when** item is known to be
-unmet. A missing result for an optional check is not a blocker. Repairing CI
-on an already submitted change is covered by the follow-up loop below.
+committing or pushing for a known unfixed failure, an unmet **Accepted when**
+item in this PR's approved scope, or a missing submission prerequisite.
+Never narrow scope to bypass a blocker.
+If a handoff says **blocked**, check why: proceed only if its sole blocker was
+an unavailable local suite that repository policy leaves to PR CI. Report it
+as **not run locally**, never passed. Ask if the reason is unclear.
 
 ## Identify the repository and PR base
 
@@ -213,10 +215,11 @@ summaries, flag its **PR Summary** setting instead of repeatedly removing them.
 2. **Existing PR:** the push itself updates the PR. Do not run `gh pr create`,
    retarget it, or change its draft status. **New PR only:** open it ready for review.
    Include the summary and the checks actually run. For a backport identify the release
-   line and source PR or commit. When the work resolves an issue, as after
-   `/implement`, include the implementation thread link, `Closes #<n>` (or
-   `Part of #<n>`), each **Accepted when** item with its evidence, and any
-   drift from the issue the implementation noted.
+   line and source PR or commit. For issue-backed work, as after `/implement`,
+   include the implementation thread link, evidence for the
+   **Accepted when** items this PR owns, and any drift. Use `Closes #<n>` for
+   the completing PR. For an agreed partial submission use `Part of #<n>` and
+   list the items left open for later PRs; do not claim them as satisfied.
 
    ```sh
    gh pr create --repo "$repo" --base "$base" --head "$branch" \

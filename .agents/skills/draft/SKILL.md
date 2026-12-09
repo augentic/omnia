@@ -9,7 +9,9 @@ description: >-
 
 # Draft a GitHub issue
 
-Read the repo's AGENTS.md first. It holds what this skill leaves to each repo: the glossary, the security policy, the conflict files, and the labels that keep an issue for a local plan.
+Choose the target repository before reading or writing an issue. Use the repository the maintainer named (including a qualified issue reference); otherwise use the checkout's GitHub `origin`. A named companion repository may differ from `origin`. If the named repository and issue reference disagree, or the target is unclear, stop and ask. Verify its host and owner/name with `gh repo view "$repo" --json url`, then pass that `HOST/OWNER/REPO` as `--repo "$repo"` to every issue operation.
+
+Read the target repo's AGENTS.md first. It holds what this skill leaves to each repo: the glossary, the security policy, the conflict files, and the labels that keep an issue for a local plan.
 
 ## Two parts
 
@@ -127,11 +129,10 @@ A change across repos is one issue per repo, each linking the others. A downstre
 
 ## Before you post
 
-1. Check every claim against the current `main`, and record the commit under Scope. Check a claim about what a library does in the source of the version the lockfile pins.
-2. Count the visible words, headings included but sub-issue entries excluded: `awk '/^<details>/{exit} /^## /{subs=($0=="## Sub-issues"); n+=NF; next} !subs{n+=NF} END{print n+0}' issue.md`. Over the budget, cut, or move the detail into the agent instructions.
+1. Check every claim against the target repository's current `main`, and record the commit under Scope. Check a claim about what a library does in the source of the version the lockfile pins.
+2. Count the visible words, headings included but sub-issue entries excluded: `awk '{sub(/[[:space:]]+$/, "")} /^<details>/{exit} /^## /{subs=($0=="## Sub-issues"); n+=NF; next} !subs{n+=NF} END{print n+0}' issue.md`. Over the budget, cut, or move the detail into the agent instructions.
 3. Run the cold-reader check, and revise until it passes.
-4. Verify the intended GitHub `HOST/OWNER/REPO` against this checkout's `origin` and any supplied issue reference. Stop on a mismatch. Use that value as `--repo "$repo"` on every issue read, edit and comment; do not rely on `gh`'s default repository.
-5. Create with `gh issue create --repo "$repo" --title "$title" --body-file "$file"`. For an edit, use `gh issue edit "$number" --repo "$repo" --body-file "$file"` and add `--title "$title"` only if the reviewed title changed. Read back the saved title and body from the same repository.
+4. Create with `gh issue create --repo "$repo" --title "$title" --body-file "$file"`. For an edit, use `gh issue edit "$number" --repo "$repo" --body-file "$file"` and add `--title "$title"` only if the reviewed title changed. Read back the saved title and body from the same repository.
 
 Post only when the maintainer asked you to file or update the issue, directly or through a skill such as `/implement`. Otherwise show the draft and stop.
 
