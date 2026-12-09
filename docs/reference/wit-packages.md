@@ -19,7 +19,7 @@ Reference for the `omnia:*` WIT packages Omnia publishes to the `omnia.host` was
 | `omnia:identity` | `0.1.0` | [`crates/wasi-identity/wit`](../../crates/wasi-identity/wit/identity.wit) |
 | `omnia:keyvalue` | `0.1.0` | [`crates/wasi-keyvalue/wit`](../../crates/wasi-keyvalue/wit/keyvalue.wit) |
 | `omnia:messaging` | `0.1.0` | [`crates/wasi-messaging/wit`](../../crates/wasi-messaging/wit/messaging.wit) |
-| `omnia:model` | `0.1.0` | [`crates/wasi-model/wit`](../../crates/wasi-model/wit/model.wit) |
+| `omnia:model` | `0.2.0` | [`crates/wasi-model/wit`](../../crates/wasi-model/wit/model.wit) |
 | `omnia:otel` | `0.1.0` | [`crates/wasi-otel/wit`](../../crates/wasi-otel/wit/otel.wit) |
 | `omnia:plugins` | `0.1.0` | [`crates/plugin/wit`](../../crates/plugin/wit/plugins.wit) |
 | `omnia:sql` | `0.1.0` | [`crates/wasi-sql/wit`](../../crates/wasi-sql/wit/sql.wit) |
@@ -73,6 +73,7 @@ A component whose own `wit/` imports an `omnia:*` interface runs `wkg fetch`. It
 - An interface behind an `@unstable` gate is outside those rules. Any change to it is a new patch version. The WIT specification lets such an interface change or go at any time. `wit-verify` still checks it. [#514](https://github.com/augentic/omnia/issues/514) tracks leaving those interfaces out of the check, and putting the SDK's six gated interfaces behind an `unstable` feature of `omnia-sdk`.
 - A changed result is a break, so a new outcome a caller acts on is a new function. [`bucket.set`](../../crates/wasi-keyvalue/wit/keyvalue.wit) returns `result<result<revision, conflict>, error>` on that pattern. The [`error`](../../crates/wasi-types/wit/types.wit) docs say an outcome a caller acts on is a result of its own.
 - A break ships only once a host can serve the new minor version and the previous one side by side. Until that exists, every change stays additive. The omnia release that first serves the new minor version also serves the previous one, and the next omnia minor release may drop it. A spike, filed when a change first needs a new minor version, settles how a host serves both.
+- One exception: `omnia:model` `0.2.0` replaces `0.1.0` with no side-by-side release, because no guest used `0.1.0` ([#624](https://github.com/augentic/omnia/issues/624)). omnia 0.39 is the last release that serves `0.1.0`. `0.1.0` stays published as it was, and `wit-verify` still checks every package.
 - The release notes name each package's new version, what changed, and the last omnia release that serves the previous one.
 - A new version changes the package's `package` line, and every `use` or `import` that names the package in another package's WIT. `mise run wit-sync` then rewrites the copies, and `mise run bindgen` the guest bindings. Each host crate's `bindgen!` names an interface without its version, so a new version alone changes no Rust.
 

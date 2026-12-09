@@ -33,6 +33,14 @@ pub struct Request {
     /// Whether the guest judges each candidate through
     /// [`ToolHost::check`](crate::ToolHost::check).
     pub check: bool,
+    /// Whether the guest asked for the commands the backend's worker ran.
+    ///
+    /// The host refuses such a request before the backend runs unless
+    /// [`ModelClient::observes_worker`](crate::ModelClient::observes_worker)
+    /// is `true`. A backend that serves one lists the commands in
+    /// [`Answer::runs`](crate::Answer::runs), and may skip recording them
+    /// where it is not set.
+    pub observe: bool,
 }
 
 impl Request {
@@ -46,6 +54,7 @@ impl Request {
             tools: request.tools,
             grants: request.grants,
             check: request.check,
+            observe: request.observe,
         }
     }
 

@@ -1,12 +1,13 @@
 # Model Interface Reference
 
-Reference for the `omnia:model` package (version `0.1.0`): its interfaces, the session and its calls, the request, the checks the host enforces, the reply and `exhausted`, the errors, and the backend matrix. The walk-through is in [Model Completions](../guides/model-completions.md), and the authoritative WIT is [`crates/wasi-model/wit/model.wit`](../../crates/wasi-model/wit/model.wit).
+Reference for the `omnia:model` package (version `0.2.0`): its interfaces, the session and its calls, the request, the checks the host enforces, the reply and `exhausted`, the worker's commands, the errors, and the backend matrix. The walk-through is in [Model Completions](../guides/model-completions.md), and the authoritative WIT is [`crates/wasi-model/wit/model.wit`](../../crates/wasi-model/wit/model.wit).
 
 - [Interfaces](#interfaces)
 - [The session](#the-session)
 - [Request](#request)
 - [Host checks](#host-checks)
 - [Reply and `exhausted`](#reply-and-exhausted)
+- [The worker's commands](#the-workers-commands)
 - [Errors](#errors)
 - [Backends implementing this interface](#backends-implementing-this-interface)
 
@@ -36,6 +37,7 @@ Guests normally reach these through `omnia_sdk::model`, which re-exports the bin
 - `Request::workspace` is a deployment-local path, which the SDK lends as the `location` of the preopen it names. `Request::worker` is that lend's `worker` grant.
 - `complete_with` hands each `tool-call` to a closure, and writes its answer back as a `tool-result`.
 - `complete_checked` also sets `check`, hands each `candidate` to a second closure, and writes its answer back as a `verdict`.
+- `Request::observe` sets `observe`, so the `Reply`'s `commands` lists each `Command` the worker ran. `Question::observe` does the same for a typed answer, and `Question::ask_with_reply` returns the `Reply` beside the accepted `T`.
 
 ## The session
 
@@ -82,6 +84,7 @@ The guest names the model when it opens it, so a request carries none.
 | `tools` | `list<tool>` | The tools the guest runs for the model. |
 | `grants` | `grants` | What the guest lends the completion (see below). |
 | `check` | `bool` | Whether the guest judges each candidate answer (see below). |
+| `observe` | `bool` | Whether the reply reports the commands the backend's worker ran (see [The worker's commands](#the-workers-commands)). |
 
 ### `message`
 
@@ -172,6 +175,7 @@ A completion that has an answer resolves `reply` to `ok(ok(reply))`:
 | ----- | ---- | ------- |
 | `answer` | `string` | The text the guest's check accepted, or the model's last text where the request set no check. |
 | `usage` | `option<usage>` | The tokens the completion spent, `none` where the backend reports no usage. |
+| `commands` | `list<command>` | The commands the backend's worker ran, empty where the request did not set `observe` (see [The worker's commands](#the-workers-commands)). |
 
 A `usage` counts over every response the model wrote:
 
@@ -182,7 +186,7 @@ A `usage` counts over every response the model wrote:
 
 The last three are `none` where the backend keeps no count.
 
-A completion that spent a budget before it had an answer resolves `reply` to `ok(err(exhausted))`, an outcome rather than an error. Its `budget` names the budget that ran out, its `detail` says how, for a person to read, and its `usage` is what the completion spent. The deployment sets the budgets:
+A completion that spent a budget before it had an answer resolves `reply` to `ok(err(exhausted))`, an outcome rather than an error. Its `budget` names the budget that ran out, its `detail` says how, for a person to read, and its `usage` is what the completion spent. It carries no command report. The deployment sets the budgets:
 
 | `budget` | Bounds |
 | -------- | ------ |
@@ -192,6 +196,40 @@ A completion that spent a budget before it had an answer resolves `reply` to `ok
 | `call-time` | The time the guest takes to answer a call. |
 | `completion-time` | The time the completion takes. |
 
+## The worker's commands
+
+```wit
+record command {
+  command: string,
+  directory: option<string>,
+  exit-status: option<s32>,
+  output: string,
+}
+```
+
+A request opts in with `observe`:
+
+| Request | Backend | Outcome |
+| ------- | ------- | ------- |
+| `observe` not set | any | `commands` is empty, and the backend need not record the worker. |
+| `observe` set | cannot observe its worker | `complete` fails with `unsupported`, before the completion starts. |
+| `observe` set | observes its worker | `commands` lists what the worker ran, and is empty only where it ran nothing. |
+
+A guest that sets `observe` and gets an empty list knows the worker ran nothing, since a backend that cannot observe refuses instead. An `exhausted` or `error` outcome reports no commands.
+
+The runs come from the backend's own record of its worker, never from the model's answer or from a tool call the guest served. A backend lists every command its worker started, failed ones included, in the order it started them. A request that lends no workspace runs no worker, so its list is empty.
+
+| Field | Meaning |
+| ----- | ------- |
+| `command` | The command line as the worker ran it. |
+| `directory` | The directory the command started in, as a subpath of the lent workspace, empty for its root. `none` where it started outside the lend. The host turns a directory that is not a subpath into `none`. |
+| `exit-status` | The command's exit code. `none` where no exit code was observed: the result was lost, or a signal or a timeout killed the command. A caller treats `none` as unobserved, never as passed. |
+| `output` | The last 4 KiB of what the command wrote, standard error included, cut on a character boundary. |
+
+The host bounds the list, whatever the backend reports. It keeps the latest 256 runs, so a list of 256 may leave out earlier ones. The worker's commands do not pass through `ToolHost`, so the tool-call budget does not bound them.
+
+A backend reads the opt-in as `Request::observe`, says whether it can observe its worker through `ModelClient::observes_worker`, which defaults to `false`, and fills `Answer::runs`. The host passes the runs to the guest only where the request asked.
+
 ## Errors
 
 | Case | Meaning |
@@ -199,7 +237,7 @@ A completion that spent a budget before it had an answer resolves `reply` to `ok
 | `not-found` | The deployment does not declare the model, or the place lent does not exist. |
 | `denied` | The provider refused the caller, the guest lends a place it does not hold, or its worker `egress` reaches past its `hosts`. |
 | `invalid` | The request was rejected, such as a reserved tool name or a schema that is not JSON. The guest's side of the session fails this way too (see [Host checks](#host-checks)). |
-| `unsupported` | A valid request this backend cannot serve, such as a `generation` field or a `format` it cannot carry. |
+| `unsupported` | A valid request this backend cannot serve, such as a `generation` field or a `format` it cannot carry, or `observe` against a backend that cannot observe its worker. |
 | `unavailable` | The provider did not answer, or turned the call away for now as a rate limit does. |
 | `other` | Any other failure, such as a call to a tool the request does not declare. |
 
@@ -214,6 +252,6 @@ The SDK's `Request::complete` and its siblings return `Result<Result<Reply, Exha
 
 | Backend | Location | Notes |
 | ------- | -------- | ----- |
-| `ModelDefault` | in-tree (`wasi-model`) | Deterministic echo over the models `MODEL_NAMES` declares (comma-separated, default `default`). A `format::text` answer is the last message, and a `format::json` one wraps it as `{"echo": ...}`. A `format::schema` and a set `generation` field are `unsupported`. It honours `check` once, so a rejection is `exhausted`. |
+| `ModelDefault` | in-tree (`wasi-model`) | Deterministic echo over the models `MODEL_NAMES` declares (comma-separated, default `default`). A `format::text` answer is the last message, and a `format::json` one wraps it as `{"echo": ...}`. A `format::schema` and a set `generation` field are `unsupported`. It honours `check` once, so a rejection is `exhausted`. It runs no worker, so a request that sets `observe` gets a report with no runs. |
 | `omnia-genai` | omnia-backends repo | Provider APIs in-process. Drives the function-tool session loop and the `check` loop. Advertises `shell` over a lend beneath a configured shell root, bounded by the lend's `worker` grant. |
 | `omnia-cursor` | omnia-backends repo | Bridge-managed Cursor agent (`cursor-sdk-bridge`). Function tools bridge into the session as SDK custom tools. Workspace optional (tools-only in a private directory when unlent). 120s default inactivity timeout. |

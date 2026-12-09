@@ -8,11 +8,14 @@ Unreleased
 ### Added
 
 - `omnia_wasi_types::{page_size, MAX_PAGE, distinct}`, the listing and batch rules the store hosts share, and `omnia_wasi_types::{Revision, Precondition}`, the conditional-write types key-value and blob storage share ([#570](https://github.com/augentic/omnia/issues/570)).
+- **A guest can learn which commands a completion's worker ran:** a request that sets `observe` gets a `commands` list in its reply: each command the backend's worker started, where it started, its exit status and the tail of its output, the latest 256 at most. A backend that cannot observe its worker refuses such a request as `unsupported`, and a request that does not ask gets an empty list. The SDK sets it with `Request::observe` and `Question::observe`, and `Question::ask_with_reply` returns the reply beside the typed answer. `omnia_test::host::ScriptedModel` scripts runs with `running`, refuses with `unobserved`, and records the opt-in as `Seen::observe` ([#624](https://github.com/augentic/omnia/issues/624)).
 
 ### Changed
 
 - A zero listing `limit` fails as `invalid` with one message, `a listing limit must be at least 1`, on every host that lists. A docstore query read ``a query `limit` must be at least 1`` and a version-control page ``a page `limit` must be at least 1`` ([#570](https://github.com/augentic/omnia/issues/570)).
 - **Blob etags and key-value revisions are one Rust type:** `omnia_wasi_blobstore::Etag` re-exports `omnia_wasi_types::Revision`, as `omnia_wasi_keyvalue::Revision` does, and both crates' `Precondition` is `omnia_wasi_types::Precondition`. Every existing import path still works. A crate that implemented a trait for both `Etag` and `Revision` keeps one of the two impls, and an etag's `Debug` text reads `Revision(..)` ([#570](https://github.com/augentic/omnia/issues/570)).
+- **Breaking: `omnia:model` is `0.2.0`.** `completion.request` gains `observe` and `types.reply` gains `commands`, so a guest built against `0.1.0` does not load. omnia 0.39 is the last release that serves `0.1.0`. No guest used it, so this release serves `0.2.0` alone rather than both side by side ([#624](https://github.com/augentic/omnia/issues/624)).
+- **Model backends report their worker's commands:** `omnia_wasi_model::Request` gains `observe` and `Answer` gains `runs`, a `Vec<CommandRun>`, so code that builds either by struct literal sets the new field. `ModelClient` gains `observes_worker`, which defaults to `false`. A backend that returns `true` lists every command its worker started in `Answer::runs` where `observe` is set, and a client that wraps another forwards the wrapped client's. A guest that builds `completion::Request` or reads `Reply` by struct literal handles `observe` and `commands` ([#624](https://github.com/augentic/omnia/issues/624)).
 
 ### Fixed
 

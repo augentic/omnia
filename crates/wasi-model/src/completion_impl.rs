@@ -75,6 +75,7 @@ impl WasiModel {
 
         // call model backend with request and tool host "closure"
         let limits = access.get().client.limits();
+        let observe = request.observe;
         let (session, calls_rx) = ToolSession::new(limits, request.tool_names());
         let tool_host: Arc<dyn ToolHost> = Arc::new(BoundToolHost {
             session: Arc::clone(&session),
@@ -91,7 +92,7 @@ impl WasiModel {
         let reply_task = ReplyTask::spawn(async move {
             let _close = close;
             let answered = answer.await;
-            session.take_halt().map_or_else(|| reply(answered), Halt::into_reply)
+            session.take_halt().map_or_else(|| reply(answered, observe), Halt::into_reply)
         });
 
         // map the reply task to a future
@@ -115,6 +116,11 @@ impl WasiModel {
         let name = access.get().table.get(handle)?.name.clone();
         let request = Request::new(name, request);
         request.validate()?;
+        if request.observe && !access.get().client.observes_worker() {
+            return Err(Error::Unsupported(
+                "this backend does not report the commands its worker runs".to_owned(),
+            ));
+        }
 
         let grants = access.data_mut().grants();
         let egress = request.grants.worker().map_or(&[][..], |worker| &worker.egress);
@@ -136,11 +142,12 @@ impl WasiModel {
     }
 }
 
-// The reply a backend's answer makes. An `Exhausted` is the `exhausted`
-// outcome, and any other failure keeps its case or is `other`.
-fn reply(answered: anyhow::Result<Answer>) -> Replied {
+// The reply a backend's answer makes, reporting its runs where the request
+// asked. An `Exhausted` is the `exhausted` outcome, and any other failure
+// keeps its case or is `other`.
+fn reply(answered: anyhow::Result<Answer>, observe: bool) -> Replied {
     match answered {
-        Ok(answer) => Ok(Ok(answer.into())),
+        Ok(answer) => Ok(Ok(answer.into_reply(observe))),
         Err(error) => match error.downcast::<Exhausted>() {
             Ok(exhausted) => Ok(Err(exhausted.into())),
             Err(error) => Err(error.into()),
