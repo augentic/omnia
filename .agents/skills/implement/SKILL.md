@@ -81,16 +81,19 @@ to determine where to record the blocker. Never put private advisory details
 in a public issue or PR.
 
 Review the final diff against the approved scope. Run `make ci` during
-implementation. Fix known failures and recheck the final tree. Hand off the
-checks actually run, evidence for this PR's acceptance items, any items agreed
-for later PRs, and any drift.
+implementation. Fix failures caused by this change or covered by its approved
+scope, then recheck the final tree. If a failure appears unrelated, compare
+the same check under the same conditions on the clean base. Record both
+revisions and results; do not extend the change to fix the base. If the cause
+is unclear, stop and ask. Hand off the checks actually run, evidence for this
+PR's acceptance items, any items agreed for later PRs, and any drift.
 
 Report **ready** when the in-scope items and checks pass. Report **blocked**
-with the reason and next action for an outstanding failure, unmet in-scope item or missing
-submission prerequisite. If the only gap is a local suite that could not run
-and the repository permits submission without it, report **not run locally**,
-why, and which checks ran instead. That is not a pass; CI must check the
-published commit.
+with the reason and next action for an in-scope failure, unmet in-scope item
+or missing submission prerequisite. When local success is not a submission
+prerequisite, report a confirmed unrelated failure as **also fails on base**,
+or an unavailable suite as **not run locally**, with the evidence or reason.
+Neither is a pass; CI must check the published commit.
 
 Leave the issue open and the changes uncommitted. The maintainer can invoke
 `/merge` separately to publish and follow remote CI and reviews. Local checks

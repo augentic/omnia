@@ -25,12 +25,14 @@ the thread's work. Approval and merge remain maintainer actions. Never enable
 auto-merge.
 
 When taking work from implementation, read its latest handoff. Stop before
-committing or pushing for a known unfixed failure, an unmet **Accepted when**
-item in this PR's approved scope, or a missing submission prerequisite.
-Never narrow scope to bypass a blocker.
-If a handoff says **blocked**, check why: proceed only if its sole blocker was
-an unavailable local suite that repository policy leaves to PR CI. Report it
-as **not run locally**, never passed. Ask if the reason is unclear.
+committing or pushing for a failure caused by the change or within its
+approved scope, an unmet in-scope **Accepted when** item, or an unmet
+submission prerequisite. Never narrow scope to bypass a blocker.
+If the handoff says **blocked**, inspect each reason. An unavailable local
+suite or an unrelated failure confirmed on the clean base is not by itself
+a submission blocker when repository policy leaves that check to PR CI.
+Disclose the reason and evidence; neither result is a pass. Stop on any
+remaining or unexplained blocker. Required checks must pass on the PR head.
 
 ## Identify the repository and PR base
 
