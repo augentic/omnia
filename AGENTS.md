@@ -29,7 +29,8 @@ Work from the repository root. Install [mise](https://mise.jdx.dev/getting-start
 | --- | --- |
 | Iterating on a crate | `cargo nextest run -p <crate> --all-features`, `cargo clippy --all-features`, `cargo +nightly fmt --all --check` |
 | Changing guest-side code | Also run `cargo clippy -p <crate> --all-features --target wasm32-wasip3` |
-| Before requesting review | `make ci` for the full suite. If it cannot run, say exactly why and which checks ran instead. |
+| Verifying an implementation | Run `make ci` for the full suite. If it cannot run, say exactly why and which checks ran instead. |
+| Submitting with `/merge` | Report existing results and publish without running local CI. Use the PR checks below. |
 
 See the [contribution guide](CONTRIBUTING.md#pull-request-procedure) for what CI covers and `mise tasks` for other commands.
 

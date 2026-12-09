@@ -135,9 +135,11 @@ than guessing. Create a PR only on first submission or explicit instruction.
    ```
 
    Every new commit must be signed and signed off, and the diff must match
-   the submission scope. Report checks already run, including if none ran.
-   Do not repeat passing checks just to submit; stop if a check required for
-   requesting review is unmet.
+   the submission scope. `/merge` publishes; it does not run `make ci` or
+   any other local verification suite before opening or updating the PR.
+   Report checks already run, including skipped, interrupted or failed checks.
+   Missing local results do not block submission. Use GitHub's checks on the
+   published head to determine whether the PR is green.
 
 ## Push and verify the handoff
 
@@ -237,9 +239,9 @@ result within that deadline; stop if another push is needed.
 
 3. **Repair in batches.** If monitoring only, report what needs fixing instead.
    Otherwise fix verified, in-scope causes together on the current PR tip.
-   Run the failing check or a focused regression test locally and record the
-   evidence. Remote CI is the full run, so a repair doesn't repeat the whole
-   pre-review suite.
+   If useful, run a focused regression test for the specific failure and
+   record the evidence. Do not run `make ci` or its equivalent for a repair;
+   GitHub runs the full suite on the updated PR head.
    Use the **existing PR** prepare, push and read-back steps above for each
    batch: `$start` is the last verified PR head, `$candidate` its inspected
    descendant. If somebody else moved the head, stop and report it; do not
