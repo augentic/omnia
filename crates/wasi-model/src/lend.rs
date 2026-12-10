@@ -107,9 +107,12 @@ impl Lend {
             )));
         }
         let dir = entry.dir.open_dir(subpath).map_err(|error| match error.kind() {
-            io::ErrorKind::NotFound => {
-                Error::NotFound(format!("lent workspace subpath `{subpath}` does not exist"))
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => {
+                Error::NotFound(format!("lent workspace subpath `{subpath}` holds no directory"))
             }
+            io::ErrorKind::PermissionDenied => Error::Denied(format!(
+                "lent workspace subpath `{subpath}` is inaccessible: {error}"
+            )),
             _ => Error::Other(format!("opening lent workspace subpath `{subpath}`: {error}")),
         })?;
 
