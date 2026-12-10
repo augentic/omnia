@@ -5,6 +5,7 @@ Unreleased
 ### Fixed
 
 - Refuse a misspelt `[[mount]]` key at startup, naming the key ([#580](https://github.com/augentic/omnia/issues/580)).
+- **Breaking:** A load naming a package registry with an unsupported configured backend or preferred protocol now fails as `unsupported`, not `unavailable`, so the SDK classifies it as permanent rather than retryable. Named `local` registries remain supported. Errors from the deployment-routed registry client keep their existing classification ([#582](https://github.com/augentic/omnia/issues/582)).
 ### Added
 
 - `omnia_wasi_types::{page_size, MAX_PAGE, distinct}`, the listing and batch rules the store hosts share, and `omnia_wasi_types::{Revision, Precondition}`, the conditional-write types key-value and blob storage share ([#570](https://github.com/augentic/omnia/issues/570)).
@@ -20,6 +21,7 @@ Unreleased
 ### Fixed
 
 - `FromRow` and `Settings` read a raw-identifier field under its plain name ([#581](https://github.com/augentic/omnia/issues/581)).
+- Lending a model workspace subpath that names a file returns `not-found`, and one that escapes the mount through a symlink returns `denied`, rather than `other` ([#584](https://github.com/augentic/omnia/issues/584)).
 
 ---
 
