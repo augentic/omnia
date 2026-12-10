@@ -156,7 +156,9 @@ The host makes these checks whatever the backend. Each fails the call it applies
 - A `worker` grant entry that breaks its shape is `invalid`.
 - A `worker` `egress` entry the guest's `hosts` grant does not cover is `denied`, naming the entry.
 - A `workspace` whose root is not one of the guest's mounts, or is not a directory, is `denied`.
-- A `workspace` subpath with an empty, `.`, or `..` segment, or a `\`, is `invalid`, and one that does not exist is `not-found`.
+- A `workspace` subpath with an empty, `.`, or `..` segment, or a `\`, is `invalid`.
+- A `workspace` subpath that does not exist or names a file is `not-found`.
+- A `workspace` subpath that escapes the mount through a symlink or cannot be accessed is `denied`.
 
 While a completion runs, the host fails it on `reply`:
 
@@ -234,8 +236,8 @@ A backend reads the opt-in as `Request::observe`, says whether it can observe it
 
 | Case | Meaning |
 | ---- | ------- |
-| `not-found` | The deployment does not declare the model, or the place lent does not exist. |
-| `denied` | The provider refused the caller, the guest lends a place it does not hold, or its worker `egress` reaches past its `hosts`. |
+| `not-found` | The deployment does not declare the model, or the place lent does not exist or is not a directory. |
+| `denied` | The provider refused the caller, the guest lends an inaccessible place or one outside its mount, or its worker `egress` reaches past its `hosts`. |
 | `invalid` | The request was rejected, such as a reserved tool name or a schema that is not JSON. The guest's side of the session fails this way too (see [Host checks](#host-checks)). |
 | `unsupported` | A valid request this backend cannot serve, such as a `generation` field or a `format` it cannot carry, or `observe` against a backend that cannot observe its worker. |
 | `unavailable` | The provider did not answer, or turned the call away for now as a rate limit does. |

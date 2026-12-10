@@ -384,6 +384,81 @@ async fn named_endpoint() {
 const CONTENT: &[u8] = b"loopback component bytes";
 const MANIFEST: &str = "/v2/test/adapter/manifests/1.0.0";
 
+#[tokio::test]
+async fn named_registry_protocols() {
+    let loopback = Loopback::serve().await;
+    let named = loopback.name();
+    let grants = Grants::all().hosts([NAME]);
+    let config = configured(&format!("[registry.\"{named}\"]\ndefault = \"unsupported\"\n"));
+    let acquirer = RegistryClient::new(config, NoStore);
+    loopback.script([]);
+    let backend = acquirer
+        .acquire(PACKAGE, Some(&named), &grants)
+        .await
+        .expect_err("the named fetch cannot use this backend");
+    assert!(backend.to_string().contains("configured with the `unsupported` backend"));
+    loopback.finish();
+
+    // An OCI config would select OCI implicitly and override the metadata.
+    let acquirer = RegistryClient::new(Config::empty(), NoStore);
+    let preferred = json!({ "preferredProtocol": "unsupported" });
+    loopback.script([Exchange::new(NAME, METADATA, metadata(&preferred))]);
+    let protocol = acquirer
+        .acquire(PACKAGE, Some(&named), &grants)
+        .await
+        .expect_err("the named fetch cannot use the preferred protocol");
+    assert!(protocol.to_string().contains("prefers the `unsupported` protocol"));
+    loopback.finish();
+    assert_eq!(
+        [backend.kind(), protocol.kind()],
+        [ErrorKind::Unsupported; 2],
+        "neither capability refusal is retryable"
+    );
+
+    let acquirer = RegistryClient::new(configured(&loopback.toml()), NoStore);
+    loopback.script([
+        Exchange::new(NAME, METADATA, metadata(&preferred)),
+        Exchange::new(NAME, MANIFEST, manifest(CONTENT)),
+        Exchange::new(NAME, layer(""), content()),
+    ]);
+    let fetched = acquirer
+        .acquire(PACKAGE, Some(&named), &grants)
+        .await
+        .expect("configured OCI overrides the metadata's preference");
+    assert_eq!(fetched, CONTENT);
+    loopback.finish();
+
+    loopback.script([
+        Exchange::new(NAME, METADATA, not_found()),
+        Exchange::new(NAME, MANIFEST, manifest(CONTENT)),
+        Exchange::new(NAME, layer(""), reply(StatusCode::SERVICE_UNAVAILABLE, &[], "")),
+    ]);
+    let error = acquirer
+        .acquire(PACKAGE, Some(&named), &grants)
+        .await
+        .expect_err("the OCI layer is unavailable");
+    assert_eq!(error.kind(), ErrorKind::Unavailable);
+    loopback.finish();
+
+    let acquirer = RegistryClient::new(Config::empty(), NoStore);
+    let error = acquirer
+        .acquire(PACKAGE, Some(UNROUTABLE_REGISTRY), &Grants::all())
+        .await
+        .expect_err("the OCI registry is unreachable");
+    assert_eq!(error.kind(), ErrorKind::Unavailable);
+
+    let config =
+        configured(&format!("[registry.\"{named}\".oci]\nprotocol = \"not-a-transport\"\n"));
+    let acquirer = RegistryClient::new(config, NoStore);
+    loopback.script([]);
+    let error = acquirer
+        .acquire(PACKAGE, Some(&named), &grants)
+        .await
+        .expect_err("the OCI settings are malformed");
+    assert_eq!(error.kind(), ErrorKind::Unavailable);
+    loopback.finish();
+}
+
 // Every way the loopback serves the release, fetched first under a grant of
 // its host name alone and then under every host. A fetch with a hop to the
 // address is refused at that hop, before it connects, and succeeds once every

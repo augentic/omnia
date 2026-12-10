@@ -52,7 +52,7 @@ impl<'a> Named<'a> {
         let settings = config.registry_config(registry);
         let backend = settings.and_then(|settings| settings.default_backend());
         if let Some(backend) = backend.filter(|backend| *backend != "oci") {
-            return Err(Error::unavailable(format!(
+            return Err(Error::unsupported(format!(
                 "registry `{registry}` is configured with the `{backend}` backend, and a fetch \
                  from a registry a load names speaks `oci` alone"
             )));
@@ -180,7 +180,7 @@ impl<'a> Named<'a> {
             && let Some(protocol) =
                 metadata.preferred_protocol().filter(|protocol| *protocol != "oci")
         {
-            return Err(Error::unavailable(format!(
+            return Err(Error::unsupported(format!(
                 "registry `{}` prefers the `{protocol}` protocol, and a fetch from a registry a \
                  load names speaks `oci` alone",
                 self.registry
