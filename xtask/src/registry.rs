@@ -60,12 +60,6 @@ impl Registry {
     }
 
     async fn release(&self, package: PackageName, wasm: Vec<u8>) -> Result<Release> {
-        let unread = |err: Error| {
-            anyhow!(
-                "{package}: no release could be read through the registry {} routes it to: {err}",
-                self.config.display()
-            )
-        };
         let reference: PackageRef = format!("{}:{}", package.namespace, package.name).parse()?;
         let version =
             package.version.clone().with_context(|| format!("{package} has no version"))?;
@@ -73,17 +67,15 @@ impl Registry {
         // absent when the registry lists no such package, or no such version of it
         let versions = match self.client.list_all_versions(&reference).await {
             Ok(versions) => versions,
-            Err(err) if registry_absent(&err) => return Ok(Release::absent(package, wasm)),
-            Err(err) => return Err(unread(err)),
+            Err(Error::PackageNotFound) => return Ok(Release::absent(package, wasm)),
+            Err(err) => return Err(self.unread(&package, &err)),
         };
         if !versions.iter().any(|info| info.version == version) {
             let state = self.additive(&reference, &version, &wasm, &versions).await?;
             return Ok(Release { package, wasm, state });
         }
 
-        let Some(published) = self.component(&reference, &version).await? else {
-            return Ok(Release::absent(package, wasm));
-        };
+        let published = self.component(&reference, &version).await?;
         let state = State::compare(&wit(&published)?, &wit(&wasm)?);
         Ok(Release { package, wasm, state })
     }
@@ -97,14 +89,14 @@ impl Registry {
         let mut published = Vec::new();
         let mut detail = Vec::new();
         if let Some(earlier) = earlier {
-            let bytes = self.listed(reference, &earlier).await?;
+            let bytes = self.component(reference, &earlier).await?;
             if let Some(reason) = guest_loads(&bytes, wasm)? {
                 published.push(earlier.to_string());
                 detail.push(reason);
             }
         }
         if let Some(later) = later {
-            let bytes = self.listed(reference, &later).await?;
+            let bytes = self.component(reference, &later).await?;
             if let Some(reason) = guest_loads(wasm, &bytes)? {
                 published.push(later.to_string());
                 detail.push(reason);
@@ -120,30 +112,10 @@ impl Registry {
         }
     }
 
-    async fn listed(&self, reference: &PackageRef, version: &Version) -> Result<Vec<u8>> {
-        self.component(reference, version)
-            .await?
-            .with_context(|| format!("{reference}@{version} was listed, then could not be read"))
-    }
-
-    // `None` when the registry reports the version absent
-    async fn component(
-        &self, reference: &PackageRef, version: &Version,
-    ) -> Result<Option<Vec<u8>>> {
-        let unread = |err: Error| {
-            anyhow!(
-                "{reference}@{version}: no release could be read through the registry {} routes \
-                 it to: {err}",
-                self.config.display()
-            )
-        };
-        let release = match self.client.get_release(reference, version).await {
-            Ok(release) => release,
-            Err(err) if registry_absent(&err) => return Ok(None),
-            Err(err) => return Err(unread(err)),
-        };
-        let bytes = self
-            .client
+    async fn component(&self, reference: &PackageRef, version: &Version) -> Result<Vec<u8>> {
+        let unread = |err| self.unread(format_args!("{reference}@{version}"), &err);
+        let release = self.client.get_release(reference, version).await.map_err(unread)?;
+        self.client
             .stream_content(reference, &release)
             .await
             .map_err(unread)?
@@ -152,21 +124,14 @@ impl Registry {
                 Ok(published)
             })
             .await
-            .map_err(unread)?;
-        Ok(Some(bytes))
+            .map_err(unread)
     }
-}
 
-// the absent states `wkg get` used to read out of its stderr
-fn registry_absent(err: &Error) -> bool {
-    match err {
-        Error::PackageNotFound | Error::VersionNotFound(_) => true,
-        err => {
-            let message = format!("{err:#}").to_ascii_lowercase();
-            ["manifest unknown", "name unknown", "package not found", "version not found"]
-                .iter()
-                .any(|needle| message.contains(needle))
-        }
+    fn unread(&self, release: impl fmt::Display, err: &Error) -> anyhow::Error {
+        anyhow!(
+            "{release}: no release could be read through the registry {} routes it to: {err}",
+            self.config.display()
+        )
     }
 }
 
@@ -313,26 +278,9 @@ impl fmt::Display for State {
 
 #[cfg(test)]
 mod tests {
-    use wasm_pkg_client::{Error, Version, VersionInfo};
+    use wasm_pkg_client::{Version, VersionInfo};
 
-    use super::{neighbors, registry_absent};
-
-    #[test]
-    fn registry_absent_package_and_version_variants() {
-        assert!(registry_absent(&Error::PackageNotFound));
-        assert!(registry_absent(&Error::VersionNotFound(Version::parse("0.1.0").unwrap())));
-    }
-
-    // the needles `scripts/wit.sh` matched in `wkg get` stderr
-    #[test]
-    fn registry_absent_oci_stderr_needles() {
-        for message in
-            ["manifest unknown", "NAME UNKNOWN", "Package Not Found", "version not found: 0.1.0"]
-        {
-            let err = Error::RegistryError(anyhow::anyhow!(message));
-            assert!(registry_absent(&err), "{message}");
-        }
-    }
+    use super::neighbors;
 
     #[test]
     fn neighbors_series() {
@@ -361,11 +309,5 @@ mod tests {
             (Some("1.0.0".into()), Some("1.3.0".into()))
         );
         assert_eq!(at("0.0.2", &["0.0.1", "0.0.3", "0.1.0"]), (None, None));
-    }
-
-    #[test]
-    fn registry_absent_other_errors() {
-        assert!(!registry_absent(&Error::CredentialError(anyhow::anyhow!("denied"))));
-        assert!(!registry_absent(&Error::RegistryError(anyhow::anyhow!("connection reset"))));
     }
 }
