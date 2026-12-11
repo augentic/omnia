@@ -72,7 +72,6 @@ pub fn raw_request(tools: Vec<Tool>, grants: types::Grants) -> completion::Reque
         tools,
         grants,
         check: false,
-        observe: false,
     }
 }
 

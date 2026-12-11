@@ -9,8 +9,8 @@ use cap_std::ambient_authority;
 use cap_std::fs::{Dir, MetadataExt as _};
 use futures::FutureExt as _;
 use omnia_wasi_model::{
-    Answer, Budget, CommandRun, Exhausted, Format, FutureResult, Lend, Limits, ModelClient,
-    Request, ToolHost, WorkerGrant,
+    Answer, Budget, Exhausted, Format, FutureResult, Lend, Limits, ModelClient, Request, ToolHost,
+    WorkerGrant,
 };
 
 use self::script::Script;
@@ -57,9 +57,6 @@ impl Completion {
 /// inside a wasmtime host call would be worse — and records the overrun so
 /// [`ScriptedModel::assert_exhausted`] still fails the test.
 ///
-/// It observes its worker unless built [`unobserved`](Self::unobserved), and
-/// reports the runs [`running`](Self::running) scripts per answer.
-///
 /// ```no_run
 /// use omnia_test::host::{Backends, Deployment, ScriptedModel};
 /// use omnia_wasi_model::WasiModel;
@@ -79,7 +76,6 @@ pub struct ScriptedModel {
     exchanges: Arc<Mutex<Vec<Exchange>>>,
     lent: Arc<Mutex<Vec<Option<Lent>>>>,
     limits: Limits,
-    observes: bool,
 }
 
 impl ScriptedModel {
@@ -95,7 +91,6 @@ impl ScriptedModel {
             exchanges: Arc::new(Mutex::new(Vec::new())),
             lent: Arc::new(Mutex::new(Vec::new())),
             limits: Limits::default(),
-            observes: true,
         }
     }
 
@@ -161,35 +156,10 @@ impl ScriptedModel {
         self.stepping(index, [Step::List { path: path.into() }])
     }
 
-    /// Attaches `runs` to the answer of the turn at `index`, the commands its
-    /// worker reports it ran.
-    ///
-    /// # Panics
-    ///
-    /// Panics when no turn is scripted at `index`.
-    #[must_use]
-    #[track_caller]
-    pub fn running(self, index: usize, runs: impl IntoIterator<Item = CommandRun>) -> Self {
-        let runs: Vec<CommandRun> = runs.into_iter().collect();
-        Self {
-            script: self.script.edit(index, |turn| turn.answer.runs.extend(runs)),
-            ..self
-        }
-    }
-
     /// Reports `limits` to the host in place of [`Limits::default`].
     #[must_use]
     pub const fn limited(mut self, limits: Limits) -> Self {
         self.limits = limits;
-        self
-    }
-
-    /// Reports to the host that it cannot observe its worker, so the host
-    /// refuses every request that observes commands before the script is
-    /// reached.
-    #[must_use]
-    pub const fn unobserved(mut self) -> Self {
-        self.observes = false;
         self
     }
 
@@ -369,10 +339,6 @@ impl ModelClient for ScriptedModel {
     fn limits(&self) -> Limits {
         self.limits
     }
-
-    fn observes_worker(&self) -> bool {
-        self.observes
-    }
 }
 
 /// The workspace lent to one completion, as its backend held it.
@@ -442,7 +408,6 @@ impl From<&Request> for Seen {
             workspace: request.grants.location().map(|location| location.subpath.clone()),
             worker: request.grants.worker().map(SeenWorker::from),
             check: request.check,
-            observe: request.observe,
         }
     }
 }

@@ -7,8 +7,7 @@
 //! `format::schema` (no fabricated value can conform to an arbitrary guest
 //! schema) or a generation control. A request that asks for a `check` gets
 //! exactly one: the echo has no second candidate, so a rejection is
-//! `exhausted`. It runs no worker, so a request that observes commands gets
-//! none.
+//! `exhausted`.
 //! Deployments bind a real backend (`omnia-genai`, `omnia-cursor`); tests
 //! define inline canned `ModelClient` impls that return a fixed answer.
 
@@ -75,10 +74,6 @@ impl ModelClient for ModelDefault {
 
     fn limits(&self) -> Limits {
         Limits::default()
-    }
-
-    fn observes_worker(&self) -> bool {
-        true
     }
 }
 

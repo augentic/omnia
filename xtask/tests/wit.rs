@@ -61,10 +61,10 @@ fn additive_patch() {
     assert!(publish.status.success(), "{}", String::from_utf8_lossy(&publish.stderr));
 
     let published = releases(&registry.root);
-    for (name, version) in tree_packages() {
+    for name in tree_packages() {
         assert!(
-            published.iter().any(|release| release == &format!("{name}/{version}.wasm")),
-            "missing {name}@{version} in {published:?}"
+            published.iter().any(|release| release == &format!("{name}/0.1.0.wasm")),
+            "missing {name}@0.1.0 in {published:?}"
         );
     }
 }
@@ -186,8 +186,7 @@ fn releases(root: &Path) -> Vec<String> {
     found
 }
 
-// each package the tree owns, with the version its `package` line names
-fn tree_packages() -> Vec<(String, String)> {
+fn tree_packages() -> Vec<String> {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates");
     let mut names = Vec::new();
     for entry in fs::read_dir(&crates).expect("crates") {
@@ -211,15 +210,14 @@ fn tree_packages() -> Vec<(String, String)> {
                 let Some(rest) = line.trim().strip_prefix("package omnia:") else {
                     continue;
                 };
-                let (name, version) = rest.trim_end_matches(';').split_once('@').expect("version");
-                names.push((name.to_owned(), version.to_owned()));
+                names.push(rest.split(['@', ' ', ';']).next().expect("name").to_owned());
             }
         }
     }
     names.sort();
     names.dedup();
-    for owned in ["types", "keyvalue", "config"] {
-        assert!(names.iter().any(|(name, _)| name == owned), "{names:?}");
-    }
+    assert!(names.contains(&"types".to_owned()), "{names:?}");
+    assert!(names.contains(&"keyvalue".to_owned()), "{names:?}");
+    assert!(names.contains(&"config".to_owned()), "{names:?}");
     names
 }
