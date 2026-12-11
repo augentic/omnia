@@ -1,5 +1,5 @@
 //! The `Connection` defaults, over the suite's scripted backend, which
-//! implements only `query`, `execute`, and `batch`, as Postgres does.
+//! implements only `query`, `execute`, and `batch`.
 //!
 //! - An `INSERT` binds one value of every case, and the suite asserts the
 //!   seam value each became.

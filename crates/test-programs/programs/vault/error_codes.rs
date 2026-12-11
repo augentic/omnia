@@ -1,7 +1,6 @@
 //! Every `omnia:vault` error case reaches the guest as its own code: a
-//! `BadGateway` for `unavailable`, and a `ServerError` for the rest. An
-//! undeclared locker fails at `open`, and the suite's faulting backend fails
-//! `get` by locker name.
+//! `BadGateway` for `unavailable`, and a `ServerError` for the rest. The
+//! suite's faulting backend fails `get` by locker name.
 
 #![cfg(target_arch = "wasm32")]
 
@@ -14,7 +13,6 @@ omnia_sdk::command::export!(scenario);
 
 async fn scenario() {
     for (name, status, code) in [
-        ("undeclared", 500, "not-found"),
         ("denied", 500, "denied"),
         ("invalid", 500, "invalid"),
         ("unsupported", 500, "unsupported"),

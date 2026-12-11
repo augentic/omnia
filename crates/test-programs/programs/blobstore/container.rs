@@ -1,5 +1,6 @@
-//! Raw bindings: what a `container` handle answers over the in-memory
-//! default, in the container the host seeds.
+//! What a `container` handle answers over the in-memory default, behind a
+//! backend that leaves each write pending after its first poll, mostly in the
+//! container the host seeds.
 //!
 //! - A delimited listing folds each name below a `/` into a common prefix,
 //!   and pages of one walk objects and prefixes in name order.
@@ -10,15 +11,22 @@
 //!   one whose stream is shorter than its `size` is `invalid`.
 //! - A precondition is checked, not refused. One that fails changes nothing
 //!   and answers the current etag, and one that holds stores a new etag.
+//! - Every call on a handle held across `delete-container` fails with
+//!   `not-found`. Once the name is created again, the held handle reads an
+//!   object written through the new one.
+//! - The unstable `uploads` and `presign` interfaces link, and the default
+//!   answers each call with `unsupported`.
 
 #![cfg(target_arch = "wasm32")]
 
+use std::fmt::Debug;
+
 use omnia_sdk::blobstore::container::{ByteRange, Container, Content, Listing};
-use omnia_sdk::blobstore::store;
 use omnia_sdk::blobstore::types::{
     Attributes, Conflict, Error, Etag, ObjectEntry, Precondition, Stored,
 };
-use omnia_sdk::{wit_future, wit_stream};
+use omnia_sdk::blobstore::{admin, presign, store, uploads};
+use omnia_sdk::{ErrorKind, wit_future, wit_stream};
 
 omnia_sdk::command::export!(scenario);
 
@@ -132,10 +140,54 @@ async fn scenario() {
     let four = renewed(renamed.await, &three, "a rename that needs the current etag");
     let deleted = objects.delete("swapped".to_owned(), Some(four)).await;
     assert!(matches!(deleted, Ok(Ok(()))), "a delete that needs the current etag: {deleted:?}");
-    for name in ["swapped", "mover"] {
-        let exists = objects.exists(name.to_owned()).await.expect("exists");
-        assert!(!exists, "`{name}` outlived a matching delete or rename");
-    }
+
+    held_across_delete().await;
+    unstable(&objects).await;
+}
+
+// a handle held across `delete-container`, and the name created again
+async fn held_across_delete() {
+    let name = "deleted".to_owned();
+    let container = admin::create_container(name.clone()).await.expect("create the container");
+    container.write("doc", b"old").await.expect("write an object");
+    let source = admin::create_container("source".to_owned()).await.expect("create the source");
+    source.write("doc", b"x").await.expect("write the source object");
+
+    admin::delete_container(name.clone()).await.expect("delete the container");
+
+    not_found(container.read("doc").await, "read on a deleted container");
+    not_found(container.read_range("doc", 0..1).await, "read_range on a deleted container");
+    not_found(container.write("doc", b"x").await, "write on a deleted container");
+    not_found(container.delete("doc".to_owned(), None).await, "delete on a deleted container");
+    not_found(container.stat("doc".to_owned()).await, "stat on a deleted container");
+    let list = container.list(String::new(), Listing::Flat, None, None).await;
+    not_found(list, "list on a deleted container");
+    not_found(container.exists("doc".to_owned()).await, "exists on a deleted container");
+    let delete_many = container.delete_many(vec!["doc".to_owned()]).await;
+    not_found(delete_many, "delete_many on a deleted container");
+    not_found(container.clear().await, "clear on a deleted container");
+    not_found(container.info().await, "info on a deleted container");
+    let copy = source.copy("doc".to_owned(), &container, "doc".to_owned(), None).await;
+    not_found(copy, "copy into a deleted container");
+
+    let again = admin::create_container(name).await.expect("create the container again");
+    again.write("doc", b"new").await.expect("write through the new handle");
+    let read = container.read("doc").await.expect("read through the held handle");
+    assert_eq!(read.as_deref(), Some(&b"new"[..]), "the held handle read other bytes");
+}
+
+// the unstable interfaces, which the default does not serve
+async fn unstable(objects: &Container) {
+    let begun = uploads::begin(objects, "big".to_owned(), Attributes::default()).await;
+    unsupported(begun.err(), "no multipart uploads");
+    let resumed = uploads::resume(objects, "upload-1".to_owned()).await;
+    unsupported(resumed.err(), "no multipart uploads");
+
+    let read = presign::read(objects, "big".to_owned(), 60_000).await;
+    unsupported(read.err(), "no presigned requests");
+    let written =
+        presign::write(objects, "big".to_owned(), Attributes::default(), None, 60_000).await;
+    unsupported(written.err(), "no presigned requests");
 }
 
 // Write `data` as the object `name`, guarded by `when`, then resolve
@@ -146,7 +198,7 @@ async fn put(
 ) -> Result<Result<Stored, Conflict>, Error> {
     let (mut writer, reader) = wit_stream::new();
     let (finish, finished) = wit_future::new(|| Err(Error::Other("abandoned".to_owned())));
-    let reply = container.put(name, size, reader, finished, &plain(), when);
+    let reply = container.put(name, size, reader, finished, &Attributes::default(), when);
     writer.write_all(data).await;
     drop(writer);
     match verdict {
@@ -163,7 +215,7 @@ async fn stored(container: &Container, name: &str, data: &[u8]) -> Etag {
 
 // the current etag a call whose precondition failed answers
 #[track_caller]
-fn found<T: std::fmt::Debug>(outcome: Result<Result<T, Conflict>, Error>) -> Etag {
+fn found<T: Debug>(outcome: Result<Result<T, Conflict>, Error>) -> Etag {
     match outcome {
         Ok(Err(Conflict {
             current: Some(current),
@@ -202,13 +254,21 @@ fn names(objects: &[ObjectEntry]) -> Vec<String> {
     objects.iter().map(|object| object.name.clone()).collect()
 }
 
-fn plain() -> Attributes {
-    Attributes {
-        content_type: None,
-        content_encoding: None,
-        content_language: None,
-        content_disposition: None,
-        cache_control: None,
-        metadata: Vec::new(),
+#[track_caller]
+fn not_found<T: Debug, E: Into<omnia_sdk::Error>>(result: Result<T, E>, call: &str) {
+    match result.map_err(Into::into) {
+        Ok(value) => panic!("{call} returned {value:?}, not a `not-found` failure"),
+        Err(err) => assert!(
+            err.kind() == ErrorKind::ServerError && err.code() == "not-found",
+            "{call} failed with `{err}`, not `not-found`"
+        ),
     }
+}
+
+#[track_caller]
+fn unsupported(error: Option<Error>, needle: &str) {
+    assert!(
+        matches!(&error, Some(Error::Unsupported(detail)) if detail.contains(needle)),
+        "expected `unsupported` holding {needle:?}, got {error:?}"
+    );
 }

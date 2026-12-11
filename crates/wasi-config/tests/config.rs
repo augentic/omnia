@@ -16,39 +16,17 @@ use omnia::{Connect as _, ExitStatus, FutureResult, Provides};
 use omnia_test::host::{Deployment, Run};
 use omnia_wasi_config::{ConfigClient, ConfigDefault, ConnectOptions, Error, WasiConfig};
 use omnia_wasi_otel::{OtelClient, OtelDefault, WasiOtel};
-use tracing::field::{Field, Visit};
-use tracing::subscriber::DefaultGuard;
-use tracing::{Event, Level, Subscriber};
-use tracing_subscriber::Registry;
-use tracing_subscriber::layer::{Context as LayerContext, Layer, SubscriberExt as _};
 
 // Every guest program in `crates/test-programs` must have a matching test
 // here; a new program without one fails to compile.
 test_programs::foreach_config!();
 
-async fn run_guest<B: Provides<WasiConfig> + Provides<WasiOtel>>(wasm: &str, backends: B) {
-    run_with_args(wasm, backends, Vec::new()).await;
-}
-
-async fn run_with_args<B>(wasm: &str, backends: B, args: Vec<String>)
+// runs the guest with its streams and the host's logs captured
+async fn run_guest<B>(wasm: &str, backends: B, args: Vec<String>) -> Run
 where
     B: Provides<WasiConfig> + Provides<WasiOtel>,
 {
-    let status = Deployment::new()
-        .guest("guest", wasm)
-        .args(args)
-        .run_host::<WasiConfig, _>(backends)
-        .await
-        .expect("guest runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "guest `{wasm}` failed");
-}
-
-// `run_guest` with the guest's streams and the host's logs captured
-async fn run_captured<B>(wasm: &str, backends: B) -> Run
-where
-    B: Provides<WasiConfig> + Provides<WasiOtel>,
-{
-    let captured = Deployment::new().guest("guest", wasm).captured();
+    let captured = Deployment::new().guest("guest", wasm).args(args).captured();
     let run = captured
         .run_host::<WasiConfig, _>(backends)
         .await
@@ -65,71 +43,21 @@ async fn config_seeded() {
         ("API_KEY", "config-secret-marker"),
         ("ORDERS_CURRENCY", "nzd"),
         ("ORDERS_REGION", "eu"),
+        ("ORDERS_TYPE", "order"),
+        ("RETRIES", "3"),
     ]);
 
-    let run = run_captured(test_programs::CONFIG_SEEDED, backends).await;
+    let run = run_guest(test_programs::CONFIG_SEEDED, backends, Vec::new()).await;
 
     // the guest read the key's value, which never reached the host's logs
     assert!(run.logs.contains("wasi:cli/run exited"), "the host's logs: {}", run.logs);
     assert!(!run.logs.contains("config-secret-marker"), "the value reached the host's logs");
 }
 
-#[tokio::test]
-async fn config_settings() {
-    let backends = omnia_test::host::Backends::defaults().await.config([
-        ("ORDERS_REGION", "eu"),
-        ("ORDERS_TYPE", "order"),
-        ("RETRIES", "3"),
-        ("ORDERS_CURRENCY", "nzd"),
-    ]);
-    run_guest(test_programs::CONFIG_SETTINGS, backends).await;
-}
-
-// records the `key` of each warning `omnia_wasi_config` logs on the test's
-// thread, for as long as the guard lives
-#[derive(Clone, Default)]
-struct Warnings(Arc<Mutex<Vec<String>>>);
-
-impl Warnings {
-    fn install() -> (Self, DefaultGuard) {
-        let warnings = Self::default();
-        let guard = tracing::subscriber::set_default(Registry::default().with(warnings.clone()));
-        (warnings, guard)
-    }
-
-    fn keys(&self) -> Vec<String> {
-        self.0.lock().expect("warnings recorded").clone()
-    }
-}
-
-impl<S: Subscriber> Layer<S> for Warnings {
-    fn on_event(&self, event: &Event<'_>, _: LayerContext<'_, S>) {
-        struct Key(Option<String>);
-
-        impl Visit for Key {
-            fn record_str(&mut self, field: &Field, value: &str) {
-                if field.name() == "key" {
-                    self.0 = Some(value.to_owned());
-                }
-            }
-
-            fn record_debug(&mut self, _: &Field, _: &dyn std::fmt::Debug) {}
-        }
-
-        let metadata = event.metadata();
-        if *metadata.level() != Level::WARN || !metadata.target().starts_with("omnia_wasi_config") {
-            return;
-        }
-        let mut key = Key(None);
-        event.record(&mut key);
-        self.0.lock().expect("warnings recorded").extend(key.0);
-    }
-}
-
 // Cargo sets `CARGO_PKG_*` and `CARGO_MANIFEST_*` on every test process. The
 // keys name a whole variable, a prefix, and a variable the process leaves
 // unset, and `CARGO_PKG_VERSION` is withheld. The command guest runs on the
-// test's own task, so the recorder sees the host's warnings.
+// test's own task, so the run's logs hold the host's warnings.
 #[tokio::test]
 async fn config_served() {
     const KEYS: &str = "CARGO_PKG_NAME, CARGO_MANIFEST_*, OMNIA_CONFIG_SERVED_UNSET";
@@ -151,9 +79,18 @@ async fn config_served() {
         .map(|(name, value)| format!("{name}={value}"));
     let args = served.chain(["CARGO_PKG_VERSION".to_owned(), unset.to_owned()]).collect();
 
-    let (warnings, _guard) = Warnings::install();
-    run_with_args(test_programs::CONFIG_SERVED, backends, args).await;
-    assert_eq!(warnings.keys(), ["CARGO_PKG_VERSION"]);
+    let run = run_guest(test_programs::CONFIG_SERVED, backends, args).await;
+
+    // one warning for the withheld variable, though the guest read it twice
+    let warnings: Vec<&str> = run
+        .logs
+        .lines()
+        .filter(|line| line.contains(" WARN ") && line.contains("omnia_wasi_config"))
+        .collect();
+    let [warning] = warnings[..] else {
+        panic!("warned {} times, not once: {}", warnings.len(), run.logs);
+    };
+    assert!(warning.contains("CARGO_PKG_VERSION"), "warned of another key: {warning}");
 }
 
 #[test]
@@ -216,7 +153,7 @@ async fn config_error_codes() {
         otel: OtelDefault,
     };
 
-    run_guest(test_programs::CONFIG_ERROR_CODES, backends.clone()).await;
+    run_guest(test_programs::CONFIG_ERROR_CODES, backends.clone(), Vec::new()).await;
 
     let keys = backends.config.keys.lock().expect("keys asked for").clone();
     assert_eq!(keys, ["NOT_FOUND", "DENIED", "INVALID", "UNSUPPORTED", "UNAVAILABLE", "OTHER"]);

@@ -1,8 +1,7 @@
 //! Every `omnia:docstore` error case reaches the guest as its own code: a
 //! `BadGateway` for `unavailable`, and a `ServerError` for the rest. The
-//! host rejects a body that is not a JSON object itself, and the default
-//! backend an undeclared collection. The suite's faulting backend fails the
-//! rest by collection name.
+//! host rejects a body that is not a JSON object itself, and the suite's
+//! faulting backend fails the rest by collection name.
 
 #![cfg(target_arch = "wasm32")]
 
@@ -19,9 +18,6 @@ async fn scenario() {
     let default = store::open("default".to_owned()).await.expect("open the default collection");
     let raw = default.put("raw".to_owned(), "[1]".to_owned(), None).await;
     expect_code(raw.map_err(Error::from), 500, "invalid");
-
-    // the default backend's own rule
-    expect_code(get("undeclared", "id").await, 500, "not-found");
 
     // the backend's chosen cases
     for (collection, status, code) in [

@@ -5,10 +5,8 @@
 //! the rows use is portable, as the
 //! [document store reference](https://github.com/augentic/omnia/blob/main/docs/reference/docstore.md#portable-names-and-bodies)
 //! defines it. The store must declare the rows' collections, `insertexists`,
-//! `portablequery`, `filterlimits`, and `optionalquery`, and start with them
-//! empty. It must leave [`UNDECLARED`] undeclared.
-
-use std::iter;
+//! `portablequery`, and `optionalquery`, and start with them empty. It must
+//! leave [`UNDECLARED`] undeclared.
 
 use omnia_sdk::Result;
 use omnia_sdk::docstore::{self, Collection, Exists, Filter, Query, ScalarValue, SortField};
@@ -21,7 +19,6 @@ pub const UNDECLARED: &str = "undeclared";
 
 const EXISTS: &str = "insertexists";
 const PORTABLE: &str = "portablequery";
-const LIMITS: &str = "filterlimits";
 const OPTIONAL: &str = "optionalquery";
 
 // a cursor still running after this many pages never ends
@@ -35,13 +32,7 @@ const MAX_PAGES: usize = 32;
 ///
 /// Panics when the backend breaks a row's rule.
 pub async fn all() {
-    futures::join!(
-        insert_exists(),
-        portable_query(),
-        filter_limits(),
-        optional_query(),
-        undeclared()
-    );
+    futures::join!(insert_exists(), portable_query(), optional_query(), undeclared());
 }
 
 /// [`insert`](Collection::insert) on an id already stored returns [`Exists`]
@@ -128,44 +119,6 @@ pub async fn portable_query() {
 
     let zero = Query::builder().limit(0).build();
     expect_code(collection.find(&zero).await, "invalid", "a query with a zero limit");
-}
-
-/// A filter past a limit [`Filter::check`] enforces fails the query with the
-/// code `invalid`.
-///
-/// The row queries with each of these filters:
-///
-/// - one nested a level deeper than [`Filter::MAX_DEPTH`];
-/// - a list one value longer than [`Filter::MAX_LIST_LEN`];
-/// - an empty list;
-/// - an empty `and`, and an empty `or`;
-/// - one condition more than [`Filter::MAX_CONDITIONS`];
-/// - a number that is not finite;
-/// - an ordering comparison with `null`, and one with a boolean.
-///
-/// # Panics
-///
-/// Panics if a query with one of those filters is served, or fails with
-/// another code.
-pub async fn filter_limits() {
-    let collection = open(LIMITS).await;
-    let deep = (0..Filter::MAX_DEPTH).fold(Filter::eq("rank", 1), |inner, _| !inner);
-    let long = Filter::in_list("rank", iter::repeat_n(1, Filter::MAX_LIST_LEN + 1));
-    let many = Filter::and(iter::repeat_n(Filter::eq("rank", 1), Filter::MAX_CONDITIONS + 1));
-
-    for (filter, refused) in [
-        (deep, "a filter nested past the depth limit"),
-        (long, "a list past the length limit"),
-        (Filter::not_in_list("rank", Vec::<i32>::new()), "an empty list"),
-        (Filter::and([]), "an empty `and`"),
-        (Filter::or([]), "an empty `or`"),
-        (many, "a filter past the condition limit"),
-        (Filter::gt("rank", f64::NAN), "a number that is not finite"),
-        (Filter::gt("rank", ScalarValue::Null), "an ordering comparison with `null`"),
-        (Filter::lt("rank", true), "an ordering comparison with a boolean"),
-    ] {
-        expect_code(collection.find(&filtered(&filter)).await, "invalid", refused);
-    }
 }
 
 /// Each optional query feature returns what [`Filter::matches`] and

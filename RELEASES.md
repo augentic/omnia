@@ -15,6 +15,7 @@ Unreleased
 
 - A zero listing `limit` fails as `invalid` with one message, `a listing limit must be at least 1`, on every host that lists. A docstore query read ``a query `limit` must be at least 1`` and a version-control page ``a page `limit` must be at least 1`` ([#570](https://github.com/augentic/omnia/issues/570)).
 - **Blob etags and key-value revisions are one Rust type:** `omnia_wasi_blobstore::Etag` re-exports `omnia_wasi_types::Revision`, as `omnia_wasi_keyvalue::Revision` does, and both crates' `Precondition` is `omnia_wasi_types::Precondition`. Every existing import path still works. A crate that implemented a trait for both `Etag` and `Revision` keeps one of the two impls, and an etag's `Debug` text reads `Revision(..)` ([#570](https://github.com/augentic/omnia/issues/570)).
+- Removed: the contract checks `omnia_test::contract::state::conflict`, `omnia_test::contract::state::json_revision` and `omnia_test::contract::document::filter_limits`, which only repeated other checks. `state::revision` and `state::json` now cover what they checked, and `document::all` no longer opens a `filterlimits` collection ([#572](https://github.com/augentic/omnia/issues/572)).
 
 ### Fixed
 

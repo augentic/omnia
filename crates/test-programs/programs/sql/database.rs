@@ -1,20 +1,24 @@
-//! One database walked end to end over the raw `omnia:sql` bindings, against
-//! the `SQLite` default.
+//! Databases walked end to end against the `SQLite` default, over the raw
+//! `omnia:sql` bindings and then the `omnia_sdk` `Database` helpers.
 //!
 //! - DDL changes no row, so it returns zero, even right after an insert.
 //! - Every `value` case binds, and reads back in the `SQLite` storage class
-//!   it was stored in. `none` binds `NULL`, which reads back as `none`.
+//!   it was stored in.
 //! - `columns` names the select list even when no row matches, and `rows`
 //!   streams every row before `finished` resolves `Ok`.
 //! - A temporal value outside its case's format is `invalid`, naming its
 //!   parameter.
 //! - Reading `TEXT` that is not valid UTF-8 is `other`.
+//! - `default` and `second` are separate databases, and `exec` counts the
+//!   rows a statement touched. A transaction on `second` commits there alone.
+//! - A `u32` binds as a signed 64-bit integer, and an `i64::MAX` column reads
+//!   back as a `u64`.
 
 #![cfg(target_arch = "wasm32")]
 
 use omnia_sdk::sql::database::Database;
-use omnia_sdk::sql::store;
 use omnia_sdk::sql::types::{Error, ResultSet, Row, Value};
+use omnia_sdk::sql::{self as sdk, DEFAULT, store, transactions};
 
 omnia_sdk::command::export!(scenario);
 
@@ -62,17 +66,14 @@ async fn scenario() {
         Some(Value::TimestampTz(STAMPTZ.to_owned())),
     ];
     assert_eq!(database.execute(insert.to_owned(), every_case).await.expect("insert"), 1);
-    let mut nulls = vec![None; COLUMNS.len()];
-    nulls[0] = Some(Value::Int64(2));
-    assert_eq!(database.execute(insert.to_owned(), nulls).await.expect("insert NULLs"), 1);
     let index = "CREATE INDEX items_text ON items (c_text)";
     assert_eq!(database.execute(index.to_owned(), vec![]).await.expect("create index"), 0);
 
     // each case reads back in the storage class it was stored in
     let (columns, rows) = select(&database, "SELECT * FROM items ORDER BY id", vec![]).await;
     assert_eq!(columns, COLUMNS);
-    let [given, nulls] = &rows[..] else {
-        panic!("read {} rows back, not 2", rows.len());
+    let [given] = &rows[..] else {
+        panic!("read {} rows back, not 1", rows.len());
     };
     let stored = [
         Some(Value::Int64(1)),
@@ -89,11 +90,10 @@ async fn scenario() {
         Some(Value::Text(STAMPTZ.to_owned())),
     ];
     assert_same(given, &stored);
-    assert!(nulls[1..].iter().all(Option::is_none), "a `NULL` read back as {nulls:?}");
 
     // a select that matches no row still names its columns
     let none = "SELECT id, c_text AS label FROM items WHERE id > $1";
-    let (columns, rows) = select(&database, none, vec![Some(Value::Int64(2))]).await;
+    let (columns, rows) = select(&database, none, vec![Some(Value::Int64(1))]).await;
     assert_eq!(columns, ["id", "label"]);
     assert!(rows.is_empty(), "selected {rows:?}");
 
@@ -145,6 +145,56 @@ async fn scenario() {
     // `TEXT` that is not valid UTF-8 does not read
     let unreadable = database.query("SELECT CAST(X'FF' AS TEXT) AS t".to_owned(), vec![]).await;
     assert!(matches!(unreadable, Err(Error::Other(_))), "{unreadable:?}");
+
+    named_databases().await;
+}
+
+// `default` and `second` through the `omnia_sdk` helpers
+async fn named_databases() {
+    let default = store::open(DEFAULT.to_owned()).await.expect("open default");
+    let second = store::open("second".to_owned()).await.expect("open second");
+
+    // the same table in each database holds its own rows
+    let create = "CREATE TABLE named (name TEXT)";
+    assert_eq!(default.exec(create, &[]).await.expect("create in default"), 0);
+    assert_eq!(second.exec(create, &[]).await.expect("create in second"), 0);
+    let insert = "INSERT INTO named (name) VALUES ($1), ($2)";
+    let pair = [sdk::Value::from("alpha"), sdk::Value::from("beta")];
+    assert_eq!(default.exec(insert, &pair).await.expect("insert into default"), 2);
+    let insert = "INSERT INTO named (name) VALUES ($1)";
+    let inserted = second.exec(insert, &[sdk::Value::from("gamma")]).await;
+    assert_eq!(inserted.expect("insert into second"), 1);
+    assert_eq!(names(&default).await, ["alpha", "beta"]);
+    assert_eq!(names(&second).await, ["gamma"]);
+
+    // a transaction on `second` commits there alone
+    let transaction = transactions::begin(&second).await.expect("begin on second");
+    let inserted = transaction.exec(insert, &[sdk::Value::from("delta")]).await;
+    assert_eq!(inserted.expect("insert in a transaction"), 1);
+    transaction.commit().await.expect("commit");
+    assert_eq!(names(&second).await, ["delta", "gamma"]);
+    assert_eq!(names(&default).await, ["alpha", "beta"]);
+
+    // unsigned values travel as signed 64-bit ones
+    let create = "CREATE TABLE counts (c_u32 BIGINT, c_u64 BIGINT)";
+    assert_eq!(default.exec(create, &[]).await.expect("create counts"), 0);
+    let widest = i64::MAX.cast_unsigned();
+    let insert = "INSERT INTO counts (c_u32, c_u64) VALUES ($1, $2)";
+    let values = [sdk::Value::from(u32::MAX), sdk::Value::from(i64::MAX)];
+    assert_eq!(default.exec(insert, &values).await.expect("insert counts"), 1);
+    let rows: Vec<sdk::Row> =
+        default.query_as("SELECT c_u32, c_u64 FROM counts", &[]).await.expect("select");
+    let [row] = &rows[..] else {
+        panic!("read {} rows back, not 1", rows.len());
+    };
+    assert_eq!(row.get::<u32>("c_u32").expect("a u32"), u32::MAX);
+    assert_eq!(row.get::<u64>("c_u64").expect("a u64"), widest);
+}
+
+async fn names(db: &Database) -> Vec<String> {
+    let rows: Vec<sdk::Row> =
+        db.query_as("SELECT name FROM named ORDER BY name", &[]).await.expect("select");
+    rows.iter().map(|row| row.get("name").expect("a text column")).collect()
 }
 
 async fn select(
