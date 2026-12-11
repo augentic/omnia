@@ -9,6 +9,8 @@ Omnia is a Rust runtime for WASI components. Keep these dependency boundaries in
 
 Leave changes uncommitted for maintainer review. Never commit, push, open or close a PR, or delete a branch in this or a sibling checkout unless the maintainer explicitly lifts the restriction **for this session and named work**. Do not put these actions in a plan or to-do list. Approval to complete a plan is not Git authorization.
 
+When the maintainer invokes [`/merge`](.agents/skills/merge/SKILL.md) or **Merge Change**, that invocation is explicit authorization for this session and the change identified by the thread. Follow the runbook to commit the change, push its topic branch, open or update its PR, and address in-scope CI or review findings without asking for a second confirmation. Ask if the change or destination is unclear. This authorization does not cover merging the PR, enabling auto-merge, pushing directly to the base branch, force-pushing, or deleting branches.
+
 ## Issues
 
 Read [`/draft`](.agents/skills/draft/SKILL.md) before creating, editing or rewriting an issue. Write for the maintainer first and the implementer second. Use the [Omnia glossary](https://github.com/augentic/omnia/blob/main/docs/glossary.md); the code-comment rules do not apply to issue text.
