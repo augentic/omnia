@@ -24119,36 +24119,6 @@ pub mod omnia {
                         .finish()
                 }
             }
-            /// A command the backend's worker ran during a completion.
-            #[derive(Clone)]
-            pub struct Command {
-                /// The command line as the worker ran it.
-                pub command: _rt::String,
-                /// The directory the command started in, as a subpath of the lent
-                /// workspace that follows the rule of `location.subpath`. `none` where
-                /// it started outside the lend.
-                pub directory: ::core::option::Option<_rt::String>,
-                /// The command's exit code. `none` where no exit code was observed: the
-                /// result was lost, or a signal or a timeout killed the command. A
-                /// caller treats `none` as unobserved, never as success.
-                pub exit_status: ::core::option::Option<i32>,
-                /// The last 4 KiB of what the command wrote, standard error included,
-                /// cut on a character boundary.
-                pub output: _rt::String,
-            }
-            impl ::core::fmt::Debug for Command {
-                fn fmt(
-                    &self,
-                    f: &mut ::core::fmt::Formatter<'_>,
-                ) -> ::core::fmt::Result {
-                    f.debug_struct("Command")
-                        .field("command", &self.command)
-                        .field("directory", &self.directory)
-                        .field("exit-status", &self.exit_status)
-                        .field("output", &self.output)
-                        .finish()
-                }
-            }
             /// A completion's answer.
             #[derive(Clone)]
             pub struct Reply {
@@ -24157,15 +24127,6 @@ pub mod omnia {
                 pub answer: _rt::String,
                 /// `none` where the backend reports no usage.
                 pub usage: ::core::option::Option<Usage>,
-                /// The commands the backend's worker started, failed ones included, in
-                /// the order it started them. Empty where the request did not set
-                /// `observe`.
-                ///
-                /// The backend reports them from its own record of the worker, never
-                /// from the model's answer or from a tool call the guest served. The
-                /// host keeps the latest 256, so a list of 256 may leave out earlier
-                /// commands.
-                pub commands: _rt::Vec<Command>,
             }
             impl ::core::fmt::Debug for Reply {
                 fn fmt(
@@ -24175,7 +24136,6 @@ pub mod omnia {
                     f.debug_struct("Reply")
                         .field("answer", &self.answer)
                         .field("usage", &self.usage)
-                        .field("commands", &self.commands)
                         .finish()
                 }
             }
@@ -24227,8 +24187,6 @@ pub mod omnia {
                 }
             }
             /// A completion that spent a budget before it had an answer.
-            ///
-            /// It reports no commands.
             #[derive(Clone)]
             pub struct Exhausted {
                 /// The budget that ran out.
@@ -24292,13 +24250,6 @@ pub mod omnia {
                 /// When set, each candidate arrives on the session's `calls` as a
                 /// `check`, and the reply is the first one the guest accepts.
                 pub check: bool,
-                /// Whether the reply reports the commands the backend's worker ran.
-                ///
-                /// When set, the reply's `commands` lists them. A backend that cannot
-                /// observe its worker fails `complete` with `unsupported`, before the
-                /// completion starts. A request that lends no workspace runs no worker,
-                /// so its list is empty.
-                pub observe: bool,
             }
             impl<'a> ::core::fmt::Debug for Request<'a> {
                 fn fmt(
@@ -24313,7 +24264,6 @@ pub mod omnia {
                         .field("tools", &self.tools)
                         .field("grants", &self.grants)
                         .field("check", &self.check)
-                        .field("observe", &self.observe)
                         .finish()
                 }
             }
@@ -24375,7 +24325,7 @@ pub mod omnia {
                 #[inline]
                 unsafe fn drop(_handle: u32) {
                     wasip3::wit_bindgen::rt::extern_wasm! {
-                        #[link(wasm_import_module = "omnia:model/completion@0.2.0")]
+                        #[link(wasm_import_module = "omnia:model/completion@0.1.0")]
                         unsafe extern "C" { #[link_name = "[resource-drop]model"] fn
                         drop(arg0 : i32,); }
                     }
@@ -24435,7 +24385,7 @@ pub mod omnia {
                                 _results: *mut u8,
                             ) -> u32 {
                                 wasip3::wit_bindgen::rt::extern_wasm! {
-                                    #[link(wasm_import_module = "omnia:model/completion@0.2.0")]
+                                    #[link(wasm_import_module = "omnia:model/completion@0.1.0")]
                                     unsafe extern "C" { #[link_name =
                                     "[async-lower][method]model.complete"] fn call(arg0 : * mut
                                     u8, arg1 : * mut u8,) -> i32; }
@@ -25102,7 +25052,6 @@ pub mod omnia {
                                         tools: tools0,
                                         grants: grants0,
                                         check: check0,
-                                        observe: observe0,
                                     } = _lower1;
                                     match system0 {
                                         Some(e) => {
@@ -25602,12 +25551,6 @@ pub mod omnia {
                                         true => 1,
                                         false => 0,
                                     }) as u8;
-                                    *_param_ptr
-                                        .add(57 + 28 * ::core::mem::size_of::<*const u8>())
-                                        .cast::<u8>() = (match observe0 {
-                                        true => 1,
-                                        false => 0,
-                                    }) as u8;
                                 }
                                 let _param_ptr = unsafe {
                                     _ptr.add((72 + 28 * ::core::mem::size_of::<*const u8>()))
@@ -25823,7 +25766,7 @@ pub mod omnia {
                             _results: *mut u8,
                         ) -> u32 {
                             wasip3::wit_bindgen::rt::extern_wasm! {
-                                #[link(wasm_import_module = "omnia:model/completion@0.2.0")]
+                                #[link(wasm_import_module = "omnia:model/completion@0.1.0")]
                                 unsafe extern "C" { #[link_name = "[async-lower]open"] fn
                                 call(arg0 : * mut u8, arg1 : usize, arg2 : * mut u8,) ->
                                 i32; }
@@ -53910,7 +53853,7 @@ pub mod wit_future {
     pub mod vtable2 {
         mod imports {
             wasip3::wit_bindgen::rt::extern_wasm! {
-                #[link(wasm_import_module = "omnia:model/completion@0.2.0")] unsafe
+                #[link(wasm_import_module = "omnia:model/completion@0.1.0")] unsafe
                 extern "C" { #[link_name = "[future-new-2][method]model.complete"] pub
                 (super) fn new() -> u64; #[link_name =
                 "[future-cancel-write-2][method]model.complete"] pub (super) fn
@@ -53980,100 +53923,6 @@ pub mod wit_future {
                                             *ptr
                                                 .add(16 + 2 * ::core::mem::size_of::<*const u8>())
                                                 .cast::<u8>(),
-                                        );
-                                        let l14 = *ptr
-                                            .add(88 + 2 * ::core::mem::size_of::<*const u8>())
-                                            .cast::<*mut u8>();
-                                        let l15 = *ptr
-                                            .add(88 + 3 * ::core::mem::size_of::<*const u8>())
-                                            .cast::<usize>();
-                                        let base28 = l14;
-                                        let len28 = l15;
-                                        let mut result28 = super::super::_rt::Vec::with_capacity(
-                                            len28,
-                                        );
-                                        for i in 0..len28 {
-                                            let base = base28
-                                                .add(i * (8 + 7 * ::core::mem::size_of::<*const u8>()));
-                                            let e28 = {
-                                                let l16 = *base.add(0).cast::<*mut u8>();
-                                                let l17 = *base
-                                                    .add(::core::mem::size_of::<*const u8>())
-                                                    .cast::<usize>();
-                                                let len18 = l17;
-                                                let bytes18 = super::super::_rt::Vec::from_raw_parts(
-                                                    l16.cast(),
-                                                    len18,
-                                                    len18,
-                                                );
-                                                let l19 = i32::from(
-                                                    *base
-                                                        .add(2 * ::core::mem::size_of::<*const u8>())
-                                                        .cast::<u8>(),
-                                                );
-                                                let l23 = i32::from(
-                                                    *base
-                                                        .add(5 * ::core::mem::size_of::<*const u8>())
-                                                        .cast::<u8>(),
-                                                );
-                                                let l25 = *base
-                                                    .add(8 + 5 * ::core::mem::size_of::<*const u8>())
-                                                    .cast::<*mut u8>();
-                                                let l26 = *base
-                                                    .add(8 + 6 * ::core::mem::size_of::<*const u8>())
-                                                    .cast::<usize>();
-                                                let len27 = l26;
-                                                let bytes27 = super::super::_rt::Vec::from_raw_parts(
-                                                    l25.cast(),
-                                                    len27,
-                                                    len27,
-                                                );
-                                                super::super::omnia::model::types::Command {
-                                                    command: super::super::_rt::string_lift(bytes18),
-                                                    directory: match l19 {
-                                                        0 => None,
-                                                        1 => {
-                                                            let e = {
-                                                                let l20 = *base
-                                                                    .add(3 * ::core::mem::size_of::<*const u8>())
-                                                                    .cast::<*mut u8>();
-                                                                let l21 = *base
-                                                                    .add(4 * ::core::mem::size_of::<*const u8>())
-                                                                    .cast::<usize>();
-                                                                let len22 = l21;
-                                                                let bytes22 = super::super::_rt::Vec::from_raw_parts(
-                                                                    l20.cast(),
-                                                                    len22,
-                                                                    len22,
-                                                                );
-                                                                super::super::_rt::string_lift(bytes22)
-                                                            };
-                                                            Some(e)
-                                                        }
-                                                        _ => super::super::_rt::invalid_enum_discriminant(),
-                                                    },
-                                                    exit_status: match l23 {
-                                                        0 => None,
-                                                        1 => {
-                                                            let e = {
-                                                                let l24 = *base
-                                                                    .add(4 + 5 * ::core::mem::size_of::<*const u8>())
-                                                                    .cast::<i32>();
-                                                                l24
-                                                            };
-                                                            Some(e)
-                                                        }
-                                                        _ => super::super::_rt::invalid_enum_discriminant(),
-                                                    },
-                                                    output: super::super::_rt::string_lift(bytes27),
-                                                }
-                                            };
-                                            result28.push(e28);
-                                        }
-                                        super::super::_rt::cabi_dealloc(
-                                            base28,
-                                            len28 * (8 + 7 * ::core::mem::size_of::<*const u8>()),
-                                            ::core::mem::size_of::<*const u8>(),
                                         );
                                         super::super::omnia::model::types::Reply {
                                             answer: super::super::_rt::string_lift(bytes4),
@@ -54150,98 +53999,97 @@ pub mod wit_future {
                                                 }
                                                 _ => super::super::_rt::invalid_enum_discriminant(),
                                             },
-                                            commands: result28,
                                         }
                                     };
                                     Ok(e)
                                 }
                                 1 => {
                                     let e = {
-                                        let l29 = i32::from(*ptr.add(16).cast::<u8>());
-                                        let l30 = *ptr
+                                        let l14 = i32::from(*ptr.add(16).cast::<u8>());
+                                        let l15 = *ptr
                                             .add(16 + 1 * ::core::mem::size_of::<*const u8>())
                                             .cast::<*mut u8>();
-                                        let l31 = *ptr
+                                        let l16 = *ptr
                                             .add(16 + 2 * ::core::mem::size_of::<*const u8>())
                                             .cast::<usize>();
-                                        let len32 = l31;
-                                        let bytes32 = super::super::_rt::Vec::from_raw_parts(
-                                            l30.cast(),
-                                            len32,
-                                            len32,
+                                        let len17 = l16;
+                                        let bytes17 = super::super::_rt::Vec::from_raw_parts(
+                                            l15.cast(),
+                                            len17,
+                                            len17,
                                         );
-                                        let l33 = i32::from(
+                                        let l18 = i32::from(
                                             *ptr
                                                 .add(24 + 2 * ::core::mem::size_of::<*const u8>())
                                                 .cast::<u8>(),
                                         );
                                         super::super::omnia::model::types::Exhausted {
                                             budget: super::super::omnia::model::types::Budget::_lift(
-                                                l29 as u8,
+                                                l14 as u8,
                                             ),
-                                            detail: super::super::_rt::string_lift(bytes32),
-                                            usage: match l33 {
+                                            detail: super::super::_rt::string_lift(bytes17),
+                                            usage: match l18 {
                                                 0 => None,
                                                 1 => {
                                                     let e = {
-                                                        let l34 = *ptr
+                                                        let l19 = *ptr
                                                             .add(32 + 2 * ::core::mem::size_of::<*const u8>())
                                                             .cast::<i64>();
-                                                        let l35 = *ptr
+                                                        let l20 = *ptr
                                                             .add(40 + 2 * ::core::mem::size_of::<*const u8>())
                                                             .cast::<i64>();
-                                                        let l36 = i32::from(
+                                                        let l21 = i32::from(
                                                             *ptr
                                                                 .add(48 + 2 * ::core::mem::size_of::<*const u8>())
                                                                 .cast::<u8>(),
                                                         );
-                                                        let l38 = i32::from(
+                                                        let l23 = i32::from(
                                                             *ptr
                                                                 .add(64 + 2 * ::core::mem::size_of::<*const u8>())
                                                                 .cast::<u8>(),
                                                         );
-                                                        let l40 = i32::from(
+                                                        let l25 = i32::from(
                                                             *ptr
                                                                 .add(80 + 2 * ::core::mem::size_of::<*const u8>())
                                                                 .cast::<u8>(),
                                                         );
                                                         super::super::omnia::model::types::Usage {
-                                                            input_tokens: l34 as u64,
-                                                            output_tokens: l35 as u64,
-                                                            reasoning_tokens: match l36 {
+                                                            input_tokens: l19 as u64,
+                                                            output_tokens: l20 as u64,
+                                                            reasoning_tokens: match l21 {
                                                                 0 => None,
                                                                 1 => {
                                                                     let e = {
-                                                                        let l37 = *ptr
+                                                                        let l22 = *ptr
                                                                             .add(56 + 2 * ::core::mem::size_of::<*const u8>())
                                                                             .cast::<i64>();
-                                                                        l37 as u64
+                                                                        l22 as u64
                                                                     };
                                                                     Some(e)
                                                                 }
                                                                 _ => super::super::_rt::invalid_enum_discriminant(),
                                                             },
-                                                            cache_read_tokens: match l38 {
+                                                            cache_read_tokens: match l23 {
                                                                 0 => None,
                                                                 1 => {
                                                                     let e = {
-                                                                        let l39 = *ptr
+                                                                        let l24 = *ptr
                                                                             .add(72 + 2 * ::core::mem::size_of::<*const u8>())
                                                                             .cast::<i64>();
-                                                                        l39 as u64
+                                                                        l24 as u64
                                                                     };
                                                                     Some(e)
                                                                 }
                                                                 _ => super::super::_rt::invalid_enum_discriminant(),
                                                             },
-                                                            cache_write_tokens: match l40 {
+                                                            cache_write_tokens: match l25 {
                                                                 0 => None,
                                                                 1 => {
                                                                     let e = {
-                                                                        let l41 = *ptr
+                                                                        let l26 = *ptr
                                                                             .add(88 + 2 * ::core::mem::size_of::<*const u8>())
                                                                             .cast::<i64>();
-                                                                        l41 as u64
+                                                                        l26 as u64
                                                                     };
                                                                     Some(e)
                                                                 }
@@ -54264,11 +54112,102 @@ pub mod wit_future {
                     }
                     1 => {
                         let e = {
-                            let l42 = i32::from(*ptr.add(8).cast::<u8>());
-                            use super::super::omnia::types::types::Error as V61;
-                            let v61 = match l42 {
+                            let l27 = i32::from(*ptr.add(8).cast::<u8>());
+                            use super::super::omnia::types::types::Error as V46;
+                            let v46 = match l27 {
                                 0 => {
-                                    let e61 = {
+                                    let e46 = {
+                                        let l28 = *ptr
+                                            .add(8 + 1 * ::core::mem::size_of::<*const u8>())
+                                            .cast::<*mut u8>();
+                                        let l29 = *ptr
+                                            .add(8 + 2 * ::core::mem::size_of::<*const u8>())
+                                            .cast::<usize>();
+                                        let len30 = l29;
+                                        let bytes30 = super::super::_rt::Vec::from_raw_parts(
+                                            l28.cast(),
+                                            len30,
+                                            len30,
+                                        );
+                                        super::super::_rt::string_lift(bytes30)
+                                    };
+                                    V46::NotFound(e46)
+                                }
+                                1 => {
+                                    let e46 = {
+                                        let l31 = *ptr
+                                            .add(8 + 1 * ::core::mem::size_of::<*const u8>())
+                                            .cast::<*mut u8>();
+                                        let l32 = *ptr
+                                            .add(8 + 2 * ::core::mem::size_of::<*const u8>())
+                                            .cast::<usize>();
+                                        let len33 = l32;
+                                        let bytes33 = super::super::_rt::Vec::from_raw_parts(
+                                            l31.cast(),
+                                            len33,
+                                            len33,
+                                        );
+                                        super::super::_rt::string_lift(bytes33)
+                                    };
+                                    V46::Denied(e46)
+                                }
+                                2 => {
+                                    let e46 = {
+                                        let l34 = *ptr
+                                            .add(8 + 1 * ::core::mem::size_of::<*const u8>())
+                                            .cast::<*mut u8>();
+                                        let l35 = *ptr
+                                            .add(8 + 2 * ::core::mem::size_of::<*const u8>())
+                                            .cast::<usize>();
+                                        let len36 = l35;
+                                        let bytes36 = super::super::_rt::Vec::from_raw_parts(
+                                            l34.cast(),
+                                            len36,
+                                            len36,
+                                        );
+                                        super::super::_rt::string_lift(bytes36)
+                                    };
+                                    V46::Invalid(e46)
+                                }
+                                3 => {
+                                    let e46 = {
+                                        let l37 = *ptr
+                                            .add(8 + 1 * ::core::mem::size_of::<*const u8>())
+                                            .cast::<*mut u8>();
+                                        let l38 = *ptr
+                                            .add(8 + 2 * ::core::mem::size_of::<*const u8>())
+                                            .cast::<usize>();
+                                        let len39 = l38;
+                                        let bytes39 = super::super::_rt::Vec::from_raw_parts(
+                                            l37.cast(),
+                                            len39,
+                                            len39,
+                                        );
+                                        super::super::_rt::string_lift(bytes39)
+                                    };
+                                    V46::Unsupported(e46)
+                                }
+                                4 => {
+                                    let e46 = {
+                                        let l40 = *ptr
+                                            .add(8 + 1 * ::core::mem::size_of::<*const u8>())
+                                            .cast::<*mut u8>();
+                                        let l41 = *ptr
+                                            .add(8 + 2 * ::core::mem::size_of::<*const u8>())
+                                            .cast::<usize>();
+                                        let len42 = l41;
+                                        let bytes42 = super::super::_rt::Vec::from_raw_parts(
+                                            l40.cast(),
+                                            len42,
+                                            len42,
+                                        );
+                                        super::super::_rt::string_lift(bytes42)
+                                    };
+                                    V46::Unavailable(e46)
+                                }
+                                n => {
+                                    debug_assert_eq!(n, 5, "invalid enum discriminant");
+                                    let e46 = {
                                         let l43 = *ptr
                                             .add(8 + 1 * ::core::mem::size_of::<*const u8>())
                                             .cast::<*mut u8>();
@@ -54283,101 +54222,10 @@ pub mod wit_future {
                                         );
                                         super::super::_rt::string_lift(bytes45)
                                     };
-                                    V61::NotFound(e61)
-                                }
-                                1 => {
-                                    let e61 = {
-                                        let l46 = *ptr
-                                            .add(8 + 1 * ::core::mem::size_of::<*const u8>())
-                                            .cast::<*mut u8>();
-                                        let l47 = *ptr
-                                            .add(8 + 2 * ::core::mem::size_of::<*const u8>())
-                                            .cast::<usize>();
-                                        let len48 = l47;
-                                        let bytes48 = super::super::_rt::Vec::from_raw_parts(
-                                            l46.cast(),
-                                            len48,
-                                            len48,
-                                        );
-                                        super::super::_rt::string_lift(bytes48)
-                                    };
-                                    V61::Denied(e61)
-                                }
-                                2 => {
-                                    let e61 = {
-                                        let l49 = *ptr
-                                            .add(8 + 1 * ::core::mem::size_of::<*const u8>())
-                                            .cast::<*mut u8>();
-                                        let l50 = *ptr
-                                            .add(8 + 2 * ::core::mem::size_of::<*const u8>())
-                                            .cast::<usize>();
-                                        let len51 = l50;
-                                        let bytes51 = super::super::_rt::Vec::from_raw_parts(
-                                            l49.cast(),
-                                            len51,
-                                            len51,
-                                        );
-                                        super::super::_rt::string_lift(bytes51)
-                                    };
-                                    V61::Invalid(e61)
-                                }
-                                3 => {
-                                    let e61 = {
-                                        let l52 = *ptr
-                                            .add(8 + 1 * ::core::mem::size_of::<*const u8>())
-                                            .cast::<*mut u8>();
-                                        let l53 = *ptr
-                                            .add(8 + 2 * ::core::mem::size_of::<*const u8>())
-                                            .cast::<usize>();
-                                        let len54 = l53;
-                                        let bytes54 = super::super::_rt::Vec::from_raw_parts(
-                                            l52.cast(),
-                                            len54,
-                                            len54,
-                                        );
-                                        super::super::_rt::string_lift(bytes54)
-                                    };
-                                    V61::Unsupported(e61)
-                                }
-                                4 => {
-                                    let e61 = {
-                                        let l55 = *ptr
-                                            .add(8 + 1 * ::core::mem::size_of::<*const u8>())
-                                            .cast::<*mut u8>();
-                                        let l56 = *ptr
-                                            .add(8 + 2 * ::core::mem::size_of::<*const u8>())
-                                            .cast::<usize>();
-                                        let len57 = l56;
-                                        let bytes57 = super::super::_rt::Vec::from_raw_parts(
-                                            l55.cast(),
-                                            len57,
-                                            len57,
-                                        );
-                                        super::super::_rt::string_lift(bytes57)
-                                    };
-                                    V61::Unavailable(e61)
-                                }
-                                n => {
-                                    debug_assert_eq!(n, 5, "invalid enum discriminant");
-                                    let e61 = {
-                                        let l58 = *ptr
-                                            .add(8 + 1 * ::core::mem::size_of::<*const u8>())
-                                            .cast::<*mut u8>();
-                                        let l59 = *ptr
-                                            .add(8 + 2 * ::core::mem::size_of::<*const u8>())
-                                            .cast::<usize>();
-                                        let len60 = l59;
-                                        let bytes60 = super::super::_rt::Vec::from_raw_parts(
-                                            l58.cast(),
-                                            len60,
-                                            len60,
-                                        );
-                                        super::super::_rt::string_lift(bytes60)
-                                    };
-                                    V61::Other(e61)
+                                    V46::Other(e46)
                                 }
                             };
-                            v61
+                            v46
                         };
                         Err(e)
                     }
@@ -54405,7 +54253,6 @@ pub mod wit_future {
                                 let super::super::omnia::model::types::Reply {
                                     answer: answer0,
                                     usage: usage0,
-                                    commands: commands0,
                                 } = e;
                                 let vec1 = (answer0.into_bytes()).into_boxed_slice();
                                 let ptr1 = vec1.as_ptr().cast::<u8>();
@@ -54485,130 +54332,44 @@ pub mod wit_future {
                                             .cast::<u8>() = (0i32) as u8;
                                     }
                                 };
-                                let vec7 = commands0;
-                                let len7 = vec7.len();
-                                let layout7 = super::super::_rt::alloc::Layout::from_size_align(
-                                        vec7.len() * (8 + 7 * ::core::mem::size_of::<*const u8>()),
-                                        ::core::mem::size_of::<*const u8>(),
-                                    )
-                                    .unwrap();
-                                let (result7, _cleanup7) = wasip3::wit_bindgen::rt::Cleanup::new(
-                                    layout7,
-                                );
-                                if let Some(cleanup) = _cleanup7 {
-                                    cleanup.forget();
-                                }
-                                for (i, e) in vec7.into_iter().enumerate() {
-                                    let base = result7
-                                        .add(i * (8 + 7 * ::core::mem::size_of::<*const u8>()));
-                                    {
-                                        let super::super::omnia::model::types::Command {
-                                            command: command3,
-                                            directory: directory3,
-                                            exit_status: exit_status3,
-                                            output: output3,
-                                        } = e;
-                                        let vec4 = (command3.into_bytes()).into_boxed_slice();
-                                        let ptr4 = vec4.as_ptr().cast::<u8>();
-                                        let len4 = vec4.len();
-                                        ::core::mem::forget(vec4);
-                                        *base
-                                            .add(::core::mem::size_of::<*const u8>())
-                                            .cast::<usize>() = len4;
-                                        *base.add(0).cast::<*mut u8>() = ptr4.cast_mut();
-                                        match directory3 {
-                                            Some(e) => {
-                                                *base
-                                                    .add(2 * ::core::mem::size_of::<*const u8>())
-                                                    .cast::<u8>() = (1i32) as u8;
-                                                let vec5 = (e.into_bytes()).into_boxed_slice();
-                                                let ptr5 = vec5.as_ptr().cast::<u8>();
-                                                let len5 = vec5.len();
-                                                ::core::mem::forget(vec5);
-                                                *base
-                                                    .add(4 * ::core::mem::size_of::<*const u8>())
-                                                    .cast::<usize>() = len5;
-                                                *base
-                                                    .add(3 * ::core::mem::size_of::<*const u8>())
-                                                    .cast::<*mut u8>() = ptr5.cast_mut();
-                                            }
-                                            None => {
-                                                *base
-                                                    .add(2 * ::core::mem::size_of::<*const u8>())
-                                                    .cast::<u8>() = (0i32) as u8;
-                                            }
-                                        };
-                                        match exit_status3 {
-                                            Some(e) => {
-                                                *base
-                                                    .add(5 * ::core::mem::size_of::<*const u8>())
-                                                    .cast::<u8>() = (1i32) as u8;
-                                                *base
-                                                    .add(4 + 5 * ::core::mem::size_of::<*const u8>())
-                                                    .cast::<i32>() = super::super::_rt::as_i32(e);
-                                            }
-                                            None => {
-                                                *base
-                                                    .add(5 * ::core::mem::size_of::<*const u8>())
-                                                    .cast::<u8>() = (0i32) as u8;
-                                            }
-                                        };
-                                        let vec6 = (output3.into_bytes()).into_boxed_slice();
-                                        let ptr6 = vec6.as_ptr().cast::<u8>();
-                                        let len6 = vec6.len();
-                                        ::core::mem::forget(vec6);
-                                        *base
-                                            .add(8 + 6 * ::core::mem::size_of::<*const u8>())
-                                            .cast::<usize>() = len6;
-                                        *base
-                                            .add(8 + 5 * ::core::mem::size_of::<*const u8>())
-                                            .cast::<*mut u8>() = ptr6.cast_mut();
-                                    }
-                                }
-                                *ptr
-                                    .add(88 + 3 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<usize>() = len7;
-                                *ptr
-                                    .add(88 + 2 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<*mut u8>() = result7;
                             }
                             Err(e) => {
                                 *ptr.add(8).cast::<u8>() = (1i32) as u8;
                                 let super::super::omnia::model::types::Exhausted {
-                                    budget: budget8,
-                                    detail: detail8,
-                                    usage: usage8,
+                                    budget: budget3,
+                                    detail: detail3,
+                                    usage: usage3,
                                 } = e;
-                                *ptr.add(16).cast::<u8>() = (budget8.clone() as i32) as u8;
-                                let vec9 = (detail8.into_bytes()).into_boxed_slice();
-                                let ptr9 = vec9.as_ptr().cast::<u8>();
-                                let len9 = vec9.len();
-                                ::core::mem::forget(vec9);
+                                *ptr.add(16).cast::<u8>() = (budget3.clone() as i32) as u8;
+                                let vec4 = (detail3.into_bytes()).into_boxed_slice();
+                                let ptr4 = vec4.as_ptr().cast::<u8>();
+                                let len4 = vec4.len();
+                                ::core::mem::forget(vec4);
                                 *ptr
                                     .add(16 + 2 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<usize>() = len9;
+                                    .cast::<usize>() = len4;
                                 *ptr
                                     .add(16 + 1 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<*mut u8>() = ptr9.cast_mut();
-                                match usage8 {
+                                    .cast::<*mut u8>() = ptr4.cast_mut();
+                                match usage3 {
                                     Some(e) => {
                                         *ptr
                                             .add(24 + 2 * ::core::mem::size_of::<*const u8>())
                                             .cast::<u8>() = (1i32) as u8;
                                         let super::super::omnia::model::types::Usage {
-                                            input_tokens: input_tokens10,
-                                            output_tokens: output_tokens10,
-                                            reasoning_tokens: reasoning_tokens10,
-                                            cache_read_tokens: cache_read_tokens10,
-                                            cache_write_tokens: cache_write_tokens10,
+                                            input_tokens: input_tokens5,
+                                            output_tokens: output_tokens5,
+                                            reasoning_tokens: reasoning_tokens5,
+                                            cache_read_tokens: cache_read_tokens5,
+                                            cache_write_tokens: cache_write_tokens5,
                                         } = e;
                                         *ptr
                                             .add(32 + 2 * ::core::mem::size_of::<*const u8>())
-                                            .cast::<i64>() = super::super::_rt::as_i64(input_tokens10);
+                                            .cast::<i64>() = super::super::_rt::as_i64(input_tokens5);
                                         *ptr
                                             .add(40 + 2 * ::core::mem::size_of::<*const u8>())
-                                            .cast::<i64>() = super::super::_rt::as_i64(output_tokens10);
-                                        match reasoning_tokens10 {
+                                            .cast::<i64>() = super::super::_rt::as_i64(output_tokens5);
+                                        match reasoning_tokens5 {
                                             Some(e) => {
                                                 *ptr
                                                     .add(48 + 2 * ::core::mem::size_of::<*const u8>())
@@ -54623,7 +54384,7 @@ pub mod wit_future {
                                                     .cast::<u8>() = (0i32) as u8;
                                             }
                                         };
-                                        match cache_read_tokens10 {
+                                        match cache_read_tokens5 {
                                             Some(e) => {
                                                 *ptr
                                                     .add(64 + 2 * ::core::mem::size_of::<*const u8>())
@@ -54638,7 +54399,7 @@ pub mod wit_future {
                                                     .cast::<u8>() = (0i32) as u8;
                                             }
                                         };
-                                        match cache_write_tokens10 {
+                                        match cache_write_tokens5 {
                                             Some(e) => {
                                                 *ptr
                                                     .add(80 + 2 * ::core::mem::size_of::<*const u8>())
@@ -54665,10 +54426,75 @@ pub mod wit_future {
                     }
                     Err(e) => {
                         *ptr.add(0).cast::<u8>() = (1i32) as u8;
-                        use super::super::omnia::types::types::Error as V17;
+                        use super::super::omnia::types::types::Error as V12;
                         match e {
-                            V17::NotFound(e) => {
+                            V12::NotFound(e) => {
                                 *ptr.add(8).cast::<u8>() = (0i32) as u8;
+                                let vec6 = (e.into_bytes()).into_boxed_slice();
+                                let ptr6 = vec6.as_ptr().cast::<u8>();
+                                let len6 = vec6.len();
+                                ::core::mem::forget(vec6);
+                                *ptr
+                                    .add(8 + 2 * ::core::mem::size_of::<*const u8>())
+                                    .cast::<usize>() = len6;
+                                *ptr
+                                    .add(8 + 1 * ::core::mem::size_of::<*const u8>())
+                                    .cast::<*mut u8>() = ptr6.cast_mut();
+                            }
+                            V12::Denied(e) => {
+                                *ptr.add(8).cast::<u8>() = (1i32) as u8;
+                                let vec7 = (e.into_bytes()).into_boxed_slice();
+                                let ptr7 = vec7.as_ptr().cast::<u8>();
+                                let len7 = vec7.len();
+                                ::core::mem::forget(vec7);
+                                *ptr
+                                    .add(8 + 2 * ::core::mem::size_of::<*const u8>())
+                                    .cast::<usize>() = len7;
+                                *ptr
+                                    .add(8 + 1 * ::core::mem::size_of::<*const u8>())
+                                    .cast::<*mut u8>() = ptr7.cast_mut();
+                            }
+                            V12::Invalid(e) => {
+                                *ptr.add(8).cast::<u8>() = (2i32) as u8;
+                                let vec8 = (e.into_bytes()).into_boxed_slice();
+                                let ptr8 = vec8.as_ptr().cast::<u8>();
+                                let len8 = vec8.len();
+                                ::core::mem::forget(vec8);
+                                *ptr
+                                    .add(8 + 2 * ::core::mem::size_of::<*const u8>())
+                                    .cast::<usize>() = len8;
+                                *ptr
+                                    .add(8 + 1 * ::core::mem::size_of::<*const u8>())
+                                    .cast::<*mut u8>() = ptr8.cast_mut();
+                            }
+                            V12::Unsupported(e) => {
+                                *ptr.add(8).cast::<u8>() = (3i32) as u8;
+                                let vec9 = (e.into_bytes()).into_boxed_slice();
+                                let ptr9 = vec9.as_ptr().cast::<u8>();
+                                let len9 = vec9.len();
+                                ::core::mem::forget(vec9);
+                                *ptr
+                                    .add(8 + 2 * ::core::mem::size_of::<*const u8>())
+                                    .cast::<usize>() = len9;
+                                *ptr
+                                    .add(8 + 1 * ::core::mem::size_of::<*const u8>())
+                                    .cast::<*mut u8>() = ptr9.cast_mut();
+                            }
+                            V12::Unavailable(e) => {
+                                *ptr.add(8).cast::<u8>() = (4i32) as u8;
+                                let vec10 = (e.into_bytes()).into_boxed_slice();
+                                let ptr10 = vec10.as_ptr().cast::<u8>();
+                                let len10 = vec10.len();
+                                ::core::mem::forget(vec10);
+                                *ptr
+                                    .add(8 + 2 * ::core::mem::size_of::<*const u8>())
+                                    .cast::<usize>() = len10;
+                                *ptr
+                                    .add(8 + 1 * ::core::mem::size_of::<*const u8>())
+                                    .cast::<*mut u8>() = ptr10.cast_mut();
+                            }
+                            V12::Other(e) => {
+                                *ptr.add(8).cast::<u8>() = (5i32) as u8;
                                 let vec11 = (e.into_bytes()).into_boxed_slice();
                                 let ptr11 = vec11.as_ptr().cast::<u8>();
                                 let len11 = vec11.len();
@@ -54679,71 +54505,6 @@ pub mod wit_future {
                                 *ptr
                                     .add(8 + 1 * ::core::mem::size_of::<*const u8>())
                                     .cast::<*mut u8>() = ptr11.cast_mut();
-                            }
-                            V17::Denied(e) => {
-                                *ptr.add(8).cast::<u8>() = (1i32) as u8;
-                                let vec12 = (e.into_bytes()).into_boxed_slice();
-                                let ptr12 = vec12.as_ptr().cast::<u8>();
-                                let len12 = vec12.len();
-                                ::core::mem::forget(vec12);
-                                *ptr
-                                    .add(8 + 2 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<usize>() = len12;
-                                *ptr
-                                    .add(8 + 1 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<*mut u8>() = ptr12.cast_mut();
-                            }
-                            V17::Invalid(e) => {
-                                *ptr.add(8).cast::<u8>() = (2i32) as u8;
-                                let vec13 = (e.into_bytes()).into_boxed_slice();
-                                let ptr13 = vec13.as_ptr().cast::<u8>();
-                                let len13 = vec13.len();
-                                ::core::mem::forget(vec13);
-                                *ptr
-                                    .add(8 + 2 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<usize>() = len13;
-                                *ptr
-                                    .add(8 + 1 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<*mut u8>() = ptr13.cast_mut();
-                            }
-                            V17::Unsupported(e) => {
-                                *ptr.add(8).cast::<u8>() = (3i32) as u8;
-                                let vec14 = (e.into_bytes()).into_boxed_slice();
-                                let ptr14 = vec14.as_ptr().cast::<u8>();
-                                let len14 = vec14.len();
-                                ::core::mem::forget(vec14);
-                                *ptr
-                                    .add(8 + 2 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<usize>() = len14;
-                                *ptr
-                                    .add(8 + 1 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<*mut u8>() = ptr14.cast_mut();
-                            }
-                            V17::Unavailable(e) => {
-                                *ptr.add(8).cast::<u8>() = (4i32) as u8;
-                                let vec15 = (e.into_bytes()).into_boxed_slice();
-                                let ptr15 = vec15.as_ptr().cast::<u8>();
-                                let len15 = vec15.len();
-                                ::core::mem::forget(vec15);
-                                *ptr
-                                    .add(8 + 2 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<usize>() = len15;
-                                *ptr
-                                    .add(8 + 1 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<*mut u8>() = ptr15.cast_mut();
-                            }
-                            V17::Other(e) => {
-                                *ptr.add(8).cast::<u8>() = (5i32) as u8;
-                                let vec16 = (e.into_bytes()).into_boxed_slice();
-                                let ptr16 = vec16.as_ptr().cast::<u8>();
-                                let len16 = vec16.len();
-                                ::core::mem::forget(vec16);
-                                *ptr
-                                    .add(8 + 2 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<usize>() = len16;
-                                *ptr
-                                    .add(8 + 1 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<*mut u8>() = ptr16.cast_mut();
                             }
                         }
                     }
@@ -54763,70 +54524,67 @@ pub mod wit_future {
                                     .add(16 + 1 * ::core::mem::size_of::<*const u8>())
                                     .cast::<usize>();
                                 super::super::_rt::cabi_dealloc(l2, l3, 1);
-                                let l4 = *ptr
-                                    .add(88 + 2 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<*mut u8>();
-                                let l5 = *ptr
-                                    .add(88 + 3 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<usize>();
-                                let base13 = l4;
-                                let len13 = l5;
-                                for i in 0..len13 {
-                                    let base = base13
-                                        .add(i * (8 + 7 * ::core::mem::size_of::<*const u8>()));
-                                    {
-                                        let l6 = *base.add(0).cast::<*mut u8>();
-                                        let l7 = *base
-                                            .add(::core::mem::size_of::<*const u8>())
-                                            .cast::<usize>();
-                                        super::super::_rt::cabi_dealloc(l6, l7, 1);
-                                        let l8 = i32::from(
-                                            *base
-                                                .add(2 * ::core::mem::size_of::<*const u8>())
-                                                .cast::<u8>(),
-                                        );
-                                        match l8 {
-                                            0 => {}
-                                            _ => {
-                                                let l9 = *base
-                                                    .add(3 * ::core::mem::size_of::<*const u8>())
-                                                    .cast::<*mut u8>();
-                                                let l10 = *base
-                                                    .add(4 * ::core::mem::size_of::<*const u8>())
-                                                    .cast::<usize>();
-                                                super::super::_rt::cabi_dealloc(l9, l10, 1);
-                                            }
-                                        }
-                                        let l11 = *base
-                                            .add(8 + 5 * ::core::mem::size_of::<*const u8>())
-                                            .cast::<*mut u8>();
-                                        let l12 = *base
-                                            .add(8 + 6 * ::core::mem::size_of::<*const u8>())
-                                            .cast::<usize>();
-                                        super::super::_rt::cabi_dealloc(l11, l12, 1);
-                                    }
-                                }
-                                super::super::_rt::cabi_dealloc(
-                                    base13,
-                                    len13 * (8 + 7 * ::core::mem::size_of::<*const u8>()),
-                                    ::core::mem::size_of::<*const u8>(),
-                                );
                             }
                             _ => {
-                                let l14 = *ptr
+                                let l4 = *ptr
                                     .add(16 + 1 * ::core::mem::size_of::<*const u8>())
                                     .cast::<*mut u8>();
-                                let l15 = *ptr
+                                let l5 = *ptr
                                     .add(16 + 2 * ::core::mem::size_of::<*const u8>())
                                     .cast::<usize>();
-                                super::super::_rt::cabi_dealloc(l14, l15, 1);
+                                super::super::_rt::cabi_dealloc(l4, l5, 1);
                             }
                         }
                     }
                     _ => {
-                        let l16 = i32::from(*ptr.add(8).cast::<u8>());
-                        match l16 {
+                        let l6 = i32::from(*ptr.add(8).cast::<u8>());
+                        match l6 {
                             0 => {
+                                let l7 = *ptr
+                                    .add(8 + 1 * ::core::mem::size_of::<*const u8>())
+                                    .cast::<*mut u8>();
+                                let l8 = *ptr
+                                    .add(8 + 2 * ::core::mem::size_of::<*const u8>())
+                                    .cast::<usize>();
+                                super::super::_rt::cabi_dealloc(l7, l8, 1);
+                            }
+                            1 => {
+                                let l9 = *ptr
+                                    .add(8 + 1 * ::core::mem::size_of::<*const u8>())
+                                    .cast::<*mut u8>();
+                                let l10 = *ptr
+                                    .add(8 + 2 * ::core::mem::size_of::<*const u8>())
+                                    .cast::<usize>();
+                                super::super::_rt::cabi_dealloc(l9, l10, 1);
+                            }
+                            2 => {
+                                let l11 = *ptr
+                                    .add(8 + 1 * ::core::mem::size_of::<*const u8>())
+                                    .cast::<*mut u8>();
+                                let l12 = *ptr
+                                    .add(8 + 2 * ::core::mem::size_of::<*const u8>())
+                                    .cast::<usize>();
+                                super::super::_rt::cabi_dealloc(l11, l12, 1);
+                            }
+                            3 => {
+                                let l13 = *ptr
+                                    .add(8 + 1 * ::core::mem::size_of::<*const u8>())
+                                    .cast::<*mut u8>();
+                                let l14 = *ptr
+                                    .add(8 + 2 * ::core::mem::size_of::<*const u8>())
+                                    .cast::<usize>();
+                                super::super::_rt::cabi_dealloc(l13, l14, 1);
+                            }
+                            4 => {
+                                let l15 = *ptr
+                                    .add(8 + 1 * ::core::mem::size_of::<*const u8>())
+                                    .cast::<*mut u8>();
+                                let l16 = *ptr
+                                    .add(8 + 2 * ::core::mem::size_of::<*const u8>())
+                                    .cast::<usize>();
+                                super::super::_rt::cabi_dealloc(l15, l16, 1);
+                            }
+                            _ => {
                                 let l17 = *ptr
                                     .add(8 + 1 * ::core::mem::size_of::<*const u8>())
                                     .cast::<*mut u8>();
@@ -54834,51 +54592,6 @@ pub mod wit_future {
                                     .add(8 + 2 * ::core::mem::size_of::<*const u8>())
                                     .cast::<usize>();
                                 super::super::_rt::cabi_dealloc(l17, l18, 1);
-                            }
-                            1 => {
-                                let l19 = *ptr
-                                    .add(8 + 1 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<*mut u8>();
-                                let l20 = *ptr
-                                    .add(8 + 2 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<usize>();
-                                super::super::_rt::cabi_dealloc(l19, l20, 1);
-                            }
-                            2 => {
-                                let l21 = *ptr
-                                    .add(8 + 1 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<*mut u8>();
-                                let l22 = *ptr
-                                    .add(8 + 2 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<usize>();
-                                super::super::_rt::cabi_dealloc(l21, l22, 1);
-                            }
-                            3 => {
-                                let l23 = *ptr
-                                    .add(8 + 1 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<*mut u8>();
-                                let l24 = *ptr
-                                    .add(8 + 2 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<usize>();
-                                super::super::_rt::cabi_dealloc(l23, l24, 1);
-                            }
-                            4 => {
-                                let l25 = *ptr
-                                    .add(8 + 1 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<*mut u8>();
-                                let l26 = *ptr
-                                    .add(8 + 2 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<usize>();
-                                super::super::_rt::cabi_dealloc(l25, l26, 1);
-                            }
-                            _ => {
-                                let l27 = *ptr
-                                    .add(8 + 1 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<*mut u8>();
-                                let l28 = *ptr
-                                    .add(8 + 2 * ::core::mem::size_of::<*const u8>())
-                                    .cast::<usize>();
-                                super::super::_rt::cabi_dealloc(l27, l28, 1);
                             }
                         }
                     }
@@ -54909,7 +54622,7 @@ pub mod wit_future {
             dealloc_lists,
             layout: unsafe {
                 ::core::alloc::Layout::from_size_align_unchecked(
-                    88 + 4 * ::core::mem::size_of::<*const u8>(),
+                    96 + 2 * ::core::mem::size_of::<*const u8>(),
                     8,
                 )
             },
@@ -55032,7 +54745,7 @@ pub mod wit_stream {
     pub mod vtable1 {
         mod imports {
             wasip3::wit_bindgen::rt::extern_wasm! {
-                #[link(wasm_import_module = "omnia:model/completion@0.2.0")] unsafe
+                #[link(wasm_import_module = "omnia:model/completion@0.1.0")] unsafe
                 extern "C" { #[link_name = "[stream-new-0][method]model.complete"] pub
                 (super) fn new() -> u64; #[link_name =
                 "[stream-cancel-write-0][method]model.complete"] pub (super) fn
@@ -55401,7 +55114,7 @@ pub mod wit_stream {
     pub mod vtable2 {
         mod imports {
             wasip3::wit_bindgen::rt::extern_wasm! {
-                #[link(wasm_import_module = "omnia:model/completion@0.2.0")] unsafe
+                #[link(wasm_import_module = "omnia:model/completion@0.1.0")] unsafe
                 extern "C" { #[link_name = "[stream-new-1][method]model.complete"] pub
                 (super) fn new() -> u64; #[link_name =
                 "[stream-cancel-write-1][method]model.complete"] pub (super) fn
@@ -56155,8 +55868,8 @@ pub mod wit_stream {
 )]
 #[doc(hidden)]
 #[allow(clippy::octal_escapes)]
-pub static __WIT_BINDGEN_COMPONENT_TYPE: [u8; 20991] = *b"\
-\0asm\x0d\0\x01\0\0\x19\x16wit-component-encoding\x04\0\x07\x80\xa3\x01\x01A\x02\
+pub static __WIT_BINDGEN_COMPONENT_TYPE: [u8; 20909] = *b"\
+\0asm\x0d\0\x01\0\0\x19\x16wit-component-encoding\x04\0\x07\xae\xa2\x01\x01A\x02\
 \x01A\xb6\x01\x01B\x06\x01q\x06\x09not-found\x01s\0\x06denied\x01s\0\x07invalid\x01\
 s\0\x0bunsupported\x01s\0\x0bunavailable\x01s\0\x05other\x01s\0\x04\0\x05error\x03\
 \0\0\x01w\x04\0\x09timestamp\x03\0\x02\x01s\x04\0\x04json\x03\0\x04\x03\0\x17omn\
@@ -56416,7 +56129,7 @@ escriptor.rename-at\x01;\x01C\x03\x04self\x1d\x08old-paths\x08new-paths\0\x1f\x0
 bject\x01=\x01j\x01\x1b\x01\x17\x01C\x01\x04self\x1d\0>\x04\0\x20[method]descrip\
 tor.metadata-hash\x01?\x01C\x03\x04self\x1d\x0apath-flags\x0a\x04paths\0>\x04\0#\
 [method]descriptor.metadata-hash-at\x01@\x03\0\x1bwasi:filesystem/types@0.3.2\x05\
-C\x02\x03\0\x1b\x0adescriptor\x01BB\x02\x03\x02\x01\x01\x04\0\x05error\x03\0\0\x02\
+C\x02\x03\0\x1b\x0adescriptor\x01B>\x02\x03\x02\x01\x01\x04\0\x05error\x03\0\0\x02\
 \x03\x02\x01D\x04\0\x0adescriptor\x03\0\x02\x01s\x04\0\x04json\x03\0\x04\x01m\x03\
 \x06system\x04user\x09assistant\x04\0\x04role\x03\0\x06\x01r\x02\x04role\x07\x07\
 contents\x04\0\x07message\x03\0\x08\x01q\x04\x03low\0\0\x06medium\0\0\x04high\0\0\
@@ -56435,215 +56148,213 @@ ck\x01*\0\x04\0\x04call\x03\0+\x01j\x01s\x01s\x01r\x02\x02ids\x06output-\x04\0\x
 tool-result\x03\0.\x01j\0\x01s\x01r\x02\x02ids\x07outcome0\x04\0\x07verdict\x03\0\
 1\x01q\x02\x04tool\x01/\0\x05check\x012\0\x04\0\x0bcall-result\x03\03\x01r\x05\x0c\
 input-tokensw\x0doutput-tokensw\x10reasoning-tokens\x0f\x11cache-read-tokens\x0f\
-\x12cache-write-tokens\x0f\x04\0\x05usage\x03\05\x01kz\x01r\x04\x07commands\x09d\
-irectory\x17\x0bexit-status7\x06outputs\x04\0\x07command\x03\08\x01k6\x01p9\x01r\
-\x03\x06answers\x05usage:\x08commands;\x04\0\x05reply\x03\0<\x01m\x05\x09respons\
-es\x06tokens\x0atool-calls\x09call-time\x0fcompletion-time\x04\0\x06budget\x03\0\
->\x01r\x03\x06budget?\x06details\x05usage:\x04\0\x09exhausted\x03\0@\x03\0\x17om\
-nia:model/types@0.2.0\x05E\x02\x03\0\x1c\x04call\x02\x03\0\x1c\x0bcall-result\x02\
-\x03\0\x1c\x05error\x02\x03\0\x1c\x09exhausted\x02\x03\0\x1c\x06format\x02\x03\0\
-\x1c\x0ageneration\x02\x03\0\x1c\x06grants\x02\x03\0\x1c\x07message\x02\x03\0\x1c\
-\x05reply\x02\x03\0\x1c\x04tool\x01B*\x02\x03\x02\x01F\x04\0\x04call\x03\0\0\x02\
-\x03\x02\x01G\x04\0\x0bcall-result\x03\0\x02\x02\x03\x02\x01H\x04\0\x05error\x03\
-\0\x04\x02\x03\x02\x01I\x04\0\x09exhausted\x03\0\x06\x02\x03\x02\x01J\x04\0\x06f\
-ormat\x03\0\x08\x02\x03\x02\x01K\x04\0\x0ageneration\x03\0\x0a\x02\x03\x02\x01L\x04\
-\0\x06grants\x03\0\x0c\x02\x03\x02\x01M\x04\0\x07message\x03\0\x0e\x02\x03\x02\x01\
-N\x04\0\x05reply\x03\0\x10\x02\x03\x02\x01O\x04\0\x04tool\x03\0\x12\x01ks\x01p\x0f\
-\x01k\x0b\x01p\x13\x01r\x08\x06system\x14\x08messages\x15\x0ageneration\x16\x06f\
-ormat\x09\x05tools\x17\x06grants\x0d\x05check\x7f\x07observe\x7f\x04\0\x07reques\
-t\x03\0\x18\x01f\x01\x01\x01j\x01\x11\x01\x07\x01j\x01\x1b\x01\x05\x01e\x01\x1c\x01\
-r\x02\x05calls\x1a\x05reply\x1d\x04\0\x07session\x03\0\x1e\x04\0\x05model\x03\x01\
-\x01h\x20\x01f\x01\x03\x01j\x01\x1f\x01\x05\x01C\x03\x04self!\x07request\x19\x07\
-results\"\0#\x04\0\x16[method]model.complete\x01$\x01i\x20\x01j\x01%\x01\x05\x01\
-C\x01\x04names\0&\x04\0\x04open\x01'\x03\0\x1comnia:model/completion@0.2.0\x05P\x01\
-B\x15\x02\x03\x02\x01\x01\x04\0\x05error\x03\0\0\x01s\x04\0\x08trace-id\x03\0\x02\
-\x01s\x04\0\x07span-id\x03\0\x04\x01}\x04\0\x0btrace-flags\x03\0\x06\x01p}\x01ps\
-\x01p\x7f\x01px\x01pu\x01q\x0b\x0cstring-value\x01s\0\x0abool-value\x01\x7f\0\x09\
-int-value\x01x\0\x0cdouble-value\x01u\0\x0bbytes-value\x01\x08\0\x0cstring-array\
-\x01\x09\0\x0abool-array\x01\x0a\0\x09int-array\x01\x0b\0\x0cdouble-array\x01\x0c\
-\0\x0ajson-value\x01s\0\x05empty\0\0\x04\0\x09any-value\x03\0\x0d\x01r\x02\x03ke\
-ys\x05value\x0e\x04\0\x09key-value\x03\0\x0f\x01ks\x01p\x10\x01r\x04\x04names\x07\
-version\x11\x0aattributes\x12\x18dropped-attributes-county\x04\0\x15instrumentat\
-ion-scope\x03\0\x13\x03\0\x16omnia:otel/types@0.1.0\x05Q\x02\x03\0\x1e\x09any-va\
-lue\x02\x03\0\x1e\x05error\x02\x03\0\x1e\x15instrumentation-scope\x02\x03\0\x1e\x09\
-key-value\x02\x03\0\x1e\x07span-id\x02\x03\0\x1e\x0btrace-flags\x02\x03\0\x1e\x08\
-trace-id\x01B\x20\x02\x03\x02\x01R\x04\0\x09any-value\x03\0\0\x02\x03\x02\x01S\x04\
-\0\x05error\x03\0\x02\x02\x03\x02\x01T\x04\0\x15instrumentation-scope\x03\0\x04\x02\
-\x03\x02\x01U\x04\0\x09key-value\x03\0\x06\x02\x03\x02\x01V\x04\0\x07span-id\x03\
-\0\x08\x02\x03\x02\x01W\x04\0\x0btrace-flags\x03\0\x0a\x02\x03\x02\x01X\x04\0\x08\
-trace-id\x03\0\x0c\x01kw\x01k}\x01ks\x01k\x01\x01p\x07\x01k\x0d\x01k\x09\x01k\x0b\
-\x01r\x0b\x0etime-unix-nano\x0e\x17observed-time-unix-nano\x0e\x0fseverity-numbe\
-r\x0f\x0dseverity-text\x10\x04body\x11\x0aattributes\x12\x18dropped-attributes-c\
-ounty\x08trace-id\x13\x07span-id\x14\x0btrace-flags\x15\x0aevent-name\x10\x04\0\x0a\
-log-record\x03\0\x16\x01k\x05\x01p\x17\x01r\x03\x05scope\x18\x0blog-records\x19\x0a\
-schema-url\x10\x04\0\x0ascope-logs\x03\0\x1a\x01p\x1b\x01j\0\x01\x03\x01C\x01\x0a\
-scope-logs\x1c\0\x1d\x04\0\x06export\x01\x1e\x03\0\x15omnia:otel/logs@0.1.0\x05Y\
-\x01B,\x02\x03\x02\x01S\x04\0\x05error\x03\0\0\x02\x03\x02\x01T\x04\0\x15instrum\
-entation-scope\x03\0\x02\x02\x03\x02\x01U\x04\0\x09key-value\x03\0\x04\x02\x03\x02\
-\x01V\x04\0\x07span-id\x03\0\x06\x02\x03\x02\x01W\x04\0\x0btrace-flags\x03\0\x08\
-\x02\x03\x02\x01X\x04\0\x08trace-id\x03\0\x0a\x01s\x04\0\x0btrace-state\x03\0\x0c\
-\x01k\x0d\x01r\x04\x08trace-id\x0b\x07span-id\x07\x0btrace-flags\x09\x0btrace-st\
-ate\x0e\x04\0\x0cspan-context\x03\0\x0f\x01m\x05\x08internal\x06server\x06client\
-\x08producer\x08consumer\x04\0\x09span-kind\x03\0\x11\x01ks\x01q\x03\x05unset\0\0\
-\x02ok\0\0\x05error\x01\x13\0\x04\0\x06status\x03\0\x14\x01p\x05\x01r\x04\x0etim\
-e-unix-nanow\x04names\x0aattributes\x16\x18dropped-attributes-county\x04\0\x05ev\
-ent\x03\0\x17\x01k\x7f\x01r\x04\x0cspan-context\x10\x09is-remote\x19\x0aattribut\
-es\x16\x18dropped-attributes-county\x04\0\x04link\x03\0\x1a\x01k\x07\x01p\x18\x01\
-p\x1b\x01r\x0e\x0cspan-context\x10\x0eparent-span-id\x1c\x10parent-is-remote\x19\
-\x04names\x04kind\x12\x14start-time-unix-nanow\x12end-time-unix-nanow\x0aattribu\
-tes\x16\x18dropped-attributes-county\x06events\x1d\x14dropped-events-county\x05l\
-inks\x1e\x13dropped-links-county\x06status\x15\x04\0\x04span\x03\0\x1f\x01k\x03\x01\
-p\x20\x01r\x03\x05scope!\x05spans\"\x0aschema-url\x13\x04\0\x0bscope-spans\x03\0\
-#\x01k\x10\x01@\0\0%\x04\0\x14current-span-context\x01&\x01p$\x01j\0\x01\x01\x01\
-C\x01\x0bscope-spans'\0(\x04\0\x06export\x01)\x03\0\x17omnia:otel/traces@0.1.0\x05\
-Z\x01B8\x02\x03\x02\x01S\x04\0\x05error\x03\0\0\x02\x03\x02\x01T\x04\0\x15instru\
-mentation-scope\x03\0\x02\x02\x03\x02\x01U\x04\0\x09key-value\x03\0\x04\x02\x03\x02\
-\x01V\x04\0\x07span-id\x03\0\x06\x02\x03\x02\x01X\x04\0\x08trace-id\x03\0\x08\x01\
-q\x02\x09as-double\x01u\0\x06as-int\x01x\0\x04\0\x06number\x03\0\x0a\x01m\x02\x05\
-delta\x0acumulative\x04\0\x17aggregation-temporality\x03\0\x0c\x01p\x05\x01k\x07\
-\x01k\x09\x01r\x05\x13filtered-attributes\x0e\x0etime-unix-nanow\x05value\x0b\x07\
-span-id\x0f\x08trace-id\x10\x04\0\x08exemplar\x03\0\x11\x01kw\x01p\x12\x01r\x05\x0a\
-attributes\x0e\x14start-time-unix-nano\x13\x0etime-unix-nanow\x05value\x0b\x09ex\
-emplars\x14\x04\0\x11number-data-point\x03\0\x15\x01p\x16\x01r\x01\x0bdata-point\
-s\x17\x04\0\x05gauge\x03\0\x18\x01r\x03\x0bdata-points\x17\x17aggregation-tempor\
-ality\x0d\x0cis-monotonic\x7f\x04\0\x03sum\x03\0\x1a\x01ku\x01pw\x01pu\x01r\x0a\x0a\
-attributes\x0e\x14start-time-unix-nano\x13\x0etime-unix-nanow\x05countw\x03sum\x1c\
-\x0dbucket-counts\x1d\x0fexplicit-bounds\x1e\x09exemplars\x14\x03min\x1c\x03max\x1c\
-\x04\0\x14histogram-data-point\x03\0\x1f\x01p\x20\x01r\x02\x0bdata-points!\x17ag\
-gregation-temporality\x0d\x04\0\x09histogram\x03\0\"\x01r\x02\x06offsetz\x0dbuck\
-et-counts\x1d\x04\0\x07buckets\x03\0$\x01r\x0d\x0aattributes\x0e\x14start-time-u\
-nix-nano\x13\x0etime-unix-nanow\x05countw\x03sum\x1c\x05scalez\x0azero-countw\x08\
-positive%\x08negative%\x09exemplars\x14\x03min\x1c\x03max\x1c\x0ezero-thresholdu\
-\x04\0\x20exponential-histogram-data-point\x03\0&\x01p'\x01r\x02\x0bdata-points(\
-\x17aggregation-temporality\x0d\x04\0\x15exponential-histogram\x03\0)\x01q\x04\x05\
-gauge\x01\x19\0\x03sum\x01\x1b\0\x09histogram\x01#\0\x15exponential-histogram\x01\
-*\0\x04\0\x0bmetric-data\x03\0+\x01ks\x01r\x04\x04names\x0bdescription-\x04unit-\
-\x04data,\x04\0\x06metric\x03\0.\x01k\x03\x01p/\x01r\x03\x05scope0\x07metrics1\x0a\
-schema-url-\x04\0\x0dscope-metrics\x03\02\x01p3\x01j\0\x01\x01\x01C\x01\x0dscope\
--metrics4\05\x04\0\x06export\x016\x03\0\x18omnia:otel/metrics@0.1.0\x05[\x01B\x0e\
-\x02\x03\x02\x01\x01\x04\0\x05error\x03\0\0\x01p}\x01q\x0b\x07boolean\x01\x7f\0\x05\
-int32\x01z\0\x05int64\x01x\0\x07float32\x01v\0\x07float64\x01u\0\x04text\x01s\0\x06\
-binary\x01\x02\0\x04date\x01s\0\x04time\x01s\0\x09timestamp\x01s\0\x0ctimestamp-\
-tz\x01s\0\x04\0\x05value\x03\0\x03\x01k\x04\x01p\x05\x04\0\x03row\x03\0\x06\x01p\
-s\x01f\x01\x07\x01j\0\x01\x01\x01e\x01\x0a\x01r\x03\x07columns\x08\x04rows\x09\x08\
-finished\x0b\x04\0\x0aresult-set\x03\0\x0c\x03\0\x15omnia:sql/types@0.1.0\x05\\\x02\
-\x03\0\"\x05error\x02\x03\0\"\x0aresult-set\x02\x03\0\"\x05value\x01B\x17\x02\x03\
-\x02\x01]\x04\0\x05error\x03\0\0\x02\x03\x02\x01^\x04\0\x0aresult-set\x03\0\x02\x02\
-\x03\x02\x01_\x04\0\x05value\x03\0\x04\x01k\x05\x01p\x06\x01r\x02\x03sqls\x06par\
-ams\x07\x04\0\x09statement\x03\0\x08\x04\0\x08database\x03\x01\x01h\x0a\x01j\x01\
-\x03\x01\x01\x01C\x03\x04self\x0b\x03sqls\x06params\x07\0\x0c\x04\0\x16[method]d\
-atabase.query\x01\x0d\x01j\x01w\x01\x01\x01C\x03\x04self\x0b\x03sqls\x06params\x07\
-\0\x0e\x04\0\x18[method]database.execute\x01\x0f\x01p\x09\x01pw\x01j\x01\x11\x01\
-\x01\x01C\x02\x04self\x0b\x0astatements\x10\0\x12\x04\0\x16[method]database.batc\
-h\x01\x13\x03\0\x18omnia:sql/database@0.1.0\x05`\x02\x03\0#\x08database\x01B\x1b\
-\x02\x03\x02\x01]\x04\0\x05error\x03\0\0\x02\x03\x02\x01^\x04\0\x0aresult-set\x03\
-\0\x02\x02\x03\x02\x01_\x04\0\x05value\x03\0\x04\x02\x03\x02\x01a\x04\0\x08datab\
-ase\x03\0\x06\x04\0\x0btransaction\x03\x01\x01h\x08\x01k\x05\x01p\x0a\x01j\x01\x03\
-\x01\x01\x01C\x03\x04self\x09\x03sqls\x06params\x0b\0\x0c\x04\0\x19[method]trans\
-action.query\x01\x0d\x01j\x01w\x01\x01\x01C\x03\x04self\x09\x03sqls\x06params\x0b\
-\0\x0e\x04\0\x1b[method]transaction.execute\x01\x0f\x01j\0\x01\x01\x01C\x01\x04s\
-elf\x09\0\x10\x04\0\x1a[method]transaction.commit\x01\x11\x04\0\x1c[method]trans\
-action.rollback\x01\x11\x01h\x07\x01i\x08\x01j\x01\x13\x01\x01\x01C\x01\x08datab\
-ase\x12\0\x14\x04\0\x05begin\x01\x15\x03\0\x1comnia:sql/transactions@0.1.0\x05b\x01\
-B\x08\x02\x03\x02\x01]\x04\0\x05error\x03\0\0\x02\x03\x02\x01a\x04\0\x08database\
-\x03\0\x02\x01i\x03\x01j\x01\x04\x01\x01\x01C\x01\x04names\0\x05\x04\0\x04open\x01\
-\x06\x03\0\x15omnia:sql/store@0.1.0\x05c\x01B\x02\x02\x03\x02\x01\x01\x04\0\x05e\
-rror\x03\0\0\x03\0\x17omnia:vault/types@0.1.0\x05d\x02\x03\0&\x05error\x01B\x19\x02\
-\x03\x02\x01e\x04\0\x05error\x03\0\0\x01ps\x01ks\x01r\x02\x07secrets\x02\x04next\
-\x03\x04\0\x05names\x03\0\x04\x04\0\x06locker\x03\x01\x01h\x06\x01p}\x01k\x08\x01\
-j\x01\x09\x01\x01\x01C\x02\x04self\x07\x04names\0\x0a\x04\0\x12[method]locker.ge\
-t\x01\x0b\x01j\x01\x7f\x01\x01\x01C\x02\x04self\x07\x04names\0\x0c\x04\0\x15[met\
-hod]locker.exists\x01\x0d\x01j\0\x01\x01\x01C\x03\x04self\x07\x04names\x05value\x08\
-\0\x0e\x04\0\x12[method]locker.set\x01\x0f\x01C\x02\x04self\x07\x04names\0\x0e\x04\
-\0\x15[method]locker.delete\x01\x10\x01ky\x01j\x01\x05\x01\x01\x01C\x04\x04self\x07\
-\x06prefixs\x05after\x03\x05limit\x11\0\x12\x04\0\x1b[method]locker.list-secrets\
-\x01\x13\x03\0\x18omnia:vault/locker@0.1.0\x05f\x02\x03\0'\x06locker\x01B\x08\x02\
-\x03\x02\x01e\x04\0\x05error\x03\0\0\x02\x03\x02\x01g\x04\0\x06locker\x03\0\x02\x01\
-i\x03\x01j\x01\x04\x01\x01\x01C\x01\x04names\0\x05\x04\0\x04open\x01\x06\x03\0\x17\
-omnia:vault/store@0.1.0\x05h\x01B\x10\x02\x03\x02\x01\x01\x04\0\x05error\x03\0\0\
-\x02\x03\x02\x01D\x04\0\x0adescriptor\x03\0\x02\x01h\x03\x01r\x02\x04root\x04\x07\
-subpaths\x04\0\x08location\x03\0\x05\x01s\x04\0\x09commit-id\x03\0\x07\x01q\x02\x06\
-absent\0\0\x07matches\x01\x08\0\x04\0\x0cprecondition\x03\0\x09\x01k\x08\x01r\x01\
-\x07current\x0b\x04\0\x08conflict\x03\0\x0c\x01r\x01\x06details\x04\0\x08occupie\
-d\x03\0\x0e\x03\0\x15omnia:vcs/types@0.1.0\x05i\x02\x03\0)\x09commit-id\x02\x03\0\
-)\x08conflict\x02\x03\0)\x05error\x02\x03\0)\x0cprecondition\x01B<\x02\x03\x02\x01\
-j\x04\0\x09commit-id\x03\0\0\x02\x03\x02\x01k\x04\0\x08conflict\x03\0\x02\x02\x03\
-\x02\x01l\x04\0\x05error\x03\0\x04\x02\x03\x02\x01m\x04\0\x0cprecondition\x03\0\x06\
-\x01m\x03\x05added\x08modified\x07deleted\x04\0\x0bchange-kind\x03\0\x08\x01r\x02\
-\x04paths\x04kind\x09\x04\0\x06change\x03\0\x0a\x01p\x0b\x01ks\x01r\x02\x07chang\
-es\x0c\x04next\x0d\x04\0\x0bstatus-page\x03\0\x0e\x01r\x02\x02id\x01\x07messages\
-\x04\0\x09log-entry\x03\0\x10\x01p\x11\x01r\x02\x07entries\x12\x04next\x0d\x04\0\
-\x08log-page\x03\0\x13\x01m\x03\x05union\x04ours\x06theirs\x04\0\x08strategy\x03\
-\0\x15\x01r\x02\x07patterns\x08strategy\x16\x04\0\x04rule\x03\0\x17\x01ps\x01q\x02\
-\x09conflicts\x01\x19\0\x07pending\x01\x19\0\x04\0\x08unmerged\x03\0\x1a\x04\0\x09\
-workspace\x03\x01\x01h\x1c\x01k\x01\x01j\x01\x1e\x01\x05\x01C\x02\x04self\x1d\x08\
-revisions\0\x1f\x04\0\x19[method]workspace.resolve\x01\x20\x01j\x01\x7f\x01\x05\x01\
-C\x03\x04self\x1d\x08ancestors\x0adescendants\0!\x04\0\x1d[method]workspace.is-a\
-ncestor\x01\"\x01ky\x01j\x01\x14\x01\x05\x01C\x05\x04self\x1d\x08revisions\x04ba\
-se\x0d\x05after\x0d\x05limit#\0$\x04\0\x15[method]workspace.log\x01%\x01C\x01\x04\
-self\x1d\0\x1f\x04\0\x16[method]workspace.head\x01&\x01j\x01\x0f\x01\x05\x01C\x03\
-\x04self\x1d\x05after\x0d\x05limit#\0'\x04\0\x18[method]workspace.status\x01(\x01\
-C\x02\x04self\x1d\x07messages\0\x1f\x04\0\x18[method]workspace.commit\x01)\x01p\x18\
-\x01j\x01\x01\x01\x1b\x01j\x01+\x01\x05\x01C\x04\x04self\x1d\x08revisions\x07mes\
-sages\x06policy*\0,\x04\0\x17[method]workspace.merge\x01-\x01C\x02\x04self\x1d\x04\
-names\0\x1f\x04\0\x1a[method]workspace.bookmark\x01.\x01k\x07\x01j\0\x01\x03\x01\
-j\x010\x01\x05\x01C\x04\x04self\x1d\x04names\x08revisions\x04when/\01\x04\0\x1e[\
-method]workspace.set-bookmark\x012\x03\0\x19omnia:vcs/workspace@0.1.0\x05n\x02\x03\
-\0)\x08location\x02\x03\0)\x08occupied\x02\x03\0*\x09workspace\x01B\x11\x02\x03\x02\
-\x01l\x04\0\x05error\x03\0\0\x02\x03\x02\x01o\x04\0\x08location\x03\0\x02\x02\x03\
-\x02\x01p\x04\0\x08occupied\x03\0\x04\x02\x03\x02\x01q\x04\0\x09workspace\x03\0\x06\
-\x01h\x07\x01i\x07\x01j\x01\x09\x01\x05\x01j\x01\x0a\x01\x01\x01C\x03\x09workspa\
-ce\x08\x02at\x03\x08revisions\0\x0b\x04\0\x03add\x01\x0c\x01j\0\x01\x01\x01C\x01\
-\x09workspace\x08\0\x0d\x04\0\x06remove\x01\x0e\x03\0\x1aomnia:vcs/workspaces@0.\
-1.0\x05r\x01B\x1e\x02\x03\x02\x01j\x04\0\x09commit-id\x03\0\0\x02\x03\x02\x01l\x04\
-\0\x05error\x03\0\x02\x02\x03\x02\x01o\x04\0\x08location\x03\0\x04\x02\x03\x02\x01\
-p\x04\0\x08occupied\x03\0\x06\x02\x03\x02\x01q\x04\0\x09workspace\x03\0\x08\x01k\
-\x01\x01r\x01\x07current\x0a\x04\0\x08diverged\x03\0\x0b\x01ky\x01i\x09\x01j\x01\
-\x0e\x01\x07\x01j\x01\x0f\x01\x03\x01C\x03\x03urls\x02at\x05\x05depth\x0d\0\x10\x04\
-\0\x05clone\x01\x11\x01h\x09\x01j\0\x01\x03\x01C\x02\x09workspace\x12\x06remotes\
-\0\x13\x04\0\x05fetch\x01\x14\x01j\x01\x0a\x01\x03\x01C\x03\x09workspace\x12\x06\
-remotes\x04names\0\x15\x04\0\x08bookmark\x01\x16\x01j\0\x01\x0c\x01j\x01\x17\x01\
-\x03\x01C\x03\x09workspace\x12\x06remotes\x04names\0\x18\x04\0\x04push\x01\x19\x03\
-\0\x17omnia:vcs/remotes@0.1.0\x05s\x01B\x10\x02\x03\x02\x01l\x04\0\x05error\x03\0\
-\0\x02\x03\x02\x01o\x04\0\x08location\x03\0\x02\x02\x03\x02\x01p\x04\0\x08occupi\
-ed\x03\0\x04\x02\x03\x02\x01q\x04\0\x09workspace\x03\0\x06\x01i\x07\x01j\x01\x08\
-\x01\x01\x01C\x01\x02at\x03\0\x09\x04\0\x04open\x01\x0a\x01j\x01\x08\x01\x05\x01\
-j\x01\x0b\x01\x01\x01C\x01\x02at\x03\0\x0c\x04\0\x04init\x01\x0d\x03\0\x15omnia:\
-vcs/store@0.1.0\x05t\x01B\x19\x02\x03\x02\x01\x01\x04\0\x05error\x03\0\0\x02\x03\
-\x02\x01\x02\x04\0\x09timestamp\x03\0\x02\x01s\x04\0\x0dconnection-id\x03\0\x04\x01\
-s\x04\0\x05route\x03\0\x06\x01o\x02ss\x01p\x08\x04\0\x08metadata\x03\0\x09\x01p}\
-\x01q\x02\x04text\x01s\0\x06binary\x01\x0b\0\x04\0\x07message\x03\0\x0c\x01r\x02\
-\x04code{\x06reasons\x04\0\x0bclose-frame\x03\0\x0e\x04\0\x06client\x03\x01\x01k\
-\x07\x01k\x03\x01r\x05\x0aconnection\x05\x05route\x11\x07message\x0d\x08metadata\
-\x0a\x08deadline\x12\x04\0\x05event\x03\0\x13\x01i\x10\x01j\x01\x15\x01\x01\x01C\
-\x01\x04names\0\x16\x04\0\x16[static]client.connect\x01\x17\x03\0\x1bomnia:webso\
-cket/types@0.1.0\x05u\x02\x03\0.\x06client\x02\x03\0.\x0dconnection-id\x02\x03\0\
-.\x05error\x02\x03\0.\x07message\x01B\x0d\x02\x03\x02\x01v\x04\0\x06client\x03\0\
-\0\x02\x03\x02\x01w\x04\0\x0dconnection-id\x03\0\x02\x02\x03\x02\x01x\x04\0\x05e\
-rror\x03\0\x04\x02\x03\x02\x01y\x04\0\x07message\x03\0\x06\x01h\x01\x01p\x03\x01\
-j\0\x01\x05\x01C\x03\x06client\x08\x07message\x07\x06except\x09\0\x0a\x04\0\x04s\
-end\x01\x0b\x03\0\x1fomnia:websocket/broadcast@0.1.0\x05z\x02\x03\0.\x0bclose-fr\
-ame\x01B\x15\x02\x03\x02\x01v\x04\0\x06client\x03\0\0\x02\x03\x02\x01{\x04\0\x0b\
-close-frame\x03\0\x02\x02\x03\x02\x01w\x04\0\x0dconnection-id\x03\0\x04\x02\x03\x02\
-\x01x\x04\0\x05error\x03\0\x06\x02\x03\x02\x01y\x04\0\x07message\x03\0\x08\x01h\x01\
-\x01p\x05\x01j\0\x01\x07\x01C\x03\x06client\x0a\x0bconnections\x0b\x07message\x09\
-\0\x0c\x04\0\x04send\x01\x0d\x01k\x03\x01C\x03\x06client\x0a\x0aconnection\x05\x05\
-frame\x0e\0\x0c\x04\0\x05close\x01\x0f\x01j\x01\x7f\x01\x07\x01C\x02\x06client\x0a\
-\x0aconnection\x05\0\x10\x04\0\x06exists\x01\x11\x03\0!omnia:websocket/connectio\
-ns@0.1.0\x05|\x01B\x12\x02\x03\x02\x01\x01\x04\0\x05error\x03\0\0\x01s\x04\0\x06\
-digest\x03\0\x02\x01ks\x01k\x03\x01r\x03\x09references\x08registry\x04\x03pin\x05\
-\x04\0\x07release\x03\0\x06\x01r\x02\x04paths\x03pin\x05\x04\0\x04file\x03\0\x08\
-\x01q\x03\x08declared\x01s\0\x04path\x01\x09\0\x07release\x01\x07\0\x04\0\x06sou\
-rce\x03\0\x0a\x01ps\x01r\x03\x04names\x06digest\x03\x07exports\x0c\x04\0\x06plug\
-in\x03\0\x0d\x01k\x0e\x01r\x02\x05found\x03\x07current\x0f\x04\0\x08conflict\x03\
-\0\x10\x03\0\x19omnia:plugins/types@0.1.0\x05}\x02\x03\01\x08conflict\x02\x03\01\
-\x05error\x02\x03\01\x06plugin\x02\x03\01\x06source\x01B\x0c\x02\x03\x02\x01~\x04\
-\0\x08conflict\x03\0\0\x02\x03\x02\x01\x7f\x04\0\x05error\x03\0\x02\x02\x03\x02\x01\
-\x80\x01\x04\0\x06plugin\x03\0\x04\x02\x03\x02\x01\x81\x01\x04\0\x06source\x03\0\
-\x06\x01j\x01\x05\x01\x01\x01j\x01\x08\x01\x03\x01C\x01\x06source\x07\0\x09\x04\0\
-\x04load\x01\x0a\x03\0\x1aomnia:plugins/loader@0.1.0\x05\x82\x01\x04\0\x18omnia:\
-sdk/imports@0.40.0\x04\0\x0b\x0d\x01\0\x07imports\x03\0\0\0G\x09producers\x01\x0c\
-processed-by\x02\x0dwit-component\x070.264.0\x10wit-bindgen-rust\x060.64.0";
+\x12cache-write-tokens\x0f\x04\0\x05usage\x03\05\x01k6\x01r\x02\x06answers\x05us\
+age7\x04\0\x05reply\x03\08\x01m\x05\x09responses\x06tokens\x0atool-calls\x09call\
+-time\x0fcompletion-time\x04\0\x06budget\x03\0:\x01r\x03\x06budget;\x06details\x05\
+usage7\x04\0\x09exhausted\x03\0<\x03\0\x17omnia:model/types@0.1.0\x05E\x02\x03\0\
+\x1c\x04call\x02\x03\0\x1c\x0bcall-result\x02\x03\0\x1c\x05error\x02\x03\0\x1c\x09\
+exhausted\x02\x03\0\x1c\x06format\x02\x03\0\x1c\x0ageneration\x02\x03\0\x1c\x06g\
+rants\x02\x03\0\x1c\x07message\x02\x03\0\x1c\x05reply\x02\x03\0\x1c\x04tool\x01B\
+*\x02\x03\x02\x01F\x04\0\x04call\x03\0\0\x02\x03\x02\x01G\x04\0\x0bcall-result\x03\
+\0\x02\x02\x03\x02\x01H\x04\0\x05error\x03\0\x04\x02\x03\x02\x01I\x04\0\x09exhau\
+sted\x03\0\x06\x02\x03\x02\x01J\x04\0\x06format\x03\0\x08\x02\x03\x02\x01K\x04\0\
+\x0ageneration\x03\0\x0a\x02\x03\x02\x01L\x04\0\x06grants\x03\0\x0c\x02\x03\x02\x01\
+M\x04\0\x07message\x03\0\x0e\x02\x03\x02\x01N\x04\0\x05reply\x03\0\x10\x02\x03\x02\
+\x01O\x04\0\x04tool\x03\0\x12\x01ks\x01p\x0f\x01k\x0b\x01p\x13\x01r\x07\x06syste\
+m\x14\x08messages\x15\x0ageneration\x16\x06format\x09\x05tools\x17\x06grants\x0d\
+\x05check\x7f\x04\0\x07request\x03\0\x18\x01f\x01\x01\x01j\x01\x11\x01\x07\x01j\x01\
+\x1b\x01\x05\x01e\x01\x1c\x01r\x02\x05calls\x1a\x05reply\x1d\x04\0\x07session\x03\
+\0\x1e\x04\0\x05model\x03\x01\x01h\x20\x01f\x01\x03\x01j\x01\x1f\x01\x05\x01C\x03\
+\x04self!\x07request\x19\x07results\"\0#\x04\0\x16[method]model.complete\x01$\x01\
+i\x20\x01j\x01%\x01\x05\x01C\x01\x04names\0&\x04\0\x04open\x01'\x03\0\x1comnia:m\
+odel/completion@0.1.0\x05P\x01B\x15\x02\x03\x02\x01\x01\x04\0\x05error\x03\0\0\x01\
+s\x04\0\x08trace-id\x03\0\x02\x01s\x04\0\x07span-id\x03\0\x04\x01}\x04\0\x0btrac\
+e-flags\x03\0\x06\x01p}\x01ps\x01p\x7f\x01px\x01pu\x01q\x0b\x0cstring-value\x01s\
+\0\x0abool-value\x01\x7f\0\x09int-value\x01x\0\x0cdouble-value\x01u\0\x0bbytes-v\
+alue\x01\x08\0\x0cstring-array\x01\x09\0\x0abool-array\x01\x0a\0\x09int-array\x01\
+\x0b\0\x0cdouble-array\x01\x0c\0\x0ajson-value\x01s\0\x05empty\0\0\x04\0\x09any-\
+value\x03\0\x0d\x01r\x02\x03keys\x05value\x0e\x04\0\x09key-value\x03\0\x0f\x01ks\
+\x01p\x10\x01r\x04\x04names\x07version\x11\x0aattributes\x12\x18dropped-attribut\
+es-county\x04\0\x15instrumentation-scope\x03\0\x13\x03\0\x16omnia:otel/types@0.1\
+.0\x05Q\x02\x03\0\x1e\x09any-value\x02\x03\0\x1e\x05error\x02\x03\0\x1e\x15instr\
+umentation-scope\x02\x03\0\x1e\x09key-value\x02\x03\0\x1e\x07span-id\x02\x03\0\x1e\
+\x0btrace-flags\x02\x03\0\x1e\x08trace-id\x01B\x20\x02\x03\x02\x01R\x04\0\x09any\
+-value\x03\0\0\x02\x03\x02\x01S\x04\0\x05error\x03\0\x02\x02\x03\x02\x01T\x04\0\x15\
+instrumentation-scope\x03\0\x04\x02\x03\x02\x01U\x04\0\x09key-value\x03\0\x06\x02\
+\x03\x02\x01V\x04\0\x07span-id\x03\0\x08\x02\x03\x02\x01W\x04\0\x0btrace-flags\x03\
+\0\x0a\x02\x03\x02\x01X\x04\0\x08trace-id\x03\0\x0c\x01kw\x01k}\x01ks\x01k\x01\x01\
+p\x07\x01k\x0d\x01k\x09\x01k\x0b\x01r\x0b\x0etime-unix-nano\x0e\x17observed-time\
+-unix-nano\x0e\x0fseverity-number\x0f\x0dseverity-text\x10\x04body\x11\x0aattrib\
+utes\x12\x18dropped-attributes-county\x08trace-id\x13\x07span-id\x14\x0btrace-fl\
+ags\x15\x0aevent-name\x10\x04\0\x0alog-record\x03\0\x16\x01k\x05\x01p\x17\x01r\x03\
+\x05scope\x18\x0blog-records\x19\x0aschema-url\x10\x04\0\x0ascope-logs\x03\0\x1a\
+\x01p\x1b\x01j\0\x01\x03\x01C\x01\x0ascope-logs\x1c\0\x1d\x04\0\x06export\x01\x1e\
+\x03\0\x15omnia:otel/logs@0.1.0\x05Y\x01B,\x02\x03\x02\x01S\x04\0\x05error\x03\0\
+\0\x02\x03\x02\x01T\x04\0\x15instrumentation-scope\x03\0\x02\x02\x03\x02\x01U\x04\
+\0\x09key-value\x03\0\x04\x02\x03\x02\x01V\x04\0\x07span-id\x03\0\x06\x02\x03\x02\
+\x01W\x04\0\x0btrace-flags\x03\0\x08\x02\x03\x02\x01X\x04\0\x08trace-id\x03\0\x0a\
+\x01s\x04\0\x0btrace-state\x03\0\x0c\x01k\x0d\x01r\x04\x08trace-id\x0b\x07span-i\
+d\x07\x0btrace-flags\x09\x0btrace-state\x0e\x04\0\x0cspan-context\x03\0\x0f\x01m\
+\x05\x08internal\x06server\x06client\x08producer\x08consumer\x04\0\x09span-kind\x03\
+\0\x11\x01ks\x01q\x03\x05unset\0\0\x02ok\0\0\x05error\x01\x13\0\x04\0\x06status\x03\
+\0\x14\x01p\x05\x01r\x04\x0etime-unix-nanow\x04names\x0aattributes\x16\x18droppe\
+d-attributes-county\x04\0\x05event\x03\0\x17\x01k\x7f\x01r\x04\x0cspan-context\x10\
+\x09is-remote\x19\x0aattributes\x16\x18dropped-attributes-county\x04\0\x04link\x03\
+\0\x1a\x01k\x07\x01p\x18\x01p\x1b\x01r\x0e\x0cspan-context\x10\x0eparent-span-id\
+\x1c\x10parent-is-remote\x19\x04names\x04kind\x12\x14start-time-unix-nanow\x12en\
+d-time-unix-nanow\x0aattributes\x16\x18dropped-attributes-county\x06events\x1d\x14\
+dropped-events-county\x05links\x1e\x13dropped-links-county\x06status\x15\x04\0\x04\
+span\x03\0\x1f\x01k\x03\x01p\x20\x01r\x03\x05scope!\x05spans\"\x0aschema-url\x13\
+\x04\0\x0bscope-spans\x03\0#\x01k\x10\x01@\0\0%\x04\0\x14current-span-context\x01\
+&\x01p$\x01j\0\x01\x01\x01C\x01\x0bscope-spans'\0(\x04\0\x06export\x01)\x03\0\x17\
+omnia:otel/traces@0.1.0\x05Z\x01B8\x02\x03\x02\x01S\x04\0\x05error\x03\0\0\x02\x03\
+\x02\x01T\x04\0\x15instrumentation-scope\x03\0\x02\x02\x03\x02\x01U\x04\0\x09key\
+-value\x03\0\x04\x02\x03\x02\x01V\x04\0\x07span-id\x03\0\x06\x02\x03\x02\x01X\x04\
+\0\x08trace-id\x03\0\x08\x01q\x02\x09as-double\x01u\0\x06as-int\x01x\0\x04\0\x06\
+number\x03\0\x0a\x01m\x02\x05delta\x0acumulative\x04\0\x17aggregation-temporalit\
+y\x03\0\x0c\x01p\x05\x01k\x07\x01k\x09\x01r\x05\x13filtered-attributes\x0e\x0eti\
+me-unix-nanow\x05value\x0b\x07span-id\x0f\x08trace-id\x10\x04\0\x08exemplar\x03\0\
+\x11\x01kw\x01p\x12\x01r\x05\x0aattributes\x0e\x14start-time-unix-nano\x13\x0eti\
+me-unix-nanow\x05value\x0b\x09exemplars\x14\x04\0\x11number-data-point\x03\0\x15\
+\x01p\x16\x01r\x01\x0bdata-points\x17\x04\0\x05gauge\x03\0\x18\x01r\x03\x0bdata-\
+points\x17\x17aggregation-temporality\x0d\x0cis-monotonic\x7f\x04\0\x03sum\x03\0\
+\x1a\x01ku\x01pw\x01pu\x01r\x0a\x0aattributes\x0e\x14start-time-unix-nano\x13\x0e\
+time-unix-nanow\x05countw\x03sum\x1c\x0dbucket-counts\x1d\x0fexplicit-bounds\x1e\
+\x09exemplars\x14\x03min\x1c\x03max\x1c\x04\0\x14histogram-data-point\x03\0\x1f\x01\
+p\x20\x01r\x02\x0bdata-points!\x17aggregation-temporality\x0d\x04\0\x09histogram\
+\x03\0\"\x01r\x02\x06offsetz\x0dbucket-counts\x1d\x04\0\x07buckets\x03\0$\x01r\x0d\
+\x0aattributes\x0e\x14start-time-unix-nano\x13\x0etime-unix-nanow\x05countw\x03s\
+um\x1c\x05scalez\x0azero-countw\x08positive%\x08negative%\x09exemplars\x14\x03mi\
+n\x1c\x03max\x1c\x0ezero-thresholdu\x04\0\x20exponential-histogram-data-point\x03\
+\0&\x01p'\x01r\x02\x0bdata-points(\x17aggregation-temporality\x0d\x04\0\x15expon\
+ential-histogram\x03\0)\x01q\x04\x05gauge\x01\x19\0\x03sum\x01\x1b\0\x09histogra\
+m\x01#\0\x15exponential-histogram\x01*\0\x04\0\x0bmetric-data\x03\0+\x01ks\x01r\x04\
+\x04names\x0bdescription-\x04unit-\x04data,\x04\0\x06metric\x03\0.\x01k\x03\x01p\
+/\x01r\x03\x05scope0\x07metrics1\x0aschema-url-\x04\0\x0dscope-metrics\x03\02\x01\
+p3\x01j\0\x01\x01\x01C\x01\x0dscope-metrics4\05\x04\0\x06export\x016\x03\0\x18om\
+nia:otel/metrics@0.1.0\x05[\x01B\x0e\x02\x03\x02\x01\x01\x04\0\x05error\x03\0\0\x01\
+p}\x01q\x0b\x07boolean\x01\x7f\0\x05int32\x01z\0\x05int64\x01x\0\x07float32\x01v\
+\0\x07float64\x01u\0\x04text\x01s\0\x06binary\x01\x02\0\x04date\x01s\0\x04time\x01\
+s\0\x09timestamp\x01s\0\x0ctimestamp-tz\x01s\0\x04\0\x05value\x03\0\x03\x01k\x04\
+\x01p\x05\x04\0\x03row\x03\0\x06\x01ps\x01f\x01\x07\x01j\0\x01\x01\x01e\x01\x0a\x01\
+r\x03\x07columns\x08\x04rows\x09\x08finished\x0b\x04\0\x0aresult-set\x03\0\x0c\x03\
+\0\x15omnia:sql/types@0.1.0\x05\\\x02\x03\0\"\x05error\x02\x03\0\"\x0aresult-set\
+\x02\x03\0\"\x05value\x01B\x17\x02\x03\x02\x01]\x04\0\x05error\x03\0\0\x02\x03\x02\
+\x01^\x04\0\x0aresult-set\x03\0\x02\x02\x03\x02\x01_\x04\0\x05value\x03\0\x04\x01\
+k\x05\x01p\x06\x01r\x02\x03sqls\x06params\x07\x04\0\x09statement\x03\0\x08\x04\0\
+\x08database\x03\x01\x01h\x0a\x01j\x01\x03\x01\x01\x01C\x03\x04self\x0b\x03sqls\x06\
+params\x07\0\x0c\x04\0\x16[method]database.query\x01\x0d\x01j\x01w\x01\x01\x01C\x03\
+\x04self\x0b\x03sqls\x06params\x07\0\x0e\x04\0\x18[method]database.execute\x01\x0f\
+\x01p\x09\x01pw\x01j\x01\x11\x01\x01\x01C\x02\x04self\x0b\x0astatements\x10\0\x12\
+\x04\0\x16[method]database.batch\x01\x13\x03\0\x18omnia:sql/database@0.1.0\x05`\x02\
+\x03\0#\x08database\x01B\x1b\x02\x03\x02\x01]\x04\0\x05error\x03\0\0\x02\x03\x02\
+\x01^\x04\0\x0aresult-set\x03\0\x02\x02\x03\x02\x01_\x04\0\x05value\x03\0\x04\x02\
+\x03\x02\x01a\x04\0\x08database\x03\0\x06\x04\0\x0btransaction\x03\x01\x01h\x08\x01\
+k\x05\x01p\x0a\x01j\x01\x03\x01\x01\x01C\x03\x04self\x09\x03sqls\x06params\x0b\0\
+\x0c\x04\0\x19[method]transaction.query\x01\x0d\x01j\x01w\x01\x01\x01C\x03\x04se\
+lf\x09\x03sqls\x06params\x0b\0\x0e\x04\0\x1b[method]transaction.execute\x01\x0f\x01\
+j\0\x01\x01\x01C\x01\x04self\x09\0\x10\x04\0\x1a[method]transaction.commit\x01\x11\
+\x04\0\x1c[method]transaction.rollback\x01\x11\x01h\x07\x01i\x08\x01j\x01\x13\x01\
+\x01\x01C\x01\x08database\x12\0\x14\x04\0\x05begin\x01\x15\x03\0\x1comnia:sql/tr\
+ansactions@0.1.0\x05b\x01B\x08\x02\x03\x02\x01]\x04\0\x05error\x03\0\0\x02\x03\x02\
+\x01a\x04\0\x08database\x03\0\x02\x01i\x03\x01j\x01\x04\x01\x01\x01C\x01\x04name\
+s\0\x05\x04\0\x04open\x01\x06\x03\0\x15omnia:sql/store@0.1.0\x05c\x01B\x02\x02\x03\
+\x02\x01\x01\x04\0\x05error\x03\0\0\x03\0\x17omnia:vault/types@0.1.0\x05d\x02\x03\
+\0&\x05error\x01B\x19\x02\x03\x02\x01e\x04\0\x05error\x03\0\0\x01ps\x01ks\x01r\x02\
+\x07secrets\x02\x04next\x03\x04\0\x05names\x03\0\x04\x04\0\x06locker\x03\x01\x01\
+h\x06\x01p}\x01k\x08\x01j\x01\x09\x01\x01\x01C\x02\x04self\x07\x04names\0\x0a\x04\
+\0\x12[method]locker.get\x01\x0b\x01j\x01\x7f\x01\x01\x01C\x02\x04self\x07\x04na\
+mes\0\x0c\x04\0\x15[method]locker.exists\x01\x0d\x01j\0\x01\x01\x01C\x03\x04self\
+\x07\x04names\x05value\x08\0\x0e\x04\0\x12[method]locker.set\x01\x0f\x01C\x02\x04\
+self\x07\x04names\0\x0e\x04\0\x15[method]locker.delete\x01\x10\x01ky\x01j\x01\x05\
+\x01\x01\x01C\x04\x04self\x07\x06prefixs\x05after\x03\x05limit\x11\0\x12\x04\0\x1b\
+[method]locker.list-secrets\x01\x13\x03\0\x18omnia:vault/locker@0.1.0\x05f\x02\x03\
+\0'\x06locker\x01B\x08\x02\x03\x02\x01e\x04\0\x05error\x03\0\0\x02\x03\x02\x01g\x04\
+\0\x06locker\x03\0\x02\x01i\x03\x01j\x01\x04\x01\x01\x01C\x01\x04names\0\x05\x04\
+\0\x04open\x01\x06\x03\0\x17omnia:vault/store@0.1.0\x05h\x01B\x10\x02\x03\x02\x01\
+\x01\x04\0\x05error\x03\0\0\x02\x03\x02\x01D\x04\0\x0adescriptor\x03\0\x02\x01h\x03\
+\x01r\x02\x04root\x04\x07subpaths\x04\0\x08location\x03\0\x05\x01s\x04\0\x09comm\
+it-id\x03\0\x07\x01q\x02\x06absent\0\0\x07matches\x01\x08\0\x04\0\x0cpreconditio\
+n\x03\0\x09\x01k\x08\x01r\x01\x07current\x0b\x04\0\x08conflict\x03\0\x0c\x01r\x01\
+\x06details\x04\0\x08occupied\x03\0\x0e\x03\0\x15omnia:vcs/types@0.1.0\x05i\x02\x03\
+\0)\x09commit-id\x02\x03\0)\x08conflict\x02\x03\0)\x05error\x02\x03\0)\x0cprecon\
+dition\x01B<\x02\x03\x02\x01j\x04\0\x09commit-id\x03\0\0\x02\x03\x02\x01k\x04\0\x08\
+conflict\x03\0\x02\x02\x03\x02\x01l\x04\0\x05error\x03\0\x04\x02\x03\x02\x01m\x04\
+\0\x0cprecondition\x03\0\x06\x01m\x03\x05added\x08modified\x07deleted\x04\0\x0bc\
+hange-kind\x03\0\x08\x01r\x02\x04paths\x04kind\x09\x04\0\x06change\x03\0\x0a\x01\
+p\x0b\x01ks\x01r\x02\x07changes\x0c\x04next\x0d\x04\0\x0bstatus-page\x03\0\x0e\x01\
+r\x02\x02id\x01\x07messages\x04\0\x09log-entry\x03\0\x10\x01p\x11\x01r\x02\x07en\
+tries\x12\x04next\x0d\x04\0\x08log-page\x03\0\x13\x01m\x03\x05union\x04ours\x06t\
+heirs\x04\0\x08strategy\x03\0\x15\x01r\x02\x07patterns\x08strategy\x16\x04\0\x04\
+rule\x03\0\x17\x01ps\x01q\x02\x09conflicts\x01\x19\0\x07pending\x01\x19\0\x04\0\x08\
+unmerged\x03\0\x1a\x04\0\x09workspace\x03\x01\x01h\x1c\x01k\x01\x01j\x01\x1e\x01\
+\x05\x01C\x02\x04self\x1d\x08revisions\0\x1f\x04\0\x19[method]workspace.resolve\x01\
+\x20\x01j\x01\x7f\x01\x05\x01C\x03\x04self\x1d\x08ancestors\x0adescendants\0!\x04\
+\0\x1d[method]workspace.is-ancestor\x01\"\x01ky\x01j\x01\x14\x01\x05\x01C\x05\x04\
+self\x1d\x08revisions\x04base\x0d\x05after\x0d\x05limit#\0$\x04\0\x15[method]wor\
+kspace.log\x01%\x01C\x01\x04self\x1d\0\x1f\x04\0\x16[method]workspace.head\x01&\x01\
+j\x01\x0f\x01\x05\x01C\x03\x04self\x1d\x05after\x0d\x05limit#\0'\x04\0\x18[metho\
+d]workspace.status\x01(\x01C\x02\x04self\x1d\x07messages\0\x1f\x04\0\x18[method]\
+workspace.commit\x01)\x01p\x18\x01j\x01\x01\x01\x1b\x01j\x01+\x01\x05\x01C\x04\x04\
+self\x1d\x08revisions\x07messages\x06policy*\0,\x04\0\x17[method]workspace.merge\
+\x01-\x01C\x02\x04self\x1d\x04names\0\x1f\x04\0\x1a[method]workspace.bookmark\x01\
+.\x01k\x07\x01j\0\x01\x03\x01j\x010\x01\x05\x01C\x04\x04self\x1d\x04names\x08rev\
+isions\x04when/\01\x04\0\x1e[method]workspace.set-bookmark\x012\x03\0\x19omnia:v\
+cs/workspace@0.1.0\x05n\x02\x03\0)\x08location\x02\x03\0)\x08occupied\x02\x03\0*\
+\x09workspace\x01B\x11\x02\x03\x02\x01l\x04\0\x05error\x03\0\0\x02\x03\x02\x01o\x04\
+\0\x08location\x03\0\x02\x02\x03\x02\x01p\x04\0\x08occupied\x03\0\x04\x02\x03\x02\
+\x01q\x04\0\x09workspace\x03\0\x06\x01h\x07\x01i\x07\x01j\x01\x09\x01\x05\x01j\x01\
+\x0a\x01\x01\x01C\x03\x09workspace\x08\x02at\x03\x08revisions\0\x0b\x04\0\x03add\
+\x01\x0c\x01j\0\x01\x01\x01C\x01\x09workspace\x08\0\x0d\x04\0\x06remove\x01\x0e\x03\
+\0\x1aomnia:vcs/workspaces@0.1.0\x05r\x01B\x1e\x02\x03\x02\x01j\x04\0\x09commit-\
+id\x03\0\0\x02\x03\x02\x01l\x04\0\x05error\x03\0\x02\x02\x03\x02\x01o\x04\0\x08l\
+ocation\x03\0\x04\x02\x03\x02\x01p\x04\0\x08occupied\x03\0\x06\x02\x03\x02\x01q\x04\
+\0\x09workspace\x03\0\x08\x01k\x01\x01r\x01\x07current\x0a\x04\0\x08diverged\x03\
+\0\x0b\x01ky\x01i\x09\x01j\x01\x0e\x01\x07\x01j\x01\x0f\x01\x03\x01C\x03\x03urls\
+\x02at\x05\x05depth\x0d\0\x10\x04\0\x05clone\x01\x11\x01h\x09\x01j\0\x01\x03\x01\
+C\x02\x09workspace\x12\x06remotes\0\x13\x04\0\x05fetch\x01\x14\x01j\x01\x0a\x01\x03\
+\x01C\x03\x09workspace\x12\x06remotes\x04names\0\x15\x04\0\x08bookmark\x01\x16\x01\
+j\0\x01\x0c\x01j\x01\x17\x01\x03\x01C\x03\x09workspace\x12\x06remotes\x04names\0\
+\x18\x04\0\x04push\x01\x19\x03\0\x17omnia:vcs/remotes@0.1.0\x05s\x01B\x10\x02\x03\
+\x02\x01l\x04\0\x05error\x03\0\0\x02\x03\x02\x01o\x04\0\x08location\x03\0\x02\x02\
+\x03\x02\x01p\x04\0\x08occupied\x03\0\x04\x02\x03\x02\x01q\x04\0\x09workspace\x03\
+\0\x06\x01i\x07\x01j\x01\x08\x01\x01\x01C\x01\x02at\x03\0\x09\x04\0\x04open\x01\x0a\
+\x01j\x01\x08\x01\x05\x01j\x01\x0b\x01\x01\x01C\x01\x02at\x03\0\x0c\x04\0\x04ini\
+t\x01\x0d\x03\0\x15omnia:vcs/store@0.1.0\x05t\x01B\x19\x02\x03\x02\x01\x01\x04\0\
+\x05error\x03\0\0\x02\x03\x02\x01\x02\x04\0\x09timestamp\x03\0\x02\x01s\x04\0\x0d\
+connection-id\x03\0\x04\x01s\x04\0\x05route\x03\0\x06\x01o\x02ss\x01p\x08\x04\0\x08\
+metadata\x03\0\x09\x01p}\x01q\x02\x04text\x01s\0\x06binary\x01\x0b\0\x04\0\x07me\
+ssage\x03\0\x0c\x01r\x02\x04code{\x06reasons\x04\0\x0bclose-frame\x03\0\x0e\x04\0\
+\x06client\x03\x01\x01k\x07\x01k\x03\x01r\x05\x0aconnection\x05\x05route\x11\x07\
+message\x0d\x08metadata\x0a\x08deadline\x12\x04\0\x05event\x03\0\x13\x01i\x10\x01\
+j\x01\x15\x01\x01\x01C\x01\x04names\0\x16\x04\0\x16[static]client.connect\x01\x17\
+\x03\0\x1bomnia:websocket/types@0.1.0\x05u\x02\x03\0.\x06client\x02\x03\0.\x0dco\
+nnection-id\x02\x03\0.\x05error\x02\x03\0.\x07message\x01B\x0d\x02\x03\x02\x01v\x04\
+\0\x06client\x03\0\0\x02\x03\x02\x01w\x04\0\x0dconnection-id\x03\0\x02\x02\x03\x02\
+\x01x\x04\0\x05error\x03\0\x04\x02\x03\x02\x01y\x04\0\x07message\x03\0\x06\x01h\x01\
+\x01p\x03\x01j\0\x01\x05\x01C\x03\x06client\x08\x07message\x07\x06except\x09\0\x0a\
+\x04\0\x04send\x01\x0b\x03\0\x1fomnia:websocket/broadcast@0.1.0\x05z\x02\x03\0.\x0b\
+close-frame\x01B\x15\x02\x03\x02\x01v\x04\0\x06client\x03\0\0\x02\x03\x02\x01{\x04\
+\0\x0bclose-frame\x03\0\x02\x02\x03\x02\x01w\x04\0\x0dconnection-id\x03\0\x04\x02\
+\x03\x02\x01x\x04\0\x05error\x03\0\x06\x02\x03\x02\x01y\x04\0\x07message\x03\0\x08\
+\x01h\x01\x01p\x05\x01j\0\x01\x07\x01C\x03\x06client\x0a\x0bconnections\x0b\x07m\
+essage\x09\0\x0c\x04\0\x04send\x01\x0d\x01k\x03\x01C\x03\x06client\x0a\x0aconnec\
+tion\x05\x05frame\x0e\0\x0c\x04\0\x05close\x01\x0f\x01j\x01\x7f\x01\x07\x01C\x02\
+\x06client\x0a\x0aconnection\x05\0\x10\x04\0\x06exists\x01\x11\x03\0!omnia:webso\
+cket/connections@0.1.0\x05|\x01B\x12\x02\x03\x02\x01\x01\x04\0\x05error\x03\0\0\x01\
+s\x04\0\x06digest\x03\0\x02\x01ks\x01k\x03\x01r\x03\x09references\x08registry\x04\
+\x03pin\x05\x04\0\x07release\x03\0\x06\x01r\x02\x04paths\x03pin\x05\x04\0\x04fil\
+e\x03\0\x08\x01q\x03\x08declared\x01s\0\x04path\x01\x09\0\x07release\x01\x07\0\x04\
+\0\x06source\x03\0\x0a\x01ps\x01r\x03\x04names\x06digest\x03\x07exports\x0c\x04\0\
+\x06plugin\x03\0\x0d\x01k\x0e\x01r\x02\x05found\x03\x07current\x0f\x04\0\x08conf\
+lict\x03\0\x10\x03\0\x19omnia:plugins/types@0.1.0\x05}\x02\x03\01\x08conflict\x02\
+\x03\01\x05error\x02\x03\01\x06plugin\x02\x03\01\x06source\x01B\x0c\x02\x03\x02\x01\
+~\x04\0\x08conflict\x03\0\0\x02\x03\x02\x01\x7f\x04\0\x05error\x03\0\x02\x02\x03\
+\x02\x01\x80\x01\x04\0\x06plugin\x03\0\x04\x02\x03\x02\x01\x81\x01\x04\0\x06sour\
+ce\x03\0\x06\x01j\x01\x05\x01\x01\x01j\x01\x08\x01\x03\x01C\x01\x06source\x07\0\x09\
+\x04\0\x04load\x01\x0a\x03\0\x1aomnia:plugins/loader@0.1.0\x05\x82\x01\x04\0\x18\
+omnia:sdk/imports@0.40.0\x04\0\x0b\x0d\x01\0\x07imports\x03\0\0\0G\x09producers\x01\
+\x0cprocessed-by\x02\x0dwit-component\x070.264.0\x10wit-bindgen-rust\x060.64.0";
 #[cfg(not(target_family = "wasm"))]
 const _: () = {
     #[unsafe(

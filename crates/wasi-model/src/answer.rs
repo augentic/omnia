@@ -5,54 +5,22 @@
 
 use std::fmt;
 
-use omnia_core::plain_subpath;
 use serde_json::Value;
 
 use crate::generated::omnia::model::types;
 use crate::{Budget, Format};
 
-/// A backend's result: the answer text, optional usage, the commands its
-/// worker ran, and transcript.
+/// A backend's result: the answer text, optional usage, and transcript.
 ///
-/// Host-only — the guest sees a `reply` carrying `answer`, `usage`, and,
-/// where the request set `observe`, the `runs` as `commands`.
+/// Host-only — the guest sees a `reply` carrying `answer` and `usage`.
 #[derive(Clone, Debug)]
 pub struct Answer {
     /// The text the guest's check accepted, or the model's final text.
     pub answer: String,
     /// Token accounting the backend reported, surfaced to the guest as `reply.usage`.
     pub usage: Option<Usage>,
-    /// The commands the backend's worker started, failed ones included, in
-    /// the order it started them.
-    ///
-    /// A backend fills it from its own record of the worker, never from the
-    /// model's answer, where [`Request::observe`](crate::Request::observe)
-    /// is set. The host passes it to the guest only then.
-    pub runs: Vec<CommandRun>,
     /// Optional tool-call transcript the backend captured.
     pub transcript: Option<Transcript>,
-}
-
-impl Answer {
-    /// The most runs the guest receives. The host keeps the latest.
-    pub const MAX_RUNS: usize = 256;
-
-    // The guest's `reply`, with the runs held to both bounds where the
-    // request asked for them. A directory that is not a subpath reaches the
-    // guest as `none`.
-    pub(crate) fn into_reply(mut self, observe: bool) -> types::Reply {
-        let commands = if observe {
-            let earlier = self.runs.len().saturating_sub(Self::MAX_RUNS);
-            self.runs.drain(earlier..).map(CommandRun::bounded).collect()
-        } else {
-            Vec::new()
-        };
-        types::Reply {
-            answer: self.answer,
-            usage: self.usage.map(Into::into),
-            commands,
-        }
-    }
 }
 
 impl From<String> for Answer {
@@ -60,7 +28,6 @@ impl From<String> for Answer {
         Self {
             answer,
             usage: None,
-            runs: Vec::new(),
             transcript: None,
         }
     }
@@ -69,6 +36,15 @@ impl From<String> for Answer {
 impl From<&str> for Answer {
     fn from(answer: &str) -> Self {
         answer.to_owned().into()
+    }
+}
+
+impl From<Answer> for types::Reply {
+    fn from(answer: Answer) -> Self {
+        Self {
+            answer: answer.answer,
+            usage: answer.usage.map(Into::into),
+        }
     }
 }
 
@@ -101,51 +77,6 @@ impl From<Usage> for types::Usage {
             cache_write_tokens: usage.cache_write_tokens,
         }
     }
-}
-
-/// A command the backend's worker ran during a completion.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CommandRun {
-    /// The command line as the worker ran it.
-    pub command: String,
-    /// The directory the command started in, as a subpath of the lent
-    /// workspace, empty for its root. `None` where it started outside the
-    /// lend.
-    pub directory: Option<String>,
-    /// The command's exit code, `None` where none was observed: the result
-    /// was lost, or a signal or a timeout killed the command.
-    pub exit_status: Option<i32>,
-    /// What the command wrote, standard error included.
-    pub output: String,
-}
-
-impl CommandRun {
-    /// The most bytes of a run's output the guest receives. The host keeps
-    /// the output's end.
-    pub const MAX_OUTPUT: usize = 4 * 1024;
-
-    // the run as the guest receives it, held to the WIT's shape and bound
-    fn bounded(self) -> types::Command {
-        let directory =
-            self.directory.filter(|directory| directory.is_empty() || plain_subpath(directory));
-        types::Command {
-            command: self.command,
-            directory,
-            exit_status: self.exit_status,
-            output: tail(self.output, Self::MAX_OUTPUT),
-        }
-    }
-}
-
-// The last `max` bytes of `text` at most, cut on a character boundary.
-fn tail(mut text: String, max: usize) -> String {
-    let Some(mut start) = text.len().checked_sub(max) else {
-        return text;
-    };
-    while !text.is_char_boundary(start) {
-        start += 1;
-    }
-    text.split_off(start)
 }
 
 /// A completion that spent a budget before the model had an answer.

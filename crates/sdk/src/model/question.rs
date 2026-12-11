@@ -16,9 +16,7 @@ use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::{
-    Candidate, Exhausted, Format, Message, Reply, Request, Tool, ToolCall, WorkerGrant, types,
-};
+use super::{Candidate, Exhausted, Format, Message, Request, Tool, ToolCall, WorkerGrant, types};
 use crate::Result;
 
 /// What a check found wrong with a candidate, one finding per line of the
@@ -99,14 +97,6 @@ impl<T: JsonSchema + DeserializeOwned + Send> Question<T> {
         self
     }
 
-    /// Ask for the commands the backend's worker ran; see
-    /// [`Request::observe`]. [`Self::ask_with_reply`] returns them.
-    #[must_use]
-    pub const fn observe(mut self) -> Self {
-        self.request.observe = true;
-        self
-    }
-
     /// Post-process the steering schema, such as subject enums, exact counts,
     /// or id patterns. Hints for the provider, never the gate.
     #[must_use]
@@ -160,25 +150,8 @@ impl<T: JsonSchema + DeserializeOwned + Send> Question<T> {
     /// rejected candidates.
     pub async fn ask(
         &self, turn: impl Into<String>, tools: Option<Tools>,
-        check: impl FnMut(&T) -> Result<(), Findings> + Send,
-    ) -> Result<Result<T, Exhausted>> {
-        let outcome = self.ask_with_reply(turn, tools, check).await?;
-        Ok(outcome.map(|(answer, _reply)| answer))
-    }
-
-    /// Run one completion as [`Self::ask`] does, and return the accepted `T`
-    /// with the reply that carried it.
-    ///
-    /// The reply holds the completion's usage, and its `commands` where the
-    /// question [observes commands](Self::observe).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`](crate::Error) as [`Self::ask`] does.
-    pub async fn ask_with_reply(
-        &self, turn: impl Into<String>, tools: Option<Tools>,
         mut check: impl FnMut(&T) -> Result<(), Findings> + Send,
-    ) -> Result<Result<(T, Reply), Exhausted>> {
+    ) -> Result<Result<T, Exhausted>> {
         let mut request = self.request.clone();
         request.messages.push(Message::user(turn));
 
@@ -218,7 +191,7 @@ impl<T: JsonSchema + DeserializeOwned + Send> Question<T> {
 
         let outcome = request.complete_checked(tool_handler, check_handler).await?;
         match (outcome, accepted, mismatch) {
-            (Ok(reply), Some(answer), _) => Ok(Ok((answer, reply))),
+            (Ok(_), Some(answer), _) => Ok(Ok(answer)),
             (Ok(_), None, _) if candidates == 0 => {
                 let detail = "the backend finished without running the check".to_owned();
                 Err(types::Error::Other(detail).into())

@@ -22,8 +22,6 @@ pub struct Seen {
     pub worker: Option<SeenWorker>,
     /// Whether the request asked the guest to `check` each candidate.
     pub check: bool,
-    /// Whether the request asked for the commands the backend's worker ran.
-    pub observe: bool,
 }
 
 // The temperature is a sampling control copied from the request; NaN is

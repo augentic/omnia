@@ -1,6 +1,6 @@
 /// Model completions that may call the guest's tools, and let the guest
 /// judge each answer.
-package omnia:model@0.2.0;
+package omnia:model@0.1.0;
 
 /// The types the model interfaces share.
 ///
@@ -240,32 +240,6 @@ interface types {
     answer: string,
     /// `none` where the backend reports no usage.
     usage: option<usage>,
-    /// The commands the backend's worker started, failed ones included, in
-    /// the order it started them. Empty where the request did not set
-    /// `observe`.
-    ///
-    /// The backend reports them from its own record of the worker, never
-    /// from the model's answer or from a tool call the guest served. The
-    /// host keeps the latest 256, so a list of 256 may leave out earlier
-    /// commands.
-    commands: list<command>,
-  }
-
-  /// A command the backend's worker ran during a completion.
-  record command {
-    /// The command line as the worker ran it.
-    command: string,
-    /// The directory the command started in, as a subpath of the lent
-    /// workspace that follows the rule of `location.subpath`. `none` where
-    /// it started outside the lend.
-    directory: option<string>,
-    /// The command's exit code. `none` where no exit code was observed: the
-    /// result was lost, or a signal or a timeout killed the command. A
-    /// caller treats `none` as unobserved, never as success.
-    exit-status: option<s32>,
-    /// The last 4 KiB of what the command wrote, standard error included,
-    /// cut on a character boundary.
-    output: string,
   }
 
   /// A bound on a completion, which the deployment sets.
@@ -283,8 +257,6 @@ interface types {
   }
 
   /// A completion that spent a budget before it had an answer.
-  ///
-  /// It reports no commands.
   record exhausted {
     /// The budget that ran out.
     budget: budget,
@@ -325,13 +297,6 @@ interface completion {
     /// When set, each candidate arrives on the session's `calls` as a
     /// `check`, and the reply is the first one the guest accepts.
     check: bool,
-    /// Whether the reply reports the commands the backend's worker ran.
-    ///
-    /// When set, the reply's `commands` lists them. A backend that cannot
-    /// observe its worker fails `complete` with `unsupported`, before the
-    /// completion starts. A request that lends no workspace runs no worker,
-    /// so its list is empty.
-    observe: bool,
   }
 
   /// A completion in progress.

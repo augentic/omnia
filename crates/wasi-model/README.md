@@ -17,12 +17,6 @@ Implements `omnia:model`, the interface the SDK's `model` module binds, over one
   by its `id` on `results`, in any order.
 - The session's `reply` is the answer, `exhausted` when a budget ran out
   first, or an error.
-- A request that sets `observe` gets a reply whose `commands` lists what
-  the backend's worker ran, from `Answer::runs`. The host keeps the latest
-  256, each output cut to its last 4 kibibytes. It refuses such a request
-  as `unsupported` before the backend runs when
-  `ModelClient::observes_worker` is `false`, the default. A request that
-  does not set it gets an empty list.
 - The host holds every session to the backend's `Limits`, by default:
   - 32 tool calls, after which the completion is `exhausted`;
   - 60 seconds for the guest to answer a call, after which it is

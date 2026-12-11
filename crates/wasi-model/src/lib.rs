@@ -39,7 +39,7 @@ pub use omnia_core::FutureResult;
 use omnia_core::{Host, HostCtx, HostView, Provides, StoreCtx};
 use wasmtime::component::Linker;
 
-pub use self::answer::{Answer, CommandRun, Exhausted, ToolTurn, Transcript, Usage};
+pub use self::answer::{Answer, Exhausted, ToolTurn, Transcript, Usage};
 pub use self::default_impl::{ConnectOptions, ModelDefault};
 pub use self::generated::Error;
 use self::generated::omnia::model::types::Host as TypesHost;
@@ -92,18 +92,6 @@ pub trait ModelClient: Debug + Send + Sync + 'static {
     /// A backend with no bounds of its own returns [`Limits::default`]. A
     /// client that wraps another returns the wrapped client's.
     fn limits(&self) -> Limits;
-
-    /// Whether this backend reports the commands its worker runs.
-    ///
-    /// For a request that sets [`Request::observe`], a backend that
-    /// returns `true` lists in [`Answer::runs`] every command its worker
-    /// started, failed ones included, in the order it started them. Such a
-    /// request fails with [`Error::Unsupported`] against a backend that
-    /// returns `false`, before [`complete`](Self::complete) runs. A client
-    /// that wraps another returns the wrapped client's.
-    fn observes_worker(&self) -> bool {
-        false
-    }
 }
 
 impl TypesHost for HostView<'_, dyn ModelClient> {}

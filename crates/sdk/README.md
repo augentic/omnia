@@ -59,7 +59,7 @@ Absence is `Ok(None)`, not an error, and `?` converts a binding's error into an 
 | `identity` | `open`, `default` | `Identity::token`, an `AccessToken` with the instant it expires. |
 | `keyvalue` | `open`, `default` | `Bucket::read`, `write`, `remove`, `contains`, `add`, and `keys`, JSON `get_json` and `set_json`, and the conditional `compare_and_swap`, `get_json_entry` and `set_json_if`, and `update_json`. |
 | `messaging` | `connect`, `default` | `Client::send`, `request`, and `reply`, over a `Message::new` or `Message::json`. |
-| `model` | `open`, `default` | `Request::complete`, `complete_with` for tool calls, `complete_checked` for a checked answer, `observe` on a `Request` or `Question` for the commands the backend's worker ran, `Message::user` and its siblings, and `Question` for a typed answer. |
+| `model` | `open`, `default` | `Request::complete`, `complete_with` for tool calls, `complete_checked` for a checked answer, `Message::user` and its siblings, and `Question` for a typed answer. |
 | `plugins` | `load` | `Source::name`, over the generated `Source` and `Plugin`. |
 | `sql` | `open`, `default` | `query_as` and `query_opt` through `FromRow`, tuples included, and `exec`, on a `Database` or a `Transaction` alike through `Executor`, with `params!` for the parameters and `Database::transaction` for a scope that commits on `Ok`. |
 | `vault` | `open`, `default` | `Locker::read`, `write`, `remove`, `contains`, and `names` over every page. |
