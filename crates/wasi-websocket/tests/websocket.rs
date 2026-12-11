@@ -888,10 +888,9 @@ async fn oversized_message() {
     let mut peer = connect(addr, "/").await;
     let fits = "a".repeat(1024);
     peer.send(Message::text(fits.clone())).await.expect("the peer sends");
+    peer.send(Message::text("a".repeat(1025))).await.expect("the peer sends");
     handler.handle(next(&mut events).await).await.expect("handled");
     assert_eq!(receive(&mut peer).await, Message::text(fits));
-
-    peer.send(Message::text("a".repeat(1025))).await.expect("the peer sends");
     let Message::Close(Some(frame)) = receive(&mut peer).await else {
         panic!("the server closes the connection");
     };

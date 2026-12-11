@@ -37,6 +37,7 @@ over one `Endpoint` per backend.
   - A message or frame over `WEBSOCKET_MAX_MESSAGE_BYTES` (default 1048576) closes its connection with status 1009.
   - It reads the next message on a connection only after the trigger finishes handling the previous one, even if no route matched or the gate refused it. Messages on one connection finish in order. A ping or close frame behind a slow message waits too. Other connections can still make progress.
   - If you read `Endpoint::events` directly, call `Endpoint::handled(&event)` once after processing each event, or pass the event to `WebSocketHandler::handle`, which acknowledges it for you. The server waits for each subscribed reader. With no readers, it keeps reading immediately.
+  - A wrapper that filters events must acknowledge the ones it discards. To transform an event for the trigger, modify the received event or a clone rather than constructing a new `Event`; this preserves the acknowledgement for that delivery.
 
 ## Usage
 

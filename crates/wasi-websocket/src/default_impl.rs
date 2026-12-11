@@ -267,12 +267,13 @@ impl WebSocketDefault {
             Ok(())
         };
 
+        let mut outbound = rx.map(Ok).forward(&mut outgoing);
         let read = tokio::select! {
             read = inbound => Some(read),
-            _ = rx.map(Ok).forward(&mut outgoing) => None,
+            _ = &mut outbound => None,
         };
 
-        self.connections.remove(&connection);
+        let peer = self.connections.remove(&connection);
         match read {
             Some(Ok(())) => {
                 // tungstenite queued the peer's close reply while reading
@@ -284,8 +285,13 @@ impl WebSocketDefault {
                     code: CloseCode::Size,
                     reason: "message too big".into(),
                 };
-                _ = tokio::time::timeout(close_timeout, outgoing.send(Message::Close(Some(frame))))
-                    .await;
+                // queue the close behind accepted replies, even if the queue is full
+                let close = async move {
+                    if let Some((_, mut sender)) = peer {
+                        _ = sender.send(Message::Close(Some(frame))).await;
+                    }
+                };
+                _ = tokio::time::timeout(close_timeout, future::join(close, outbound)).await;
             }
             _ => {}
         }

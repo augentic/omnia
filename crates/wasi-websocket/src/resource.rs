@@ -29,10 +29,13 @@ pub trait Endpoint: Debug + Send + Sync + 'static {
     /// The trigger calls this once for each event it takes, however its
     /// handling ends. Direct readers of [`Self::events`] must do the same
     /// unless they hand the event to [`crate::WebSocketHandler::handle`].
+    /// The handler passes the event without its payload.
     ///
     /// The default releases an event that [`WebSocketDefault`](crate::WebSocketDefault)
     /// raised, so a backend that wraps it need not override this. It does
-    /// nothing for any other event.
+    /// nothing for any other event. A wrapper that filters an event out must
+    /// acknowledge it. To transform an event, modify it in place or clone it
+    /// so that the acknowledgement still belongs to the original delivery.
     fn handled(&self, event: &Event) {
         event.release();
     }
