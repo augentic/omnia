@@ -6,6 +6,7 @@ use std::sync::{Arc, Once};
 use anyhow::{Context, Result, anyhow};
 use futures::{FutureExt as _, StreamExt};
 use omnia_core::{ErrorKind, PatternRoutes, Provides, Runtime, TriggerRouter, telemetry};
+use tokio::sync::OnceCell;
 use tokio::task::JoinSet;
 use tracing::{Instrument, info_span, instrument};
 use wasmtime::AsContextMut as _;
@@ -13,7 +14,7 @@ use wasmtime::AsContextMut as _;
 use crate::WasiWebSocket;
 use crate::generated::WebsocketIndices;
 use crate::generated::omnia::websocket::types;
-use crate::resource::{Event, Events};
+use crate::resource::{Endpoint, Event};
 
 // the trigger's name, as its routing and the gate's refusals report it
 const TRIGGER: &str = "websocket";
@@ -25,11 +26,10 @@ where
 {
     tracing::info!("starting websocket server for: {}", state.name());
 
-    // subscribe once, before listening: a broadcast receiver only sees what
-    // arrives after it subscribes
+    // subscribe before listening so the first message reaches the trigger
     let handler = WebSocketHandler::new(state)?;
     let events = match &handler {
-        Some(handler) => Some(handler.events().await?),
+        Some(handler) => Some(handler.endpoint().await?.events().await?),
         None => None,
     };
 
@@ -89,6 +89,7 @@ where
     state: Runtime<B>,
     routing: Arc<TriggerRouter<PatternRoutes>>,
     unrouted: Arc<Once>,
+    endpoint: Arc<OnceCell<Arc<dyn Endpoint>>>,
 }
 
 impl<B> WebSocketHandler<B>
@@ -118,6 +119,7 @@ where
             state: runtime.clone(),
             routing: Arc::new(routing),
             unrouted: Arc::new(Once::new()),
+            endpoint: Arc::default(),
         }))
     }
 
@@ -135,6 +137,9 @@ where
     /// returned. An event refused at a full gate counts on
     /// `invocations_refused` alone, and is logged at `debug`.
     ///
+    /// Once handling ends, the event is passed to [`Endpoint::handled`]. That
+    /// also happens when the returned future is dropped before it completes.
+    ///
     /// # Errors
     ///
     /// Returns an error if the event names no connection or carries text that
@@ -146,7 +151,18 @@ where
         let service = self.state.name();
         telemetry::count_event(service);
 
-        let handled = self.deliver(event).await;
+        let mut acknowledge = Acknowledge {
+            event: event.header(),
+            endpoint: None,
+        };
+        let handled = match self.endpoint().await {
+            Ok(endpoint) => {
+                acknowledge.endpoint = Some(Arc::clone(endpoint));
+                self.deliver(event).await
+            }
+            Err(error) => Err(error),
+        };
+        drop(acknowledge);
         match &handled {
             Err(error) if error.is::<Refused>() => {
                 tracing::debug!(service, "{error}");
@@ -237,10 +253,30 @@ where
         }
     }
 
-    async fn events(&self) -> Result<Events> {
-        let mut backends = self.state.backends().clone();
-        let endpoint = Provides::<WasiWebSocket>::borrow(&mut backends).endpoint();
-        endpoint.await?.events().await
+    async fn endpoint(&self) -> Result<&Arc<dyn Endpoint>> {
+        self.endpoint
+            .get_or_try_init(|| {
+                let mut backends = self.state.backends().clone();
+                Provides::<WasiWebSocket>::borrow(&mut backends).endpoint()
+            })
+            .await
+    }
+}
+
+// Acknowledges an event when dropped, so a cancelled or panicking `handle`
+// still lets its connection read again. Without an endpoint, it releases the
+// event as the default `Endpoint::handled` does.
+struct Acknowledge {
+    event: Event,
+    endpoint: Option<Arc<dyn Endpoint>>,
+}
+
+impl Drop for Acknowledge {
+    fn drop(&mut self) {
+        match &self.endpoint {
+            Some(endpoint) => endpoint.handled(&self.event),
+            None => self.event.release(),
+        }
     }
 }
 

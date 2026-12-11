@@ -1,8 +1,7 @@
-//! An `omnia:websocket/incoming-handler` guest: asserts the event it is handed
-//! carries the deadline the host set, no metadata and no route, and refuses
-//! an empty text. Any other message goes back to its sender in its own kind,
-//! and to every other open connection through `broadcast`. A text `slow` goes
-//! back after a pause of 300ms.
+//! Echoes WebSocket messages to their sender, and broadcasts unrouted ones.
+//!
+//! The `busy` route echoes only to the sender. Text marked `slow` pauses
+//! before the echo.
 
 #![cfg(target_arch = "wasm32")]
 
@@ -25,12 +24,15 @@ impl Guest for WebSocket {
         let deadline = event.deadline.expect("the host sets every event's deadline");
         assert!(u128::from(deadline) > now.as_millis(), "a deadline ahead, in milliseconds");
         assert!(event.metadata.is_empty(), "no metadata: {:?}", event.metadata);
-        assert_eq!(event.route, None);
+        if let Some(route) = &event.route {
+            assert_eq!(route, "busy");
+        }
 
         if matches!(&event.message, Message::Text(text) if text.is_empty()) {
             return Err(Error::Invalid("an empty message".to_owned()));
         }
-        if matches!(&event.message, Message::Text(text) if text == "slow") {
+        if matches!(&event.message, Message::Text(text) if text == "slow" || text.starts_with("slow:"))
+        {
             thread::sleep(PAUSE);
         }
 
@@ -40,6 +42,9 @@ impl Guest for WebSocket {
             "the sender is open"
         );
         connections::send(&client, vec![event.connection.clone()], event.message.clone()).await?;
-        broadcast::send(&client, event.message, vec![event.connection]).await
+        if event.route.is_none() {
+            broadcast::send(&client, event.message, vec![event.connection]).await?;
+        }
+        Ok(())
     }
 }

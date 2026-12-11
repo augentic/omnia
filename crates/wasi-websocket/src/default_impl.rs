@@ -17,13 +17,12 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, ensure};
 use dashmap::DashMap;
 use futures::channel::mpsc;
-use futures::future::{self, BoxFuture, Either};
-use futures::{FutureExt, StreamExt, TryStreamExt, pin_mut};
+use futures::future::{self, BoxFuture};
+use futures::{FutureExt, SinkExt, StreamExt, TryStreamExt};
 use omnia_core::{Connect, FromEnv, FutureResult};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::broadcast::{self, Sender};
-use tokio::sync::{Notify, Semaphore};
-use tokio_stream::wrappers::BroadcastStream;
+use tokio::sync::{Notify, Semaphore, mpsc as queue};
+use tokio_stream::wrappers::ReceiverStream;
 use tokio_tungstenite::tungstenite::handshake::server::{
     Callback, ErrorResponse, Request, Response,
 };
@@ -97,15 +96,18 @@ impl ConnectOptions {
         let max = Some(self.max_message_bytes.get());
         WebSocketConfig::default().max_message_size(max).max_frame_size(max)
     }
+
+    fn connection_limit(&self) -> usize {
+        self.max_connections.get().min(Semaphore::MAX_PERMITS)
+    }
 }
 
-const BROADCAST_CAPACITY: usize = 256;
 const CLIENT_CAPACITY: usize = 256;
 
 /// Default implementation for `omnia:websocket`.
 #[derive(Clone, Debug)]
 pub struct WebSocketDefault {
-    event_tx: Sender<Event>,
+    readers: Arc<Readers>,
     connections: ConnectionMap,
     server: Server,
 }
@@ -129,7 +131,7 @@ impl WebSocketDefault {
     /// [`connect_with`](Connect::connect_with).
     #[must_use]
     pub fn new() -> Self {
-        Self::with_server(Server::None)
+        Self::with_server(Server::None, 1)
     }
 
     /// Build the backend serving on a pre-bound `listener` under `options`.
@@ -149,16 +151,19 @@ impl WebSocketDefault {
         listener.set_nonblocking(true).context("setting listener non-blocking")?;
         let listener = TcpListener::from_std(listener).context("registering listener")?;
         let stop = Arc::new(Notify::new());
-        let websocket = Self::with_server(Server::Serving(Arc::clone(&stop)));
+        let websocket =
+            Self::with_server(Server::Serving(Arc::clone(&stop)), options.connection_limit());
         let stopped = async move { stop.notified().await }.boxed();
         tokio::spawn(websocket.clone().accept_loop(listener, Arc::new(options), stopped));
         Ok(websocket)
     }
 
-    fn with_server(server: Server) -> Self {
-        let (event_tx, _) = broadcast::channel::<Event>(BROADCAST_CAPACITY);
+    fn with_server(server: Server, connection_limit: usize) -> Self {
         Self {
-            event_tx,
+            readers: Arc::new(Readers {
+                capacity: connection_limit,
+                queues: Mutex::default(),
+            }),
             connections: Arc::new(DashMap::new()),
             server,
         }
@@ -167,12 +172,12 @@ impl WebSocketDefault {
     async fn accept_loop(
         self, listener: TcpListener, options: Arc<ConnectOptions>, mut stop: BoxFuture<'static, ()>,
     ) {
-        let max_connections = options.max_connections.get();
+        let max_connections = options.connection_limit();
         match listener.local_addr() {
             Ok(addr) => tracing::info!(max_connections, "websocket server listening on: {addr}"),
             Err(e) => tracing::warn!("websocket listener address unavailable: {e}"),
         }
-        let permits = Arc::new(Semaphore::new(max_connections.min(Semaphore::MAX_PERMITS)));
+        let permits = Arc::new(Semaphore::new(max_connections));
 
         // accept until the runtime stops, then drop the listener
         loop {
@@ -247,65 +252,50 @@ impl WebSocketDefault {
         let (tx, rx) = mpsc::channel(CLIENT_CAPACITY);
         self.connections.insert(connection.clone(), tx);
 
-        let (outgoing, incoming) = ws_stream.split();
+        let (mut outgoing, mut incoming) = ws_stream.split();
 
-        let inbound = incoming.try_for_each(|msg| {
-            match msg {
-                Message::Text(text) => {
-                    self.send_to_guest(
-                        &connection,
-                        Frame::Text,
-                        text.as_bytes().to_vec(),
-                        route.as_deref(),
-                    );
-                }
-                Message::Binary(data) => {
-                    self.send_to_guest(&connection, Frame::Binary, data.to_vec(), route.as_deref());
-                }
-                Message::Close(_) => {
-                    tracing::info!("connection {connection} sent a close frame");
-                    return future::err(WsError::ConnectionClosed);
-                }
-                _ => {}
+        let inbound = async {
+            while let Some(msg) = incoming.try_next().await? {
+                let frame = match &msg {
+                    Message::Text(_) => Frame::Text,
+                    Message::Binary(_) => Frame::Binary,
+                    Message::Close(_) => break,
+                    _ => continue,
+                };
+                self.readers.deliver(&connection, frame, &msg.into_data(), route.as_deref()).await;
             }
-            future::ok(())
-        });
+            Ok(())
+        };
 
-        let outbound = rx.map(Ok).forward(outgoing);
+        let mut outbound = rx.map(Ok).forward(&mut outgoing);
+        let read = tokio::select! {
+            read = inbound => Some(read),
+            _ = &mut outbound => None,
+        };
 
-        pin_mut!(inbound, outbound);
-        let ended = future::select(inbound, outbound).await;
-
-        // a message over the limit closes its connection with 1009, which the
-        // outbound half flushes before the connection drops
-        if let Either::Left((Err(WsError::Capacity(e)), outbound)) = ended {
-            tracing::debug!("connection {connection} sent a message over the limit: {e}");
-            let frame = WsCloseFrame {
-                code: CloseCode::Size,
-                reason: "message too big".into(),
-            };
-            if let Some((_, mut sender)) = self.connections.remove(&connection)
-                && let Err(e) = sender.try_send(Message::Close(Some(frame)))
-            {
-                tracing::debug!("failed to queue a close frame for connection {connection}: {e}");
+        let peer = self.connections.remove(&connection);
+        match read {
+            Some(Ok(())) => {
+                // tungstenite queued the peer's close reply while reading
+                _ = tokio::time::timeout(close_timeout, outgoing.flush()).await;
             }
-            _ = tokio::time::timeout(close_timeout, outbound).await;
+            Some(Err(WsError::Capacity(e))) => {
+                tracing::debug!("connection {connection} sent a message over the limit: {e}");
+                let frame = WsCloseFrame {
+                    code: CloseCode::Size,
+                    reason: "message too big".into(),
+                };
+                // queue the close behind accepted replies, even if the queue is full
+                let close = async move {
+                    if let Some((_, mut sender)) = peer {
+                        _ = sender.send(Message::Close(Some(frame))).await;
+                    }
+                };
+                _ = tokio::time::timeout(close_timeout, future::join(close, outbound)).await;
+            }
+            _ => {}
         }
         tracing::info!("connection {connection} closed");
-
-        self.connections.remove(&connection);
-    }
-
-    fn send_to_guest(&self, connection: &str, frame: Frame, data: Vec<u8>, route: Option<&str>) {
-        let event = Event {
-            socket_addr: Some(connection.to_owned()),
-            data,
-            frame,
-            route: route.map(str::to_owned),
-        };
-        if let Err(e) = self.event_tx.send(event) {
-            tracing::debug!("no trigger takes WebSocket events: {e}");
-        }
     }
 
     // queues `message` for each open connection `to` admits, pruning the closed
@@ -330,7 +320,8 @@ impl Connect for WebSocketDefault {
     async fn connect_with(options: Self::ConnectOptions) -> Result<Self> {
         tracing::debug!("using default WebSocket backend");
         options.validate()?;
-        Ok(Self::with_server(Server::Bind(Arc::new(options))))
+        let limit = options.connection_limit();
+        Ok(Self::with_server(Server::Bind(Arc::new(options)), limit))
     }
 }
 
@@ -377,21 +368,7 @@ impl WebSocketClient for WebSocketDefault {
 
 impl Endpoint for WebSocketDefault {
     fn events(&self) -> FutureResult<Events> {
-        let stream = BroadcastStream::new(self.event_tx.subscribe());
-
-        async move {
-            let stream = stream.filter_map(|res| async move {
-                match res {
-                    Ok(event) => Some(event),
-                    Err(e) => {
-                        tracing::warn!("broadcast lag: {e}");
-                        None
-                    }
-                }
-            });
-            Ok(Box::pin(stream) as Events)
-        }
-        .boxed()
+        future::ready(Ok(self.readers.subscribe())).boxed()
     }
 
     fn send(&self, event: Event, sockets: Option<Vec<String>>) -> FutureResult<()> {
@@ -493,3 +470,42 @@ fn connection_id() -> Result<String> {
 }
 
 type ConnectionMap = Arc<DashMap<String, mpsc::Sender<Message>>>;
+
+// Each subscription has room for one event per admitted connection. A socket
+// waits for every reader present at send time, never for a later subscriber.
+#[derive(Debug)]
+struct Readers {
+    capacity: usize,
+    queues: Mutex<Vec<queue::Sender<Event>>>,
+}
+
+impl Readers {
+    fn subscribe(&self) -> Events {
+        let (tx, rx) = queue::channel(self.capacity);
+        let mut queues = self.queues.lock().expect("event readers");
+        queues.retain(|tx| !tx.is_closed());
+        queues.push(tx);
+        drop(queues);
+        Box::pin(ReceiverStream::new(rx))
+    }
+
+    async fn deliver(&self, connection: &str, frame: Frame, data: &[u8], route: Option<&str>) {
+        let queues = self.queues.lock().expect("event readers").clone();
+        future::join_all(queues.into_iter().map(|queue| async move {
+            let Ok(permit) = queue.reserve().await else { return };
+            let handled = Arc::new(Notify::new());
+            permit.send(Event {
+                socket_addr: Some(connection.to_owned()),
+                frame,
+                data: data.to_vec(),
+                route: route.map(str::to_owned),
+                handled: Some(Arc::clone(&handled)),
+            });
+            tokio::select! {
+                () = handled.notified() => {}
+                () = queue.closed() => {}
+            }
+        }))
+        .await;
+    }
+}

@@ -16,11 +16,29 @@ pub type Events = Pin<Box<dyn Stream<Item = Event> + Send>>;
 /// Stateful handle to a WebSocket endpoint.
 ///
 /// A backend implements [`events`](Self::events) and [`send`](Self::send),
-/// and overrides each other method it serves. A call it does not serve fails
-/// with [`Error::Unsupported`].
+/// and overrides the optional operations it serves.
 pub trait Endpoint: Debug + Send + Sync + 'static {
     /// Subscribe to incoming events from WebSocket clients.
+    ///
+    /// After processing each event, acknowledge it with [`Self::handled`].
+    /// Dropping the stream ends the subscription.
     fn events(&self) -> FutureResult<Events>;
+
+    /// Acknowledge one incoming event after handling finishes.
+    ///
+    /// The trigger calls this once for each event it takes, however its
+    /// handling ends. Direct readers of [`Self::events`] must do the same
+    /// unless they hand the event to [`crate::WebSocketHandler::handle`].
+    /// The handler passes the event without its payload.
+    ///
+    /// The default releases an event that [`WebSocketDefault`](crate::WebSocketDefault)
+    /// raised, so a backend that wraps it need not override this. It does
+    /// nothing for any other event. A wrapper that filters an event out must
+    /// acknowledge it. To transform an event, modify it in place or clone it
+    /// so that the acknowledgement still belongs to the original delivery.
+    fn handled(&self, event: &Event) {
+        event.release();
+    }
 
     /// Send an event to each open connection named in `sockets`, or to every
     /// open connection when `None`.
@@ -86,6 +104,8 @@ pub struct Event {
     ///
     /// An event without a route reaches only a catch-all guest.
     pub route: Option<String>,
+    // specific to one delivery to one reader, even if the event is cloned
+    pub(crate) handled: Option<Arc<tokio::sync::Notify>>,
 }
 
 impl Event {
@@ -95,6 +115,24 @@ impl Event {
         Self {
             data,
             ..Self::default()
+        }
+    }
+
+    // the event without its payload, to acknowledge once the payload has moved
+    pub(crate) fn header(&self) -> Self {
+        Self {
+            socket_addr: self.socket_addr.clone(),
+            data: Vec::new(),
+            frame: self.frame,
+            route: self.route.clone(),
+            handled: self.handled.clone(),
+        }
+    }
+
+    // lets the built-in server read this delivery's connection again
+    pub(crate) fn release(&self) {
+        if let Some(handled) = &self.handled {
+            handled.notify_one();
         }
     }
 }

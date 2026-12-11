@@ -106,7 +106,7 @@ Further tunables mirror wasmtime's pooling configuration one-to-one: `POOL_MEMOR
 Each invocation a trigger runs holds one slot of the gate, from before its guest is instantiated until its instance is back in the pool. That includes a trigger an embedder runs itself, since `Runtime::lease` and `Runtime::try_lease` take the slot. A guest loads before its invocation takes one, so a guest's first load holds no slot. A command's run holds one for as long as it runs, and a call an embedder makes through `Runtime::dispatcher` holds one until its callee's instance is back in the pool. When every slot is held:
 
 - HTTP answers `503` with `Retry-After: 1`. A probe of [`HTTP_HEALTH_PATH`](#http-trigger) takes no slot, so it still answers `200`.
-- A WebSocket event fails before its guest is instantiated. It is lost: nothing goes back to the peer, and nothing redelivers it.
+- A WebSocket event fails before its guest is instantiated. It is lost: nothing goes back to the peer, and nothing redelivers it. Each built-in WebSocket connection holds at most one slot; many connections can still fill the gate.
 - A message delivery waits for a slot, and its guest timeout counts from when it takes one. No more than `MESSAGING_MAX_IN_FLIGHT` deliveries load their guest, wait for a slot, or hold one at once. One past them waits its turn off the gate, so HTTP and WebSocket keep the rest of it.
 - A command's run waits for a slot.
 - A call through `Runtime::dispatcher` waits for a slot.
