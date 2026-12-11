@@ -35,6 +35,8 @@ over one `Endpoint` per backend.
   - A connection has 10 seconds to finish its handshake.
   - It holds at most `WEBSOCKET_MAX_CONNECTIONS` connections (default 1024), counted from accept. It closes one past the cap without a reply.
   - A message or frame over `WEBSOCKET_MAX_MESSAGE_BYTES` (default 1048576) closes its connection with status 1009.
+  - It reads the next message on a connection only after the trigger finishes handling the previous one, even if no route matched or the gate refused it. Messages on one connection finish in order. A ping or close frame behind a slow message waits too. Other connections can still make progress.
+  - If you read `Endpoint::events` directly, call `Endpoint::handled(&event)` once after processing each event, or pass the event to `WebSocketHandler::handle`, which acknowledges it for you. The server waits for each subscribed reader. With no readers, it keeps reading immediately.
 
 ## Usage
 

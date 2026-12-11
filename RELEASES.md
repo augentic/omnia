@@ -4,15 +4,18 @@ Unreleased
 
 ### Fixed
 
+- One built-in WebSocket connection can no longer consume multiple invocation slots, and a slow trigger no longer loses unread messages from the shared incoming queue. The server also flushes its reply when the peer closes ([#557](https://github.com/augentic/omnia/issues/557)).
 - Refuse a misspelt `[[mount]]` key at startup, naming the key ([#580](https://github.com/augentic/omnia/issues/580)).
 - An operator's `service.namespace` and `service.version` in `OTEL_RESOURCE_ATTRIBUTES` now win over omnia's defaults, including empty values ([#579](https://github.com/augentic/omnia/issues/579)).
 
 ### Added
 
+- `omnia_wasi_websocket::Endpoint::handled` acknowledges an incoming event after processing. The default releases events from the built-in server, so a backend that wraps it need not override the method, and does nothing for other backends ([#557](https://github.com/augentic/omnia/issues/557)).
 - `omnia_wasi_types::{page_size, MAX_PAGE, distinct}`, the listing and batch rules the store hosts share, and `omnia_wasi_types::{Revision, Precondition}`, the conditional-write types key-value and blob storage share ([#570](https://github.com/augentic/omnia/issues/570)).
 
 ### Changed
 
+- **Built-in WebSocket connections handle messages in order.** Later messages and pings wait for the current handler. Direct readers of `Endpoint::events` must call `handled(&event)` after each event; `WebSocketHandler::handle` does this for its callers ([#557](https://github.com/augentic/omnia/issues/557)).
 - A zero listing `limit` fails as `invalid` with one message, `a listing limit must be at least 1`, on every host that lists. A docstore query read ``a query `limit` must be at least 1`` and a version-control page ``a page `limit` must be at least 1`` ([#570](https://github.com/augentic/omnia/issues/570)).
 - **Blob etags and key-value revisions are one Rust type:** `omnia_wasi_blobstore::Etag` re-exports `omnia_wasi_types::Revision`, as `omnia_wasi_keyvalue::Revision` does, and both crates' `Precondition` is `omnia_wasi_types::Precondition`. Every existing import path still works. A crate that implemented a trait for both `Etag` and `Revision` keeps one of the two impls, and an etag's `Debug` text reads `Revision(..)` ([#570](https://github.com/augentic/omnia/issues/570)).
 - Removed: the contract checks `omnia_test::contract::state::conflict`, `omnia_test::contract::state::json_revision` and `omnia_test::contract::document::filter_limits`, which only repeated other checks. `state::revision` and `state::json` now cover what they checked, and `document::all` no longer opens a `filterlimits` collection ([#572](https://github.com/augentic/omnia/issues/572)).

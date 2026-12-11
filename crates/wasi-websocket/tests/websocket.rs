@@ -3,7 +3,7 @@
 //! exports are driven through `wasi:cli/run`; the `incoming-handler` export
 //! is driven in-process through [`WebSocketHandler`], with the events the
 //! default backend raises for real peers on a loopback port. The trigger's
-//! server runs only where it alone decides the outcome: a stop mid-event, an
+//! server runs only where it alone decides the outcome: a busy client, a stop mid-event, an
 //! event stream that ends, a listen that fails, and a stop with no handler.
 //! The guest asserts what it observes across the
 //! boundary (and traps on failure); the host side asserts what each peer
@@ -17,7 +17,7 @@ use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use futures::future::BoxFuture;
+use futures::future::{self, BoxFuture};
 use futures::{FutureExt as _, SinkExt as _, StreamExt as _};
 use omnia::{
     Connect as _, ExitStatus, FutureResult, Grants, GuestEntry, GuestId, Host, Provides,
@@ -31,7 +31,7 @@ use omnia_wasi_websocket::{
 };
 use tokio::io::AsyncReadExt as _;
 use tokio::net::TcpStream;
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
@@ -213,14 +213,16 @@ async fn full_gate() {
     let guest = runtime.guest(&GuestId::from("guest")).await.expect("the guest loads");
     let lease = runtime.try_lease(guest, "test").expect("the gate is empty");
     let built = runtime.stores_built();
-    let refused = handler.handle(ping.clone()).await.expect_err("the gate is full");
+    let refused = handler.handle(ping).await.expect_err("the gate is full");
     assert!(format!("{refused:#}").contains("MAX_CONCURRENT_INVOCATIONS"), "{refused:#}");
     assert_eq!(runtime.stores_built(), built);
 
-    // freed, the same event is handled
+    // refusal releases the connection to read again, not the held slot
+    peer.send(Message::text("next")).await.expect("the peer sends again");
+    let next_event = next(&mut events).await;
     drop(lease);
-    handler.handle(ping).await.expect("handled");
-    assert_eq!(receive(&mut peer).await, Message::text("ping"));
+    handler.handle(next_event).await.expect("handled");
+    assert_eq!(receive(&mut peer).await, Message::text("next"));
 
     // the refusal counts as refused under its trigger, never as a failure, and
     // both deliveries count
@@ -328,7 +330,10 @@ async fn stop_inert() {
     // a message nothing takes is the client's doing, not the operator's
     let mut peer = connect(addr, "/").await;
     peer.send(Message::text("ping")).await.expect("the peer sends");
+    peer.send(Message::text("again")).await.expect("the peer sends again");
     quiet(&mut peer).await;
+    peer.send(Message::Close(None)).await.expect("the peer closes");
+    assert_eq!(receive(&mut peer).await, Message::Close(None));
     assert_eq!(warnings.routes(), []);
 
     runtime.shutdown();
@@ -351,6 +356,7 @@ impl WebSocketClient for Ended {
     }
 }
 
+// forwards no `handled`, as a wrapper written before acknowledgements would
 impl Endpoint for Ended {
     fn events(&self) -> FutureResult<Events> {
         let events = self.inner.events();
@@ -413,13 +419,45 @@ async fn events_end() {
     runtime.shutdown();
 }
 
+// A backend that wraps the default one and inherits `handled` still lets each
+// connection read its next message once the last is handled.
+#[tokio::test]
+async fn wrapped_backend() {
+    let (server, addr, mut events) = serve(ConnectOptions::default()).await;
+    let (_end, ended) = watch::channel(false);
+    let runtime = Deployment::new()
+        .guest("guest", test_programs::WEBSOCKET_HANDLER_ECHO)
+        .boot(Backends::new(Ended { inner: server, ended }), |deployment| {
+            deployment.host::<WasiWebSocket>()?;
+            deployment.host::<WasiOtel>()?;
+            Ok(())
+        })
+        .await
+        .expect("runtime boots");
+    let handler = WebSocketHandler::new(&runtime)
+        .expect("websocket routes consistent")
+        .expect("the guest exports the websocket handler");
+
+    let mut peer = connect(addr, "/").await;
+    for text in ["one", "two"] {
+        peer.send(Message::text(text)).await.expect("the peer sends");
+    }
+    for text in ["one", "two"] {
+        handler.handle(next(&mut events).await).await.expect("handled");
+        assert_eq!(receive(&mut peer).await, Message::text(text));
+    }
+
+    quiet(&mut peer).await;
+    runtime.shutdown();
+}
+
 const DEADLINE_ECHO_PACKAGE: &str = "test:deadline-echo@1.0.0";
 
-// a registry holding one release, the deadline echo guest's, which it
-// answers `delay` after it is asked
+// a registry that answers its one request when the scenario releases it
 struct SlowRegistry {
+    package: &'static str,
     bytes: Vec<u8>,
-    delay: Duration,
+    wait: Mutex<Option<BoxFuture<'static, ()>>>,
 }
 
 impl RegistrySource for SlowRegistry {
@@ -427,17 +465,129 @@ impl RegistrySource for SlowRegistry {
         &'a self, package: &'a str, endpoint: Option<&'a str>, grants: &'a Grants,
     ) -> BoxFuture<'a, Result<Vec<u8>, omnia::Error>> {
         Box::pin(async move {
-            assert_eq!(package, DEADLINE_ECHO_PACKAGE);
+            assert_eq!(package, self.package);
             assert_eq!(endpoint, None, "a declared package names no registry of its own");
             assert_eq!(
                 *grants,
                 Grants::all(),
                 "a declared package is the deployment's word, held to no guest's grants"
             );
-            tokio::time::sleep(self.delay).await;
+            let wait = self.wait.lock().expect("registry script").take().expect("one request");
+            wait.await;
             Ok(self.bytes.clone())
         })
     }
+}
+
+#[tokio::test]
+async fn busy_client() {
+    const PACKAGE: &str = "test:handler-echo@1.0.0";
+    const SLOW: [&str; 3] = ["slow:one", "slow:two", "slow:three"];
+
+    let metrics = Metrics::install();
+    let (server, addr, _) = serve(ConnectOptions::default()).await;
+    let (loading, started) = oneshot::channel();
+    let (release, wait) = oneshot::channel();
+    let registry = SlowRegistry {
+        package: PACKAGE,
+        bytes: std::fs::read(test_programs::WEBSOCKET_HANDLER_ECHO).expect("guest bytes"),
+        wait: Mutex::new(Some(
+            async move {
+                loading.send(()).expect("the clients are waiting");
+                wait.await.expect("the clients have sent");
+            }
+            .boxed(),
+        )),
+    };
+    let runtime = Deployment::new()
+        .entry(GuestEntry::package(PACKAGE).route_websocket("busy"))
+        .options(RuntimeOptions {
+            max_concurrent_invocations: Some(2),
+            ..RuntimeOptions::default()
+        })
+        .boot(Backends::new(server), |deployment| {
+            deployment.registry_source(registry);
+            deployment.host::<WasiWebSocket>()?;
+            deployment.host::<WasiOtel>()?;
+            Ok(())
+        })
+        .await
+        .expect("runtime boots");
+
+    let clients = async {
+        let mut busy = connect(addr, "/busy").await;
+        let mut other = connect(addr, "/busy").await;
+        busy.send(Message::text(SLOW[0])).await.expect("the first peer sends");
+        started.await.expect("the first event loads the guest");
+
+        // the other connection reaches the handler while the guest loads
+        other.send(Message::text("other")).await.expect("the second peer sends");
+        while metrics.count("event_counter") < 2 {
+            tokio::task::yield_now().await;
+        }
+
+        // the busy connection's later messages wait unread
+        for &text in &SLOW[1..] {
+            busy.send(Message::text(text)).await.expect("the first peer sends again");
+        }
+        release.send(()).expect("release the package");
+        assert_eq!(receive(&mut other).await, Message::text("other"));
+        for text in SLOW {
+            assert_eq!(receive(&mut busy).await, Message::text(text));
+        }
+        runtime.shutdown();
+    };
+    let (outcome, ()) = tokio::join!(WasiWebSocket::run(&runtime), async {
+        tokio::time::timeout(Duration::from_secs(30), clients).await.expect("clients finish");
+    });
+    outcome.expect("the trigger stops");
+    assert_eq!(metrics.count("invocations_refused"), 0);
+}
+
+// Dropping `handle` while its guest loads still lets the connection read its
+// next message.
+#[tokio::test]
+async fn cancelled_handle() {
+    const PACKAGE: &str = "test:handler-echo@1.0.0";
+
+    let (server, addr, mut events) = serve(ConnectOptions::default()).await;
+    let (loading, started) = oneshot::channel();
+    let registry = SlowRegistry {
+        package: PACKAGE,
+        bytes: Vec::new(),
+        wait: Mutex::new(Some(
+            async move {
+                loading.send(()).expect("the test is waiting");
+                future::pending::<()>().await;
+            }
+            .boxed(),
+        )),
+    };
+    let runtime = Deployment::new()
+        .entry(GuestEntry::package(PACKAGE).route_websocket("busy"))
+        .boot(Backends::new(server), |deployment| {
+            deployment.registry_source(registry);
+            deployment.host::<WasiWebSocket>()?;
+            deployment.host::<WasiOtel>()?;
+            Ok(())
+        })
+        .await
+        .expect("runtime boots");
+    let handler = WebSocketHandler::new(&runtime)
+        .expect("websocket routes consistent")
+        .expect("a guest takes the websocket route");
+
+    let mut peer = connect(addr, "/busy").await;
+    peer.send(Message::text("first")).await.expect("the peer sends");
+    let first = next(&mut events).await;
+    tokio::select! {
+        _ = handler.handle(first) => panic!("the guest never finishes loading"),
+        started = started => started.expect("the event loads the guest"),
+    }
+
+    peer.send(Message::text("second")).await.expect("the peer sends again");
+    assert_eq!(next(&mut events).await.data, b"second");
+    runtime.shutdown();
 }
 
 // A declared guest loads at its first event, and the registry takes `LOAD` to
@@ -454,7 +604,11 @@ async fn websocket_deadline_echo() {
         .entry(GuestEntry::package(DEADLINE_ECHO_PACKAGE).route_websocket("deadline"))
         .guest_timeout(GUEST_TIMEOUT)
         .boot(Backends::new(server), |deployment| {
-            deployment.registry_source(SlowRegistry { bytes, delay: LOAD });
+            deployment.registry_source(SlowRegistry {
+                package: DEADLINE_ECHO_PACKAGE,
+                bytes,
+                wait: Mutex::new(Some(async { tokio::time::sleep(LOAD).await }.boxed())),
+            });
             deployment.host::<WasiWebSocket>()?;
             deployment.host::<WasiOtel>()?;
             Ok(())
@@ -605,16 +759,44 @@ fn epoch_millis(instant: SystemTime) -> u64 {
 }
 
 #[tokio::test]
+async fn direct_readers() {
+    let (server, addr, mut reader) = serve(ConnectOptions::default()).await;
+    let mut observer = server.events().await.expect("second subscription");
+    let mut peer = connect(addr, "/").await;
+    peer.send(Message::text("one")).await.expect("first send");
+    peer.send(Message::text("two")).await.expect("second send");
+
+    let first = next(&mut reader).await;
+    assert_eq!(next(&mut observer).await.data, first.data);
+    server.handled(&first);
+    tokio::time::timeout(Duration::from_millis(200), reader.next())
+        .await
+        .expect_err("the observer has not acknowledged the first message");
+
+    // unsubscribing releases only this observer's outstanding delivery
+    drop(observer);
+    let second = next(&mut reader).await;
+    assert_eq!(second.data, b"two");
+    server.handled(&second);
+    peer.send(Message::Close(None)).await.expect("the peer closes");
+    assert_eq!(receive(&mut peer).await, Message::Close(None));
+}
+
+#[tokio::test]
 async fn websocket_close() {
     let (server, addr, mut events) = serve(ConnectOptions::default()).await;
 
     // each peer speaks first, so the test learns its connection's id
     let mut first = connect(addr, "/").await;
     first.send(Message::text("hello")).await.expect("the first peer sends");
-    let one = next(&mut events).await.socket_addr.expect("the event names its connection");
+    let event = next(&mut events).await;
+    server.handled(&event);
+    let one = event.socket_addr.expect("the event names its connection");
     let mut second = connect(addr, "/").await;
     second.send(Message::text("hello")).await.expect("the second peer sends");
-    let two = next(&mut events).await.socket_addr.expect("the event names its connection");
+    let event = next(&mut events).await;
+    server.handled(&event);
+    let two = event.socket_addr.expect("the event names its connection");
 
     let status = Deployment::new()
         .guest("guest", test_programs::WEBSOCKET_CLOSE)
