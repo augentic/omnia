@@ -1,7 +1,0 @@
-// The key-value provider composed into the guest that runs the contract rows.
-// Exporting `store` and `bucket` drops them from the composite's imports.
-
-world keyvalue-provider {
-    export omnia:keyvalue/store@0.1.0;
-    export omnia:keyvalue/bucket@0.1.0;
-}

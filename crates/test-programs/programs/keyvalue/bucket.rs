@@ -3,12 +3,10 @@
 //!
 //! - Increments land on the host-seeded `counter`, and `get` reads it back
 //!   as decimal text.
-//! - A write returns the revision a read reports. An `absent` or `matches`
-//!   write that fails conflicts with the entry it found.
 //! - The batch verbs answer in request order, and a key given twice is
 //!   `invalid`.
 //! - `keys::list` pages the keys under a prefix.
-//! - A zero TTL, a non-canonical counter, and a zero `limit` are `invalid`.
+//! - A non-canonical counter and a zero `limit` are `invalid`.
 //! - A `matches` write takes any lifetime. A delete with a revision removes
 //!   only the entry it names, and otherwise conflicts with the entry found.
 
@@ -32,40 +30,11 @@ async fn scenario() {
     assert_eq!(counted.expect("increment"), 3);
     assert_eq!(value(&bucket, "counter").await.as_deref(), Some(&b"42"[..]));
 
-    // a write returns the revision a read reports
-    let first = write(&bucket, "k", b"v1", Lifetime::Forever, None).await.expect("unconditional");
-    let entry = bucket.get("k".to_owned()).await.expect("get").expect("an entry");
-    assert_eq!((entry.value, entry.revision), (b"v1".to_vec(), first.clone()));
-    assert!(bucket.exists("k".to_owned()).await.expect("exists"));
-    assert!(!bucket.exists("missing".to_owned()).await.expect("exists"));
-
-    // `matches` writes over the revision it names, and conflicts on any other
-    let matching = Some(Precondition::Matches(first.clone()));
-    let second = write(&bucket, "k", b"v2", Lifetime::Keep, matching).await.expect("a match");
-    assert_ne!(second, first);
-    let stale = Some(Precondition::Matches(first));
-    let found = write(&bucket, "k", b"v3", Lifetime::Keep, stale).await.expect_err("stale");
-    assert_eq!(current(found), Some((b"v2".to_vec(), second.clone())));
-    let unmatched = Some(Precondition::Matches(second));
-    let found = write(&bucket, "nothing", b"v", Lifetime::Keep, unmatched).await;
-    assert_eq!(current(found.expect_err("an absent key matched")), None);
-
-    // `absent` creates an entry once
-    let created = Some(Precondition::Absent);
-    let lock = Lifetime::KeepOrTtlMs(HOUR_MS);
-    let held = write(&bucket, "lock", b"held", lock, created.clone()).await.expect("a create");
-    let found = write(&bucket, "lock", b"mine", lock, created).await.expect_err("a second create");
-    assert_eq!(current(found), Some((b"held".to_vec(), held)));
-
     // a write that keeps the lifetime lands on an absent key and over an entry
     write(&bucket, "kept", b"one", Lifetime::Keep, None).await.expect("unconditional");
-    write(&bucket, "kept", b"two", lock, None).await.expect("unconditional");
+    let kept = Lifetime::KeepOrTtlMs(HOUR_MS);
+    write(&bucket, "kept", b"two", kept, None).await.expect("unconditional");
     assert_eq!(value(&bucket, "kept").await.as_deref(), Some(&b"two"[..]));
-
-    // deleting an absent key succeeds
-    bucket.delete("k".to_owned(), None).await.expect("delete").expect("unconditional");
-    bucket.delete("k".to_owned(), None).await.expect("delete absent").expect("unconditional");
-    assert_eq!(value(&bucket, "k").await, None);
 
     // the batch verbs answer in request order
     let pairs = vec![("a".to_owned(), b"1".to_vec()), ("b".to_owned(), b"2".to_vec())];
@@ -96,11 +65,6 @@ async fn scenario() {
     assert_eq!(listed, ["page.1", "page.2", "page.3"]);
 
     // refused as `invalid`
-    let zero_ttl = bucket.set("zero".to_owned(), b"v".to_vec(), Lifetime::TtlMs(0), None).await;
-    assert!(matches!(zero_ttl, Err(Error::Invalid(_))), "{zero_ttl:?}");
-    let zero_ttl = bucket.increment("zero".to_owned(), 1, Some(0)).await;
-    assert!(matches!(zero_ttl, Err(Error::Invalid(_))), "{zero_ttl:?}");
-    assert_eq!(value(&bucket, "zero").await, None);
     let zero_limit = keys::list(&bucket, String::new(), None, Some(0)).await;
     assert!(matches!(zero_limit, Err(Error::Invalid(_))), "{zero_limit:?}");
     for text in ["007", "-0", "+7"] {

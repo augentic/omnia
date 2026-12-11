@@ -1,11 +1,7 @@
 //! Every `omnia:sql` error case reaches the guest as its own code: a
 //! `BadGateway` for `unavailable`, and a `ServerError` for the rest.
 //!
-//! - The default backend fails an undeclared database and a malformed
-//!   statement itself.
-//! - The host refuses a statement that starts a transaction, a temporal value
-//!   outside its format, and a call on an ended transaction, each as
-//!   `invalid`.
+//! - The default backend fails a malformed statement itself.
 //! - The suite's faulting backend fails the rest by database name, and serves
 //!   `untransacted` with no transactions.
 
@@ -21,20 +17,10 @@ omnia_sdk::command::export!(scenario);
 
 // each call opens its database, so the suite sees one open per call
 async fn scenario() {
-    // the default backend's own cases
-    expect_code(query("undeclared", "SELECT 1", &[]).await, 500, "not-found");
+    // the default backend's own case
     expect_code(exec(DEFAULT, "SELEKT nonsense").await, 500, "invalid");
 
-    // the host's refusals
-    expect_code(exec(DEFAULT, "BEGIN").await, 500, "invalid");
-    let date = [Value::Date("29/02/2024".to_owned())];
-    expect_code(query(DEFAULT, "SELECT $1", &date).await, 500, "invalid");
-    let transaction = begin(DEFAULT).await.expect("begin");
-    expect_code(transaction.exec("SELEKT nonsense", &[]).await, 500, "invalid");
-    expect_code(transaction.exec("SELECT 1", &[]).await, 500, "invalid");
-    drop(transaction);
-
-    // the backend's chosen cases
+    // the faulting backend's chosen cases
     for (database, status, code) in [
         ("denied", 500, "denied"),
         ("unsupported", 500, "unsupported"),

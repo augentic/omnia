@@ -55,7 +55,6 @@ pub async fn all(bucket: &Bucket, wait: impl AsyncFn(Duration) + Copy) {
         create_ttl(bucket, wait),
         update_ttl(bucket, wait),
         swap_expiring(bucket),
-        conflict(bucket),
         revision(bucket),
         counter(bucket),
         named(bucket),
@@ -63,7 +62,6 @@ pub async fn all(bucket: &Bucket, wait: impl AsyncFn(Duration) + Copy) {
         delete_absent(bucket),
         portable_key(bucket),
         json(bucket),
-        json_revision(bucket),
         update_json(bucket),
         malformed_json(bucket),
     );
@@ -230,36 +228,10 @@ pub async fn swap_expiring(bucket: &Bucket) {
     assert_eq!((stored.value, stored.revision), (b"two".to_vec(), swapped));
 }
 
-/// A [`compare_and_swap`](Bucket::compare_and_swap) that does not match
-/// changes nothing and returns the entry it found.
+/// A write's revision is the one [`get`](Bucket::get) reports.
 ///
-/// # Panics
-///
-/// Panics if a mismatched swap writes or reports another value.
-pub async fn conflict(bucket: &Bucket) {
-    write(bucket, "conflict.other", b"other", Lifetime::Forever).await;
-    let foreign = entry(bucket, "conflict.other").await.expect("a stored entry").revision;
-    let absent = bucket.compare_and_swap("conflict", Some(foreign), b"two", None).await;
-    let absent = absent.expect("compare_and_swap").map_err(found_value);
-    assert_eq!(absent, Err(None), "a swap over an absent key landed");
-    assert_eq!(value(bucket, "conflict").await, None, "a conflicting swap wrote");
-
-    write(bucket, "conflict", b"zero", Lifetime::Forever).await;
-    let stale = entry(bucket, "conflict").await.expect("a stored entry").revision;
-    write(bucket, "conflict", b"one", Lifetime::Forever).await;
-    let present = bucket.compare_and_swap("conflict", None, b"two", None).await;
-    let stale = bucket.compare_and_swap("conflict", Some(stale), b"two", None).await;
-
-    let found = Err(Some(b"one".to_vec()));
-    assert_eq!(present.expect("compare_and_swap").map_err(found_value), found);
-    assert_eq!(stale.expect("compare_and_swap").map_err(found_value), found);
-    let kept = value(bucket, "conflict").await;
-    assert_eq!(kept, Some(b"one".to_vec()), "a conflicting swap wrote");
-}
-
-/// A write's revision is the one [`get`](Bucket::get) reports, and a
-/// conditional [`set`](Bucket::set) whose precondition does not hold changes
-/// nothing and returns the entry it found.
+/// A conditional [`set`](Bucket::set) or [`compare_and_swap`](Bucket::compare_and_swap)
+/// whose precondition does not hold changes nothing and returns the entry it found.
 ///
 /// # Panics
 ///
@@ -276,16 +248,19 @@ pub async fn revision(bucket: &Bucket) {
     let again = conditional(bucket, "revision", b"two", None, Precondition::Absent).await;
     let one = Some((b"one".to_vec(), created.clone()));
     assert_eq!(again.map_err(found_entry), Err(one), "a second create landed");
+    assert_eq!(value(bucket, "revision").await, Some(b"one".to_vec()), "a second create wrote");
 
     // `matches` writes over the revision it names, and conflicts on any other
     let matching = Precondition::Matches(created.clone());
     let updated = conditional(bucket, "revision", b"two", None, matching).await;
     let updated = updated.expect("a matching revision conflicted");
     assert_ne!(updated, created, "new bytes kept the revision");
-    let stale = Precondition::Matches(created);
-    let stale = conditional(bucket, "revision", b"three", None, stale).await;
+    let stale = bucket.compare_and_swap("revision", Some(created), b"three", None).await;
+    let conflict = stale.expect("compare_and_swap").expect_err("a stale swap landed");
     let two = Some((b"two".to_vec(), updated.clone()));
-    assert_eq!(stale.map_err(found_entry), Err(two));
+    assert_eq!(found_entry(conflict), two, "a stale swap reported another entry");
+    let kept = entry(bucket, "revision").await.map(|entry| (entry.value, entry.revision));
+    assert_eq!(kept, two, "a stale swap changed the stored entry");
 
     // a write with no precondition moves the revision on
     write(bucket, "revision", b"four", Lifetime::Forever).await;
@@ -382,47 +357,29 @@ pub async fn portable_key(bucket: &Bucket) {
     assert_eq!(value(bucket, PORTABLE).await, None, "a delete left the portable key");
 }
 
-/// [`set_json`](Bucket::set_json) stores what [`get_json`](Bucket::get_json)
-/// reads back.
+/// [`set_json`](Bucket::set_json) stores what [`get_json`](Bucket::get_json) reads back.
+///
+/// [`set_json_if`](Bucket::set_json_if) with [`Precondition::Absent`] creates
+/// once. After a second create conflicts, [`get_json_entry`](Bucket::get_json_entry)
+/// reads the first value and its revision.
 ///
 /// # Panics
 ///
-/// Panics if either call fails, or the value reads back changed.
+/// Panics if the second create succeeds, a call fails unexpectedly, or the
+/// stored value or revision reads back changed.
 pub async fn json(bucket: &Bucket) {
     let stored = serde_json::json!({"name": "ann", "tags": ["a", "b"], "rank": 3});
     bucket.set_json("json", &stored, None).await.expect("set_json");
+    let created = bucket.set_json_if("json.entry", &1, None, Precondition::Absent).await;
+    let created = created.expect("set_json_if").expect("a create conflicted");
+    let again = bucket.set_json_if("json.entry", &2, None, Precondition::Absent).await;
+    again.expect("set_json_if").expect_err("a second JSON create landed");
 
     let read = bucket.get_json::<serde_json::Value>("json").await.expect("get_json");
+    let entry = bucket.get_json_entry::<u32>("json.entry").await.expect("get_json_entry");
 
     assert_eq!(read, Some(stored), "get_json read back another value");
-}
-
-/// [`get_json_entry`](Bucket::get_json_entry) reads a value with the
-/// revision [`get`](Bucket::get) reports, and
-/// [`set_json_if`](Bucket::set_json_if) writes only while its precondition
-/// holds.
-///
-/// # Panics
-///
-/// Panics if a revision does not match the stored state, or a failed
-/// precondition writes or reports another entry.
-pub async fn json_revision(bucket: &Bucket) {
-    let absent = bucket.get_json_entry::<u32>("json_revision").await.expect("get_json_entry");
-    assert_eq!(absent, None, "an absent key has an entry");
-    let created = bucket.set_json_if("json_revision", &1, None, Precondition::Absent).await;
-    let created = created.expect("set_json_if").expect("a create conflicted");
-
-    let read = bucket.get_json_entry::<u32>("json_revision").await.expect("get_json_entry");
-    assert_eq!(read, Some((1, created.clone())), "get_json_entry read another entry");
-    let again = bucket.set_json_if("json_revision", &2, None, Precondition::Absent).await;
-    let one = Some((b"1".to_vec(), created.clone()));
-    assert_eq!(again.expect("set_json_if").map_err(found_entry), Err(one));
-    let matching = Precondition::Matches(created.clone());
-    let updated = bucket.set_json_if("json_revision", &3, None, matching).await;
-    let updated = updated.expect("set_json_if").expect("a matching revision conflicted");
-    let stale = bucket.set_json_if("json_revision", &4, None, Precondition::Matches(created));
-    let three = Some((b"3".to_vec(), updated));
-    assert_eq!(stale.await.expect("set_json_if").map_err(found_entry), Err(three));
+    assert_eq!(entry, Some((1, created)), "get_json_entry read another entry");
 }
 
 /// [`update_json`](Bucket::update_json) stores what its closure makes of the

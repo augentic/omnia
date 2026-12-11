@@ -33,7 +33,6 @@ omnia-test = { workspace = true, features = ["contract"] }
 
 [build-dependencies]
 omnia-test = { workspace = true, features = ["build"] }
-wac-graph.workspace = true
 
 [lints]
 
@@ -50,18 +49,8 @@ path = "programs/blobstore/container.rs"
 crate-type = ["cdylib"]
 
 [[example]]
-name = "blobstore_deleted"
-path = "programs/blobstore/deleted.rs"
-crate-type = ["cdylib"]
-
-[[example]]
 name = "blobstore_oversized"
 path = "programs/blobstore/oversized.rs"
-crate-type = ["cdylib"]
-
-[[example]]
-name = "blobstore_unstable"
-path = "programs/blobstore/unstable.rs"
 crate-type = ["cdylib"]
 
 [[example]]
@@ -100,18 +89,8 @@ path = "programs/config/served.rs"
 crate-type = ["cdylib"]
 
 [[example]]
-name = "config_settings"
-path = "programs/config/settings.rs"
-crate-type = ["cdylib"]
-
-[[example]]
 name = "docstore_collection"
 path = "programs/docstore/collection.rs"
-crate-type = ["cdylib"]
-
-[[example]]
-name = "docstore_crud_query"
-path = "programs/docstore/crud_query.rs"
 crate-type = ["cdylib"]
 
 [[example]]
@@ -232,11 +211,6 @@ crate-type = ["cdylib"]
 [[example]]
 name = "keyvalue_error_codes"
 path = "programs/keyvalue/error_codes.rs"
-crate-type = ["cdylib"]
-
-[[example]]
-name = "keyvalue_provider"
-path = "programs/keyvalue/provider.rs"
 crate-type = ["cdylib"]
 
 [[example]]
@@ -555,11 +529,6 @@ path = "programs/sql/backend_defaults.rs"
 crate-type = ["cdylib"]
 
 [[example]]
-name = "sql_bindings"
-path = "programs/sql/bindings.rs"
-crate-type = ["cdylib"]
-
-[[example]]
 name = "sql_confinement"
 path = "programs/sql/confinement.rs"
 crate-type = ["cdylib"]
@@ -590,11 +559,6 @@ path = "programs/sql/sql_db.rs"
 crate-type = ["cdylib"]
 
 [[example]]
-name = "sql_transaction_scope"
-path = "programs/sql/transaction_scope.rs"
-crate-type = ["cdylib"]
-
-[[example]]
 name = "sql_transactions"
 path = "programs/sql/transactions.rs"
 crate-type = ["cdylib"]
@@ -607,11 +571,6 @@ crate-type = ["cdylib"]
 [[example]]
 name = "vault_error_codes"
 path = "programs/vault/error_codes.rs"
-crate-type = ["cdylib"]
-
-[[example]]
-name = "vault_locker"
-path = "programs/vault/locker.rs"
 crate-type = ["cdylib"]
 
 [[example]]

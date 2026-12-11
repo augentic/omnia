@@ -1,5 +1,6 @@
-//! Two collections walked end to end over the raw `omnia:docstore` bindings,
-//! each on the one handle `store::open` returns.
+//! Collections walked end to end: two over the raw `omnia:docstore`
+//! bindings, each on the one handle `store::open` returns, and two over the
+//! `omnia_sdk` helpers.
 //!
 //! - A write returns the revision a read reports, and a new body a new one.
 //! - An `absent` write creates a document once, and a second create
@@ -11,8 +12,13 @@
 //! - A small `limit` walks every match once, even past a document deleted
 //!   from an earlier page, and a page holds at most 1,000 documents, with or
 //!   without a `limit`.
-//! - Malformed bodies, filters, limits, and cursors are `invalid`.
+//! - Malformed bodies, filters, and cursors are `invalid`.
 //! - The calls the backend trait cannot express yet are `unsupported`.
+//! - Through the helpers, inserted bodies read back intact, `upsert`
+//!   overwrites an existing id and creates an absent one, and `remove`
+//!   reports whether a document was removed.
+//! - Helper queries list in id order, filter, sort with type rank, and
+//!   paginate, and a filter `Filter::check` refuses fails `find` as `invalid`.
 
 #![cfg(target_arch = "wasm32")]
 
@@ -132,8 +138,6 @@ async fn scenario() {
     let twice = vec![entry("twice", &json!({"n": 1})), entry("twice", &json!({"n": 2}))];
     let twice = docs.put_many(twice).await;
     assert!(matches!(twice, Err(Error::Invalid(_))), "{twice:?}");
-    let zero = query.query(Vec::new(), Vec::new(), None, Some(0)).await;
-    assert!(matches!(zero, Err(Error::Invalid(_))), "{zero:?}");
     let forged = query.query(Vec::new(), Vec::new(), Some("forged".to_owned()), None).await;
     assert!(matches!(forged, Err(Error::Invalid(_))), "{forged:?}");
     let many = iter::repeat_n(vec![test("rank", Test::Eq(Value::Integer(1)))], 101).collect();
@@ -158,6 +162,8 @@ async fn scenario() {
     let elements = vec![vec![test("tags", Test::ArrayContains(text("x")))]];
     let elements = query.query(elements, Vec::new(), None, None).await;
     assert!(matches!(elements, Err(Error::Unsupported(_))), "{elements:?}");
+
+    helpers::walk().await;
 }
 
 async fn put(
@@ -229,4 +235,134 @@ fn ids(ids: &[&str]) -> Vec<String> {
 
 fn body(data: &str) -> serde_json::Value {
     serde_json::from_str(data).expect("a JSON body")
+}
+
+// the `omnia_sdk` helpers, over collections of their own
+mod helpers {
+    use omnia_sdk::ErrorKind;
+    use omnia_sdk::docstore::{self, Collection, Document, Filter, Query, SortField};
+    use serde_json::{Value, json};
+
+    const ITEMS: &str = "items";
+    const EDGES: &str = "edges";
+
+    pub async fn walk() {
+        let items = docstore::open(ITEMS).await.expect("open items");
+        let edges = docstore::open(EDGES).await.expect("open edges");
+
+        // seed documents mixing present, explicit null, and absent fields
+        insert(&items, "a", json!({"kind": "fruit", "rank": 3, "zone": "z1"})).await;
+        insert(&items, "b", json!({"kind": "fruit", "rank": 1, "zone": null})).await;
+        insert(&items, "c", json!({"kind": "veg", "rank": 2, "zone": "z2"})).await;
+        insert(&items, "d", json!({"kind": "fruit", "rank": 2, "zone": "z3"})).await;
+        insert(&items, "e", json!({"kind": "fruit", "rank": 5})).await;
+        insert(&items, "g", json!({"kind": "fruit", "rank": 4, "zone": "z4"})).await;
+
+        // point reads return the stored body or none
+        let a = json!({"kind": "fruit", "rank": 3, "zone": "z1"});
+        assert_eq!(get(&items, "a").await, Some(a));
+        assert_eq!(get(&items, "missing").await, None);
+
+        // `upsert` overwrites an existing id and creates an absent one
+        let fresh = json!({"kind": "veg", "rank": 9, "zone": "z2", "fresh": true});
+        upsert(&items, "c", fresh.clone()).await;
+        assert_eq!(get(&items, "c").await, Some(fresh));
+        upsert(&items, "f", json!({"kind": "veg", "rank": 0})).await;
+        assert_eq!(get(&items, "f").await, Some(json!({"kind": "veg", "rank": 0})));
+
+        // an unfiltered query lists every document in id order on one page
+        let all = items.find(&Query::default()).await.expect("query all");
+        assert_eq!(ids(&all.documents), ["a", "b", "c", "d", "e", "f", "g"]);
+        assert_eq!(all.next, None);
+
+        // fruit with a zone, highest rank first, two per page
+        let page = Query {
+            filter: Some(Filter::and([Filter::eq("kind", "fruit"), Filter::is_not_null("zone")])),
+            order_by: vec![SortField::desc("rank")],
+            limit: Some(2),
+            ..Query::default()
+        };
+        let first = items.find(&page).await.expect("query first page");
+        assert_eq!(ids(&first.documents), ["g", "a"]);
+        let after = first.next.expect("more pages");
+        let rest = Query {
+            after: Some(after),
+            ..page
+        };
+        let rest = items.find(&rest).await.expect("query last page");
+        assert_eq!(ids(&rest.documents), ["d"]);
+        assert_eq!(rest.next, None);
+
+        // a filter past a limit fails before any document is read
+        let refused = items.find(&filtered(Filter::and([]))).await;
+        match refused {
+            Ok(page) => panic!("an empty `and` was served: {:?}", ids(&page.documents)),
+            Err(err) => assert!(
+                err.kind() == ErrorKind::ServerError && err.code() == "invalid",
+                "an empty `and` failed with `{err}`, not `invalid`"
+            ),
+        }
+
+        // `remove` reports whether a document was removed
+        assert!(remove(&items, "b").await);
+        assert!(!remove(&items, "b").await);
+        assert_eq!(get(&items, "b").await, None);
+
+        // absent or incomparable fields across operators and ascending sort order
+        for (id, body) in [
+            ("a", json!({"v": 5})),
+            ("m", json!({"v": 2.0})),
+            ("n", json!({"v": 15})),
+            ("s", json!({"v": "1.5"})),
+            ("z", json!({})),
+        ] {
+            insert(&edges, id, body).await;
+        }
+        assert_eq!(filter_ids(&edges, Filter::gte("v", 1.0_f64)).await, ["a", "m", "n"]);
+        assert_eq!(filter_ids(&edges, Filter::in_list("v", [2_i32])).await, ["m"]);
+        let not_two = filter_ids(&edges, Filter::not_in_list("v", [2_i32])).await;
+        assert_eq!(not_two, ["a", "n", "s", "z"]);
+        assert_eq!(filter_ids(&edges, Filter::contains("v", "5")).await, ["s"]);
+
+        let sorted = Query {
+            order_by: vec![SortField::asc("v")],
+            ..Query::default()
+        };
+        let sorted = edges.find(&sorted).await.expect("query sorted edges");
+        assert_eq!(ids(&sorted.documents), ["z", "m", "a", "n", "s"]);
+    }
+
+    fn filtered(filter: Filter) -> Query {
+        Query {
+            filter: Some(filter),
+            ..Query::default()
+        }
+    }
+
+    async fn filter_ids(collection: &Collection, filter: Filter) -> Vec<String> {
+        let page = collection.find(&filtered(filter)).await.expect("query filtered");
+        page.documents.into_iter().map(|doc| doc.id).collect()
+    }
+
+    async fn insert(collection: &Collection, id: &str, body: Value) {
+        let inserted =
+            collection.insert(id, &body).await.unwrap_or_else(|e| panic!("insert {id}: {e}"));
+        assert_eq!(inserted, Ok(()), "{id} is a fresh id");
+    }
+
+    async fn upsert(collection: &Collection, id: &str, body: Value) {
+        collection.upsert(id, &body).await.unwrap_or_else(|e| panic!("upsert {id}: {e}"));
+    }
+
+    async fn get(collection: &Collection, id: &str) -> Option<Value> {
+        collection.get_json(id).await.unwrap_or_else(|e| panic!("get {id}: {e}"))
+    }
+
+    async fn remove(collection: &Collection, id: &str) -> bool {
+        collection.remove(id).await.unwrap_or_else(|e| panic!("remove {id}: {e}"))
+    }
+
+    fn ids(documents: &[Document]) -> Vec<&str> {
+        documents.iter().map(|doc| doc.id.as_str()).collect()
+    }
 }

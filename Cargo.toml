@@ -90,7 +90,6 @@ tracing = "0.1.44"
 tracing-opentelemetry = { version = "0.34.0", default-features = false }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["env-filter", "fmt"] }
 trybuild = "1"
-wac-graph = "0.12.0"
 wasip3 = { version = "0.11.0", features = ["http-compat"] }
 wasm-metadata = { version = "0.264.0", default-features = false, features = ["oci"] }
 wasm-pkg-client = "0.16.3"

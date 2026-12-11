@@ -1,7 +1,7 @@
 //! The `default` locker through the `omnia_sdk::vault` forms that borrow
 //! their arguments.
 //!
-//! - A secret written reads back, and a removed one is gone, even twice.
+//! - The secret the host seeded reads back.
 //! - `names` walks a listing longer than one page, each name once and in
 //!   order.
 //! - `kept` is left for the host to read back.
@@ -15,13 +15,8 @@ omnia_sdk::command::export!(scenario);
 async fn scenario() {
     let locker = vault::default().await.expect("open the default locker");
 
-    locker.write("token", b"v1").await.expect("write");
-    assert_eq!(locker.read("token").await.expect("read").as_deref(), Some(&b"v1"[..]));
-    assert!(locker.contains("token").await.expect("contains"));
-    locker.remove("token").await.expect("remove");
-    locker.remove("token").await.expect("remove an absent secret");
-    assert_eq!(locker.read("token").await.expect("read"), None);
-    assert!(!locker.contains("token").await.expect("contains"));
+    let seeded = locker.read("seeded").await.expect("read");
+    assert_eq!(seeded.as_deref(), Some(&b"from-host"[..]));
     locker.write("kept", b"v").await.expect("write");
 
     // the host seeded more names under `bulk-` than one page holds

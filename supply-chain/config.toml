@@ -623,10 +623,6 @@ criteria = "safe-to-deploy"
 version = "4.0.0"
 criteria = "safe-to-run"
 
-[[exemptions.petgraph]]
-version = "0.6.5"
-criteria = "safe-to-deploy"
-
 [[exemptions.pin-project]]
 version = "1.2.0"
 criteria = "safe-to-deploy"
@@ -993,14 +989,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.version_check]]
 version = "0.9.5"
-criteria = "safe-to-deploy"
-
-[[exemptions.wac-graph]]
-version = "0.12.0"
-criteria = "safe-to-deploy"
-
-[[exemptions.wac-types]]
-version = "0.12.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.walkdir]]

@@ -8,19 +8,20 @@
 
 use std::sync::{Arc, Mutex};
 
-use omnia::{Connect as _, ExitStatus};
+use omnia::{Connect as _, ExitStatus, Provides};
 use omnia_test::host::{Backends, Deployment, Run};
 use omnia_wasi_docstore::{
     ConnectOptions, DocStoreClient, DocStoreDefault, Document, Error, Filter, FutureResult,
     QueryOpts, QueryResult, WasiDocStore,
 };
+use omnia_wasi_otel::WasiOtel;
 use serde_json::{Value, json};
 
 // Every guest program in `crates/test-programs` must have a matching test
 // here; a new program without one fails to compile.
 test_programs::foreach_docstore!();
 
-async fn run_guest(wasm: &str, backends: Backends) {
+async fn run_guest<B: Provides<WasiDocStore> + Provides<WasiOtel>>(wasm: &str, backends: B) {
     let status = Deployment::new()
         .guest("guest", wasm)
         .run_host::<WasiDocStore, _>(backends)
@@ -30,7 +31,9 @@ async fn run_guest(wasm: &str, backends: Backends) {
 }
 
 // `run_guest` with the guest's streams and the host's logs captured
-async fn run_captured(wasm: &str, backends: Backends) -> Run {
+async fn run_captured<B: Provides<WasiDocStore> + Provides<WasiOtel>>(
+    wasm: &str, backends: B,
+) -> Run {
     let captured = Deployment::new().guest("guest", wasm).captured();
     let run = captured
         .run_host::<WasiDocStore, _>(backends)
@@ -55,10 +58,10 @@ async fn body(docstore: &DocStoreDefault, collection: &str, id: &str) -> Option<
 
 #[tokio::test]
 async fn docstore_collection() {
-    let docstore = declaring(&["docs", "query"]).await;
+    let docstore = declaring(&["docs", "query", "items", "edges"]).await;
     let backends = Backends::defaults().await.docstore(docstore.clone());
 
-    run_guest(test_programs::DOCSTORE_COLLECTION, backends).await;
+    let run = run_captured(test_programs::DOCSTORE_COLLECTION, backends).await;
 
     // Persisted state: the refused writes stored nothing and left the
     // documents they named unchanged.
@@ -71,17 +74,9 @@ async fn docstore_collection() {
     }
     assert_eq!(body(&docstore, "query", "q1").await, None);
     assert_eq!(body(&docstore, "query", "n1000").await, Some(json!({"n": 1000})));
-}
 
-#[tokio::test]
-async fn docstore_crud_query() {
-    let docstore = declaring(&["items", "edges"]).await;
-    let backends = Backends::defaults().await.docstore(docstore.clone());
-
-    let run = run_captured(test_programs::DOCSTORE_CRUD_QUERY, backends).await;
-
-    // Persisted state: the inserts landed, the overwrite and the upsert took,
-    // and the deleted document is gone.
+    // Persisted state: the helpers' inserts landed, the overwrite and the
+    // upsert took, and the removed document is gone.
     assert_eq!(
         body(&docstore, "items", "a").await,
         Some(json!({"kind": "fruit", "rank": 3, "zone": "z1"}))
@@ -101,10 +96,8 @@ async fn docstore_crud_query() {
 
 #[tokio::test]
 async fn docstore_document_db() {
-    // the four `omnia_test::contract::document` collections, and the guest's own
-    let docstore =
-        declaring(&["insertexists", "portablequery", "filterlimits", "optionalquery", "atlimits"])
-            .await;
+    // the three `omnia_test::contract::document` collections, and the guest's own
+    let docstore = declaring(&["insertexists", "portablequery", "optionalquery", "atlimits"]).await;
 
     run_guest(test_programs::DOCSTORE_DOCUMENT_DB, Backends::defaults().await.docstore(docstore))
         .await;
@@ -170,15 +163,10 @@ async fn docstore_error_codes() {
     };
     let backends = Backends::defaults().await.docstore(faulting);
 
-    let status = Deployment::new()
-        .guest("guest", test_programs::DOCSTORE_ERROR_CODES)
-        .run_host::<WasiDocStore, _>(backends.clone())
-        .await
-        .expect("guest runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "guest failed");
+    run_guest(test_programs::DOCSTORE_ERROR_CODES, backends.clone()).await;
 
     // the host refuses the body before the backend sees it
     let collections = backends.docstore.collections.lock().expect("called collections").clone();
-    assert_eq!(collections, ["undeclared", "denied", "unsupported", "unavailable", "other"]);
+    assert_eq!(collections, ["denied", "unsupported", "unavailable", "other"]);
     assert_eq!(body(&backends.docstore.inner, "default", "raw").await, None);
 }

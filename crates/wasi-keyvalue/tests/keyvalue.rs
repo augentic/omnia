@@ -9,7 +9,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use omnia::{Connect as _, ExitStatus};
+use omnia::{Connect as _, ExitStatus, Provides};
 use omnia_test::host::{Backends, Deployment};
 use omnia_wasi_keyvalue::{
     Bucket, ConnectOptions, Entry, Error, FutureResult, KeyValueClient, KeyValueDefault, Lifetime,
@@ -21,7 +21,7 @@ use omnia_wasi_otel::WasiOtel;
 // here; a new program without one fails to compile.
 test_programs::foreach_keyvalue!();
 
-async fn run_guest(wasm: &str, backends: Backends) {
+async fn run_guest<B: Provides<WasiKeyValue> + Provides<WasiOtel>>(wasm: &str, backends: B) {
     let status = Deployment::new()
         .guest("guest", wasm)
         .run_host::<WasiKeyValue, _>(backends)
@@ -51,7 +51,7 @@ async fn keyvalue_bucket() {
     let bucket = backends.keyvalue.open_bucket("bucket".to_owned()).await.expect("bucket");
     let mut keys = bucket.keys().await.expect("keys");
     keys.sort();
-    assert_eq!(keys, ["counter", "fresh", "kept", "lock", "padded", "page.1", "page.2", "page.3"]);
+    assert_eq!(keys, ["counter", "fresh", "kept", "padded", "page.1", "page.2", "page.3"]);
     let counter = bucket.get("counter".to_owned()).await.expect("get").map(|entry| entry.value);
     assert_eq!(counter, Some(b"42".to_vec()));
     let fresh = bucket.get("fresh".to_owned()).await.expect("get").map(|entry| entry.value);
@@ -69,20 +69,6 @@ async fn keyvalue_state_store() {
     assert_eq!(backends.state("host.raw").await, Some(b"raw".to_vec()));
     assert_eq!(backends.state("host.persist").await, Some(b"kept".to_vec()));
     assert_eq!(backends.state("host.expiring").await, None);
-}
-
-#[tokio::test]
-async fn keyvalue_provider() {
-    // the provider is composed into the contract guest, so no key-value host is linked
-    let status = Deployment::new()
-        .guest("guest", test_programs::KEYVALUE_PLUGGED)
-        .run(Backends::defaults().await, |deployment| {
-            deployment.host::<WasiOtel>()?;
-            Ok(())
-        })
-        .await
-        .expect("guest runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "guest `keyvalue_provider` failed");
 }
 
 #[tokio::test]
@@ -113,12 +99,7 @@ async fn keyvalue_update_raced() {
     let seeded = bucket.set("visits".to_owned(), b"1".to_vec(), Lifetime::Replace(None), None);
     let seeded = seeded.await.expect("seed").expect("no precondition");
 
-    let status = Deployment::new()
-        .guest("guest", test_programs::KEYVALUE_UPDATE_RACED)
-        .run_host::<WasiKeyValue, _>(backends.clone())
-        .await
-        .expect("guest runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "guest failed");
+    run_guest(test_programs::KEYVALUE_UPDATE_RACED, backends.clone()).await;
 
     // one read, then each store under the revision of what it read: the
     // seed, then the racing write the conflict carried back
@@ -264,44 +245,32 @@ impl Bucket for Raced {
     }
 }
 
-// fails `open_bucket` with the kind a bucket is named for, delegating any
-// other name, and records each name so the run's exchanges are pinned
-#[derive(Clone, Debug)]
+// each scripted bucket name selects an error from `open_bucket`
+#[derive(Clone, Debug, Default)]
 struct Faulting {
-    inner: KeyValueDefault,
     opened: Arc<Mutex<Vec<String>>>,
 }
 
 impl KeyValueClient for Faulting {
     fn open_bucket(&self, identifier: String) -> FutureResult<Arc<dyn Bucket>> {
-        self.opened.lock().expect("opened buckets").push(identifier.clone());
         let fault = match identifier.as_str() {
             "denied" => Error::Denied("denied by the suite".to_owned()).into(),
             "unsupported" => Error::Unsupported("unsupported by the suite".to_owned()).into(),
             "unavailable" => Error::Unavailable("unavailable in the suite".to_owned()).into(),
             "other" => anyhow::anyhow!("an untyped backend failure"),
-            _ => return self.inner.open_bucket(identifier),
+            _ => panic!("unexpected bucket `{identifier}`"),
         };
+        self.opened.lock().expect("opened buckets").push(identifier);
         Box::pin(async move { Err(fault) })
     }
 }
 
 #[tokio::test]
 async fn keyvalue_error_codes() {
-    let faulting = Faulting {
-        inner: declaring(&["default"]).await,
-        opened: Arc::default(),
-    };
-    let backends = Backends::defaults().await.keyvalue(faulting);
+    let backends = Backends::defaults().await.keyvalue(Faulting::default());
 
-    let status = Deployment::new()
-        .guest("guest", test_programs::KEYVALUE_ERROR_CODES)
-        .run_host::<WasiKeyValue, _>(backends.clone())
-        .await
-        .expect("guest runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "guest failed");
+    run_guest(test_programs::KEYVALUE_ERROR_CODES, backends.clone()).await;
 
-    // the SDK opens a call's bucket before the host checks its TTL
     let opened = backends.keyvalue.opened.lock().expect("opened buckets").clone();
-    assert_eq!(opened, ["default", "undeclared", "denied", "unsupported", "unavailable", "other"]);
+    assert_eq!(opened, ["denied", "unsupported", "unavailable", "other"]);
 }

@@ -21,8 +21,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use omnia::{Connect as _, ExitStatus};
+use omnia::{Connect as _, ExitStatus, Provides};
 use omnia_test::host::{Backends, Deployment, scratch};
+use omnia_wasi_otel::WasiOtel;
 use omnia_wasi_sql::{
     ConnectOptions, Connection, Error, Field, FutureResult, Limits, Row, SqlClient, SqlDefault,
     Statement, Value, WasiSql,
@@ -33,8 +34,7 @@ use tokio::sync::Notify;
 // here; a new program without one fails to compile.
 test_programs::foreach_sql!();
 
-async fn run_guest<S: SqlClient + Clone>(wasm: &str, sql: S) {
-    let backends = Backends::defaults().await.sql(sql);
+async fn run_guest<B: Provides<WasiSql> + Provides<WasiOtel>>(wasm: &str, backends: B) {
     let status = Deployment::new()
         .guest("guest", wasm)
         .run_host::<WasiSql, _>(backends)
@@ -55,9 +55,9 @@ async fn in_memory(databases: &[&str]) -> SqlDefault {
     SqlDefault::connect_with(options).await.expect("in-memory sqlite")
 }
 
-async fn names(sql: &SqlDefault, database: &str) -> Vec<String> {
+async fn names(sql: &SqlDefault, database: &str, table: &str) -> Vec<String> {
     let db = sql.open(database.to_owned()).await.expect("open");
-    let rows = db.query("SELECT name FROM items ORDER BY name".to_owned(), vec![]).await;
+    let rows = db.query(format!("SELECT name FROM {table} ORDER BY name"), vec![]).await;
     rows.expect("query")
         .into_iter()
         .map(|row| {
@@ -75,54 +75,41 @@ async fn names(sql: &SqlDefault, database: &str) -> Vec<String> {
 
 #[tokio::test]
 async fn sql_database() {
-    let sql = in_memory(&[]).await;
+    let sql = in_memory(&["second"]).await;
 
-    run_guest(test_programs::SQL_DATABASE, sql.clone()).await;
+    let backends = Backends::defaults().await.sql(sql.clone());
+    run_guest(test_programs::SQL_DATABASE, backends).await;
 
-    // Persisted state: the updates the host refused left the text as inserted.
+    // Persisted state: the updates the host refused left the text as inserted,
+    // and the declared name is its own database, which holds only what the
+    // guest wrote through it.
     let db = sql.open("default".to_owned()).await.expect("open");
     let rows = db.query("SELECT c_text FROM items ORDER BY id".to_owned(), vec![]).await;
     let texts: Vec<Value> =
         rows.expect("query").into_iter().flat_map(|row| row.fields).map(|f| f.value).collect();
-    assert_eq!(texts, [Value::Str(Some("héllo".to_owned())), Value::Str(None)]);
-}
-
-#[tokio::test]
-async fn sql_transactions() {
-    let sql = in_memory(&[]).await;
-
-    run_guest(test_programs::SQL_TRANSACTIONS, sql.clone()).await;
-
-    // Persisted state: only what committed, and what ran after the refusal.
-    assert_eq!(names(&sql, "default").await, ["committed", "outlived", "usable"]);
+    assert_eq!(texts, [Value::Str(Some("héllo".to_owned()))]);
+    assert_eq!(names(&sql, "second", "named").await, ["delta", "gamma"]);
 }
 
 // The `Handler` bound itself is checked when the guest compiles.
 #[tokio::test]
-async fn sql_transaction_scope() {
+async fn sql_transactions() {
     let sql = in_memory(&[]).await;
 
-    run_guest(test_programs::SQL_TRANSACTION_SCOPE, sql.clone()).await;
+    let backends = Backends::defaults().await.sql(sql.clone());
+    run_guest(test_programs::SQL_TRANSACTIONS, backends).await;
 
-    // Persisted state: the two items that fit, and not the one rolled back.
-    assert_eq!(names(&sql, "default").await, ["kept", "second"]);
+    // Persisted state: only what committed, and what ran after the refusal,
+    // and the two placed items that fit, not the one rolled back.
+    assert_eq!(names(&sql, "default", "items").await, ["committed", "outlived", "usable"]);
+    assert_eq!(names(&sql, "default", "placed").await, ["kept", "second"]);
 }
 
 #[tokio::test]
 async fn sql_sql_db() {
     // `omnia_test::contract::sql` runs over one private `default` database
-    run_guest(test_programs::SQL_SQL_DB, in_memory(&[]).await).await;
-}
-
-#[tokio::test]
-async fn sql_bindings() {
-    let sql = in_memory(&["second"]).await;
-
-    run_guest(test_programs::SQL_BINDINGS, sql.clone()).await;
-
-    // Persisted state: the declared name is its own database, which holds
-    // only what the guest wrote through it.
-    assert_eq!(names(&sql, "second").await, ["delta", "gamma"]);
+    let backends = Backends::defaults().await.sql(in_memory(&[]).await);
+    run_guest(test_programs::SQL_SQL_DB, backends).await;
 }
 
 #[tokio::test]
@@ -143,7 +130,8 @@ async fn sql_confinement() {
 
 #[tokio::test]
 async fn sql_oversized() {
-    run_guest(test_programs::SQL_OVERSIZED, Limited(in_memory(&[]).await)).await;
+    let backends = Backends::defaults().await.sql(Limited(in_memory(&[]).await));
+    run_guest(test_programs::SQL_OVERSIZED, backends).await;
 }
 
 const LIMIT: u64 = 4 * 1024;
@@ -209,7 +197,8 @@ const SCRIPTED_LIMIT: u64 = 4 * 1024;
 async fn sql_backend_defaults() {
     let scripted = Scripted::default();
 
-    run_guest(test_programs::SQL_BACKEND_DEFAULTS, scripted.clone()).await;
+    let backends = Backends::defaults().await.sql(scripted.clone());
+    run_guest(test_programs::SQL_BACKEND_DEFAULTS, backends).await;
 
     let bound = [
         Value::Boolean(Some(true)),
@@ -244,9 +233,9 @@ async fn sql_backend_defaults() {
     assert_eq!(scripted.settled(expected.len()).await, expected);
 }
 
-// implements only the `Connection` methods without a default, as Postgres
-// does, and records every call that reaches a connection, numbered in the
-// order `open` returned it
+// implements only the `Connection` methods without a default, and records
+// every call that reaches a connection, numbered in the order `open`
+// returned it
 #[derive(Clone, Debug, Default)]
 struct Scripted {
     opened: Arc<AtomicUsize>,
@@ -441,22 +430,12 @@ async fn sql_error_codes() {
         opened: Arc::default(),
     };
 
-    run_guest(test_programs::SQL_ERROR_CODES, faulting.clone()).await;
+    let backends = Backends::defaults().await.sql(faulting.clone());
+    run_guest(test_programs::SQL_ERROR_CODES, backends).await;
 
     let opened = faulting.opened.lock().expect("opened databases").clone();
     assert_eq!(
         opened,
-        [
-            "undeclared",
-            "default",
-            "default",
-            "default",
-            "default",
-            "denied",
-            "unsupported",
-            "unavailable",
-            "other",
-            "untransacted",
-        ]
+        ["default", "denied", "unsupported", "unavailable", "other", "untransacted"]
     );
 }

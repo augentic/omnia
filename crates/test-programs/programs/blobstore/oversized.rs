@@ -45,7 +45,7 @@ async fn put(
     let (mut writer, reader) = wit_stream::new();
     let (finish, finished) = wit_future::new(|| Err(Error::Other("abandoned".to_owned())));
     let size = size.map(|size| size as u64);
-    let reply = container.put(name, size, reader, finished, &plain(), None);
+    let reply = container.put(name, size, reader, finished, &Attributes::default(), None);
 
     let mut chunk = Vec::with_capacity(CHUNK);
     let mut sent = 0;
@@ -61,15 +61,4 @@ async fn put(
     drop(writer);
     drop(finish.write(Ok(())).await);
     (reply.await, len - sent)
-}
-
-fn plain() -> Attributes {
-    Attributes {
-        content_type: None,
-        content_encoding: None,
-        content_language: None,
-        content_disposition: None,
-        cache_control: None,
-        metadata: Vec::new(),
-    }
 }
