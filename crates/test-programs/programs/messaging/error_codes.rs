@@ -2,14 +2,16 @@
 //! `BadGateway` for `unavailable`, and a `ServerError` for the rest. The
 //! suite's faulting broker fails a send by its topic. The host refuses an
 //! undeclared broker, a zero timeout, and an empty reply address, so none of
-//! them reaches the broker.
+//! them reaches the broker. The unstable `consumer`, `log`, and `admin`
+//! interfaces link, and the host answers each of their calls with
+//! `unsupported` before the broker sees it.
 
 #![cfg(target_arch = "wasm32")]
 
 use std::fmt::Debug;
 
 use omnia_sdk::messaging::types::{Client, Error, Message};
-use omnia_sdk::messaging::{DEFAULT, producer, request_reply};
+use omnia_sdk::messaging::{DEFAULT, admin, consumer, log, producer, request_reply};
 
 omnia_sdk::command::export!(scenario);
 
@@ -32,6 +34,17 @@ async fn scenario() {
     let unbounded = request_reply::request(&client, "orders".to_owned(), order(), Some(0)).await;
     assert_eq!(case(unbounded), "invalid");
     assert_eq!(case(request_reply::reply(&client, String::new(), order()).await), "invalid");
+
+    // the unstable interfaces the host does not serve
+    unsupported(consumer::receive(&client, "orders".to_owned(), 1, 0).await.err(), "no consumer");
+    let appended = log::append(&client, "orders".to_owned(), order(), None).await;
+    unsupported(appended.err(), "no log");
+    let read = log::read(&client, "orders".to_owned(), log::Start::First, None).await;
+    unsupported(read.err(), "no log");
+    let listed = admin::list_topics(&client, "orders".to_owned(), None, None).await;
+    unsupported(listed.err(), "no topic administration");
+    let purged = admin::purge_topics(&client, "orders".to_owned()).await;
+    unsupported(purged.err(), "no topic administration");
 }
 
 async fn publish(topic: &str) -> omnia_sdk::Result<()> {
@@ -51,6 +64,14 @@ fn expect_code<T: Debug>(result: omnia_sdk::Result<T>, status: u16, code: &str) 
             assert_eq!((err.status().as_u16(), err.code()), (status, code), "{err}");
         }
     }
+}
+
+#[track_caller]
+fn unsupported(error: Option<Error>, needle: &str) {
+    assert!(
+        matches!(&error, Some(Error::Unsupported(detail)) if detail.contains(needle)),
+        "expected `unsupported` holding {needle:?}, got {error:?}"
+    );
 }
 
 fn case<T: Debug>(result: Result<T, Error>) -> &'static str {

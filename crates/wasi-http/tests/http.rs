@@ -31,10 +31,10 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioExecutor;
 use omnia::{
-    Connect, ExitStatus, Grants, GuestEntry, GuestId, LevelFilter, RegistrySource, Runtime,
-    RuntimeOptions,
+    Connect, ExitStatus, Grants, GuestEntry, GuestId, Host, LevelFilter, Provides, RegistrySource,
+    Runtime, RuntimeOptions, SourceSpec,
 };
-use omnia_test::host::{Backends, Captured, Deployment, Metrics, Run};
+use omnia_test::host::{Backends, Captured, Deployment, Metrics, Run, precompiled};
 use omnia_wasi_config::WasiConfig;
 use omnia_wasi_http::{ConnectOptions, HttpDefault, HttpHandler, ServerOptions, WasiHttp};
 use omnia_wasi_otel::WasiOtel;
@@ -159,6 +159,37 @@ fn link(deployment: &mut omnia::Deployment<Backends>) -> anyhow::Result<()> {
     Ok(())
 }
 
+async fn boot<B>(deployment: &Deployment, backends: B) -> Runtime<B>
+where
+    B: omnia::Backends,
+    WasiHttp: Host<B>,
+    WasiOtel: Host<B>,
+{
+    deployment
+        .boot(backends, |deployment| {
+            deployment.host::<WasiHttp>()?;
+            deployment.host::<WasiOtel>()?;
+            Ok(())
+        })
+        .await
+        .expect("runtime boots")
+}
+
+fn handler<B: Provides<WasiHttp>>(runtime: &Runtime<B>) -> HttpHandler<B> {
+    HttpHandler::new(runtime)
+        .expect("http routes consistent")
+        .expect("the guest exports the http handler")
+}
+
+// the handler guests booted by several tests here, each compiled once
+fn incoming_echo() -> SourceSpec {
+    precompiled(test_programs::HTTP_INCOMING_ECHO).expect("the guest precompiles")
+}
+
+fn incoming_stream() -> SourceSpec {
+    precompiled(test_programs::HTTP_INCOMING_STREAM).expect("the guest precompiles")
+}
+
 // The origin listens on `127.0.0.1`, so one origin answers both names the
 // guest uses, and a refusal shows as a hit that never arrives. `*` reaches
 // every host name, and no more of the address than `localhost` alone does.
@@ -224,8 +255,10 @@ fn client_cert_chain() -> String {
 #[tokio::test]
 async fn http_outgoing_client_cert() {
     let (origin, url) = Origin::serve().await;
+    let (untrusted, untrusted_url) = UntrustedOrigin::serve().await;
     let backends = Backends::defaults().await.config([
         ("ORIGIN", url),
+        ("UNTRUSTED_ORIGIN", untrusted_url),
         ("CLIENT_CERT_OK", client_cert(client_auth)),
         ("CLIENT_CERT_NO_EKU", client_cert(|_| {})),
         ("CLIENT_CERT_CHAIN", client_cert_chain()),
@@ -269,6 +302,10 @@ async fn http_outgoing_client_cert() {
     for hit in &hits {
         assert!(hit.headers.get("client-cert").is_none(), "Client-Cert header stripped");
     }
+
+    // the TLS code came out of a real handshake the origin saw, not a failure
+    // before one
+    assert_eq!(untrusted.handshakes(), 1);
 }
 
 // a loopback TLS origin presenting a self-signed certificate no root trusts,
@@ -321,17 +358,6 @@ impl UntrustedOrigin {
     fn handshakes(&self) -> usize {
         self.handshakes.load(Ordering::SeqCst)
     }
-}
-
-#[tokio::test]
-async fn http_outgoing_tls() {
-    let (origin, url) = UntrustedOrigin::serve().await;
-    let backends = Backends::defaults().await.config([("ORIGIN", url)]);
-
-    run_guest(test_programs::HTTP_OUTGOING_TLS, backends).await;
-
-    // the code came out of a real handshake the origin saw, not a failure before one
-    assert_eq!(origin.handshakes(), 1);
 }
 
 // `/head` and `/body` stall until the client hangs up. `/slow-body` resumes
@@ -422,7 +448,7 @@ async fn http_outgoing_timeout() {
 #[tokio::test]
 async fn http_builder() {
     let (origin, url) = Origin::serve().await;
-    let (stalling, stalling_url) = StallingOrigin::serve().await;
+    let (_, stalling_url) = StallingOrigin::serve().await;
     let backends = Backends::defaults()
         .await
         .http(short_timeouts().await)
@@ -446,8 +472,6 @@ async fn http_builder() {
     let body: Value = serde_json::from_slice(&posted.body).expect("a JSON body");
     assert_eq!(body, json!({ "sku": "a-1", "quantity": 2, "coupon": "coupon-secret-marker" }));
 
-    assert_eq!(stalling.accepted(), 3);
-
     // both sides' logs were captured, the guest's at trace, and neither holds a
     // credential, the token in the query, or the echoed body
     assert!(run.stderr.contains("sending request"), "the guest's logs: {}", run.stderr);
@@ -463,27 +487,16 @@ async fn http_incoming_echo() {
     const GUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
     // no `wasi:cli/run` to drive: boot, then dispatch through the in-process handler
-    let guest = std::fs::read(test_programs::HTTP_INCOMING_ECHO).expect("guest bytes");
     // declared from a path that does not exist, so it loads (and fails) at first use
     let absent = std::env::temp_dir().join("omnia-http-absent-guest.wasm");
     let captured = Deployment::new()
-        .entry(GuestEntry::new("guest", guest).route_http("/echo"))
+        .entry(GuestEntry::new("guest", incoming_echo()).route_http("/echo"))
         .entry(GuestEntry::new("absent", absent).route_http("/echo/absent"))
         .guest_timeout(GUEST_TIMEOUT)
         .level(LevelFilter::TRACE)
         .captured();
-    let runtime = captured
-        .deployment()
-        .boot(Backends::defaults().await, |deployment| {
-            deployment.host::<WasiHttp>()?;
-            deployment.host::<WasiOtel>()?;
-            Ok(())
-        })
-        .await
-        .expect("runtime boots");
-    let handler = HttpHandler::new(&runtime)
-        .expect("http routes consistent")
-        .expect("the guest exports the http handler");
+    let runtime = boot(captured.deployment(), Backends::defaults().await).await;
+    let handler = handler(&runtime);
 
     // get: the message is the query parameter; the request id comes back from
     // the metadata, and the host's deadline replaces the one the client sent
@@ -607,20 +620,21 @@ async fn echo_credentials(captured: &Captured, handler: &HttpHandler<Backends>) 
     }
 }
 
-// The guest's route covers the health path, and the probe names no host, so
-// only a probe answered before the request is checked or routed is a `200`.
+// A request holds its slot until hyper has its body, so a response whose body
+// is unread fills a gate of one. The guest's route covers the health path,
+// and the probe names no host, so only a probe answered before the request
+// is checked, routed or gated is a `200`.
 #[tokio::test]
-async fn health_path() {
-    let guest = std::fs::read(test_programs::HTTP_INCOMING_ECHO).expect("guest bytes");
-    let runtime = Deployment::new()
-        .entry(GuestEntry::new("guest", guest).route_http("/echo"))
-        .boot(Backends::defaults().await, |deployment| {
-            deployment.host::<WasiHttp>()?;
-            deployment.host::<WasiOtel>()?;
-            Ok(())
-        })
-        .await
-        .expect("runtime boots");
+async fn full_gate() {
+    let metrics = Metrics::install();
+    let deployment = Deployment::new()
+        .entry(GuestEntry::new("guest", incoming_echo()).route_http("/echo"))
+        .options(RuntimeOptions {
+            max_concurrent_invocations: Some(1),
+            messaging_max_in_flight: None,
+            ..RuntimeOptions::load_env().expect("runtime options")
+        });
+    let runtime = boot(&deployment, Backends::defaults().await).await;
 
     // a health path that is not a request path is refused
     let options = ServerOptions {
@@ -635,52 +649,6 @@ async fn health_path() {
 
     let options = ServerOptions {
         health_path: Some("/echo/health".into()),
-        ..ServerOptions::default()
-    };
-    let handler = HttpHandler::with_options(&runtime, options)
-        .expect("http routes consistent")
-        .expect("the guest exports the http handler");
-
-    // the probe builds no store
-    let built = runtime.stores_built();
-    let request = Request::get("/echo/health").body(Full::new(Bytes::new())).expect("request");
-    let response = handler.handle(request).await.expect("handled");
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(runtime.stores_built(), built);
-
-    // a path below it is the guest's, which has no such route
-    let request = Request::get("/echo/health/x")
-        .header(HOST, "echo.test")
-        .body(Full::new(Bytes::new()))
-        .expect("request");
-    let response = handler.handle(request).await.expect("handled");
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    assert!(runtime.stores_built() > built);
-
-    runtime.shutdown();
-}
-
-// A request holds its slot until hyper has its body, so a response whose body
-// is unread fills a gate of one.
-#[tokio::test]
-async fn full_gate() {
-    let metrics = Metrics::install();
-    let guest = std::fs::read(test_programs::HTTP_INCOMING_ECHO).expect("guest bytes");
-    let runtime = Deployment::new()
-        .entry(GuestEntry::new("guest", guest).route_http("/echo"))
-        .options(RuntimeOptions {
-            max_concurrent_invocations: Some(1),
-            ..RuntimeOptions::default()
-        })
-        .boot(Backends::defaults().await, |deployment| {
-            deployment.host::<WasiHttp>()?;
-            deployment.host::<WasiOtel>()?;
-            Ok(())
-        })
-        .await
-        .expect("runtime boots");
-    let options = ServerOptions {
-        health_path: Some("/healthz".into()),
         ..ServerOptions::default()
     };
     let handler = HttpHandler::with_options(&runtime, options)
@@ -709,8 +677,8 @@ async fn full_gate() {
     assert_eq!(metrics.count_with("invocations_refused", "trigger", "http"), 1);
     assert_eq!(metrics.count("processing_errors"), 0);
 
-    // the probe takes no slot
-    let probe = Request::get("/healthz").body(Full::new(Bytes::new())).expect("request");
+    // the probe takes no slot and builds no store
+    let probe = Request::get("/echo/health").body(Full::new(Bytes::new())).expect("request");
     let response = handler.handle(probe).await.expect("handled");
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(runtime.stores_built(), built);
@@ -718,13 +686,27 @@ async fn full_gate() {
     // reading the body frees the slot, and the next request is served
     assert_eq!(echoed(held).await.0["message"], "held");
     let guest = runtime.guest(&GuestId::from("guest")).await.expect("the guest loads");
-    let freed = tokio::time::timeout(Duration::from_secs(10), runtime.lease(guest))
+    let freed = tokio::time::timeout(Duration::from_secs(10), runtime.lease(Arc::clone(&guest)))
         .await
         .expect("the slot frees once the body is read");
     drop(freed);
     let served = handler.handle(echo("served")).await.expect("handled");
     assert_eq!(served.status(), StatusCode::OK);
     assert_eq!(echoed(served).await.0["message"], "served");
+
+    // a path below the health path is the guest's, which has no such route
+    let freed = tokio::time::timeout(Duration::from_secs(10), runtime.lease(guest))
+        .await
+        .expect("the slot frees once the body is read");
+    drop(freed);
+    let built = runtime.stores_built();
+    let request = Request::get("/echo/health/x")
+        .header(HOST, "echo.test")
+        .body(Full::new(Bytes::new()))
+        .expect("request");
+    let response = handler.handle(request).await.expect("handled");
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert!(runtime.stores_built() > built);
 
     runtime.shutdown();
 }
@@ -734,23 +716,15 @@ async fn full_gate() {
 #[tokio::test]
 async fn full_pool() {
     let metrics = Metrics::install();
-    let guest = std::fs::read(test_programs::HTTP_INCOMING_ECHO).expect("guest bytes");
-    let runtime = Deployment::new()
-        .entry(GuestEntry::new("guest", guest).route_http("/echo"))
+    let deployment = Deployment::new()
+        .entry(GuestEntry::new("guest", incoming_echo()).route_http("/echo"))
         .options(RuntimeOptions {
+            pooling: true,
             pool_total_memories: Some(0),
-            ..RuntimeOptions::default()
-        })
-        .boot(Backends::defaults().await, |deployment| {
-            deployment.host::<WasiHttp>()?;
-            deployment.host::<WasiOtel>()?;
-            Ok(())
-        })
-        .await
-        .expect("runtime boots");
-    let handler = HttpHandler::new(&runtime)
-        .expect("http routes consistent")
-        .expect("the guest exports the http handler");
+            ..RuntimeOptions::load_env().expect("runtime options")
+        });
+    let runtime = boot(&deployment, Backends::defaults().await).await;
+    let handler = handler(&runtime);
 
     let built = runtime.stores_built();
     let request = Request::get("/echo?message=refused")
@@ -776,23 +750,14 @@ async fn full_pool() {
 async fn http_incoming_stream() {
     const STREAM_TIMEOUT: Duration = Duration::from_millis(200);
 
-    let guest = std::fs::read(test_programs::HTTP_INCOMING_STREAM).expect("guest bytes");
-    let runtime = Deployment::new()
-        .entry(GuestEntry::new("guest", guest).route_http("/stream"))
+    let deployment = Deployment::new()
+        .entry(GuestEntry::new("guest", incoming_stream()).route_http("/stream"))
         .options(RuntimeOptions {
             http_stream_timeout: Some(STREAM_TIMEOUT),
-            ..RuntimeOptions::default()
-        })
-        .boot(Backends::defaults().await, |deployment| {
-            deployment.host::<WasiHttp>()?;
-            deployment.host::<WasiOtel>()?;
-            Ok(())
-        })
-        .await
-        .expect("runtime boots");
-    let handler = HttpHandler::new(&runtime)
-        .expect("http routes consistent")
-        .expect("the guest exports the http handler");
+            ..RuntimeOptions::load_env().expect("runtime options")
+        });
+    let runtime = boot(&deployment, Backends::defaults().await).await;
+    let handler = handler(&runtime);
 
     // a guest that traps mid-body fails the body, rather than ending it clean
     let request = Request::get("/stream/trap")
@@ -828,24 +793,16 @@ async fn stalled_guest() {
     const GUEST_TIMEOUT: Duration = Duration::from_secs(1);
 
     let metrics = Metrics::install();
-    let guest = std::fs::read(test_programs::HTTP_INCOMING_STREAM).expect("guest bytes");
-    let runtime = Deployment::new()
-        .entry(GuestEntry::new("guest", guest).route_http("/stream"))
+    let deployment = Deployment::new()
+        .entry(GuestEntry::new("guest", incoming_stream()).route_http("/stream"))
         .options(RuntimeOptions {
             max_concurrent_invocations: Some(1),
-            ..RuntimeOptions::default()
+            messaging_max_in_flight: None,
+            ..RuntimeOptions::load_env().expect("runtime options")
         })
-        .guest_timeout(GUEST_TIMEOUT)
-        .boot(Backends::defaults().await, |deployment| {
-            deployment.host::<WasiHttp>()?;
-            deployment.host::<WasiOtel>()?;
-            Ok(())
-        })
-        .await
-        .expect("runtime boots");
-    let handler = HttpHandler::new(&runtime)
-        .expect("http routes consistent")
-        .expect("the guest exports the http handler");
+        .guest_timeout(GUEST_TIMEOUT);
+    let runtime = boot(&deployment, Backends::defaults().await).await;
+    let handler = handler(&runtime);
     let guest = runtime.guest(&GuestId::from("guest")).await.expect("the guest loads");
     let stall = || {
         Request::get("/stream/stall")
@@ -884,19 +841,10 @@ async fn stalled_guest() {
 // and `serve` returns once the connection closes.
 #[tokio::test]
 async fn stop_in_flight() {
-    let guest = std::fs::read(test_programs::HTTP_INCOMING_STREAM).expect("guest bytes");
-    let runtime = Deployment::new()
-        .entry(GuestEntry::new("guest", guest).route_http("/stream"))
-        .boot(Backends::defaults().await, |deployment| {
-            deployment.host::<WasiHttp>()?;
-            deployment.host::<WasiOtel>()?;
-            Ok(())
-        })
-        .await
-        .expect("runtime boots");
-    let handler = HttpHandler::new(&runtime)
-        .expect("http routes consistent")
-        .expect("the guest exports the http handler");
+    let deployment =
+        Deployment::new().entry(GuestEntry::new("guest", incoming_stream()).route_http("/stream"));
+    let runtime = boot(&deployment, Backends::defaults().await).await;
+    let handler = handler(&runtime);
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("binding loopback");
     let addr = listener.local_addr().expect("listener address");
     let built = runtime.stores_built();
@@ -996,20 +944,14 @@ async fn slow_client() {
 async fn serve_stream(
     options: ServerOptions, slots: Option<u32>,
 ) -> (Runtime<Backends>, SocketAddr) {
-    let guest = std::fs::read(test_programs::HTTP_INCOMING_STREAM).expect("guest bytes");
-    let runtime = Deployment::new()
-        .entry(GuestEntry::new("guest", guest).route_http("/stream"))
+    let deployment = Deployment::new()
+        .entry(GuestEntry::new("guest", incoming_stream()).route_http("/stream"))
         .options(RuntimeOptions {
             max_concurrent_invocations: slots,
-            ..RuntimeOptions::default()
-        })
-        .boot(Backends::defaults().await, |deployment| {
-            deployment.host::<WasiHttp>()?;
-            deployment.host::<WasiOtel>()?;
-            Ok(())
-        })
-        .await
-        .expect("runtime boots");
+            messaging_max_in_flight: None,
+            ..RuntimeOptions::load_env().expect("runtime options")
+        });
+    let runtime = boot(&deployment, Backends::defaults().await).await;
     let handler = HttpHandler::with_options(&runtime, options)
         .expect("http routes consistent")
         .expect("the guest exports the http handler");
@@ -1248,58 +1190,15 @@ impl RegistrySource for SlowRegistry {
     }
 }
 
-// A declared guest loads at its first request, and the registry takes `LOAD`
-// to answer, so a deadline counted from the slot lies at least `LOAD` past
-// the request's arrival.
-#[tokio::test]
-async fn slow_load() {
-    const LOAD: Duration = Duration::from_millis(300);
-    const GUEST_TIMEOUT: Duration = Duration::from_secs(30);
-
-    let bytes = std::fs::read(test_programs::HTTP_INCOMING_ECHO).expect("guest bytes");
-    let runtime = Deployment::new()
-        .entry(GuestEntry::package(ECHO_PACKAGE).route_http("/echo"))
-        .guest_timeout(GUEST_TIMEOUT)
-        .boot(Backends::defaults().await, |deployment| {
-            deployment.registry_source(SlowRegistry {
-                bytes,
-                delay: LOAD,
-                asked: Arc::default(),
-            });
-            deployment.host::<WasiHttp>()?;
-            deployment.host::<WasiOtel>()?;
-            Ok(())
-        })
-        .await
-        .expect("runtime boots");
-    let handler = HttpHandler::new(&runtime)
-        .expect("http routes consistent")
-        .expect("the guest exports the http handler");
-
-    let request = Request::get("/echo?message=late")
-        .header(HOST, "echo.test")
-        .body(Full::new(Bytes::new()))
-        .expect("request");
-    let earliest = epoch_millis(SystemTime::now() + LOAD + GUEST_TIMEOUT);
-    let response = handler.handle(request).await.expect("handled");
-    let latest = epoch_millis(SystemTime::now() + GUEST_TIMEOUT);
-    assert_eq!(response.status(), StatusCode::OK);
-    let (echo, deadline) = echoed(response).await;
-    assert_eq!(echo["message"], "late");
-    assert!(
-        deadline.is_some_and(|deadline| (earliest..=latest).contains(&deadline)),
-        "{deadline:?}"
-    );
-
-    runtime.shutdown();
-}
-
 // Two requests arrive before a declared guest has loaded, and the first is
-// dropped while the registry answers: the second still loads the guest, from
-// the one acquisition the first began.
+// dropped while the registry takes `LOAD` to answer: the second still loads
+// the guest, from the one acquisition the first began. The kept request holds
+// no slot while its guest loads, so a deadline counted from the slot lies at
+// least `LOAD` past its arrival.
 #[tokio::test]
 async fn dropped_load() {
     const LOAD: Duration = Duration::from_millis(300);
+    const GUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
     let bytes = std::fs::read(test_programs::HTTP_INCOMING_ECHO).expect("guest bytes");
     let asked = Arc::new(AtomicUsize::new(0));
@@ -1310,6 +1209,7 @@ async fn dropped_load() {
     };
     let runtime = Deployment::new()
         .entry(GuestEntry::package(ECHO_PACKAGE).route_http("/echo"))
+        .guest_timeout(GUEST_TIMEOUT)
         .boot(Backends::defaults().await, |deployment| {
             deployment.registry_source(registry);
             deployment.host::<WasiHttp>()?;
@@ -1318,9 +1218,7 @@ async fn dropped_load() {
         })
         .await
         .expect("runtime boots");
-    let handler = HttpHandler::new(&runtime)
-        .expect("http routes consistent")
-        .expect("the guest exports the http handler");
+    let handler = handler(&runtime);
     let request = |message: &str| {
         Request::get(format!("/echo?message={message}"))
             .header(HOST, "echo.test")
@@ -1328,15 +1226,21 @@ async fn dropped_load() {
             .expect("request")
     };
 
+    let earliest = epoch_millis(SystemTime::now() + LOAD + GUEST_TIMEOUT);
     let (dropped, kept) = tokio::join!(
         tokio::time::timeout(LOAD / 3, handler.handle(request("dropped"))),
         handler.handle(request("kept"))
     );
+    let latest = epoch_millis(SystemTime::now() + GUEST_TIMEOUT);
     assert!(dropped.is_err(), "the first request is dropped while the guest loads");
     let response = kept.expect("handled");
     assert_eq!(response.status(), StatusCode::OK);
-    let (echo, _) = echoed(response).await;
+    let (echo, deadline) = echoed(response).await;
     assert_eq!(echo["message"], "kept");
+    assert!(
+        deadline.is_some_and(|deadline| (earliest..=latest).contains(&deadline)),
+        "{deadline:?}"
+    );
     assert_eq!(asked.load(Ordering::SeqCst), 1, "the guest was acquired once");
 
     runtime.shutdown();

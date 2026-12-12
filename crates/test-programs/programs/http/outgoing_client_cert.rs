@@ -13,6 +13,10 @@
 //! - a key usage that excludes signing
 //! - an expired certificate
 //! - a certificate not yet valid
+//!
+//! Last, a GET to a TLS origin whose certificate no root trusts is refused at
+//! the handshake, and the guest sees `tls-certificate-error` rather than a
+//! bare connection failure.
 
 #![cfg(target_arch = "wasm32")]
 
@@ -61,6 +65,18 @@ async fn scenario() {
             "{key}: got {code:?}"
         );
     }
+
+    let untrusted: String =
+        config::require("UNTRUSTED_ORIGIN").await.expect("UNTRUSTED_ORIGIN seeded");
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri(format!("{untrusted}/secure"))
+        .body(String::new())
+        .expect("request");
+    let error =
+        omnia_sdk::http::send(request).await.expect_err("untrusted certificate must be refused");
+    let code = error.downcast_ref::<ErrorCode>().expect("a wasi:http error code");
+    assert!(matches!(code, ErrorCode::TlsCertificateError), "got {code:?}");
 }
 
 async fn request(origin: &str, path: &str, key: &str) -> Request<String> {

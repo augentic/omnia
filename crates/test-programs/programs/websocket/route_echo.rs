@@ -1,5 +1,6 @@
 //! An `omnia:websocket/incoming-handler` guest that sends each event's route
-//! back to its sender.
+//! and deadline back to its sender, as text: the route, a space, and the
+//! deadline's milliseconds since the Unix epoch.
 
 #![cfg(target_arch = "wasm32")]
 
@@ -13,7 +14,9 @@ omnia_sdk::exports::websocket::export!(WebSocket);
 impl Guest for WebSocket {
     async fn handle(event: Event) -> Result<(), Error> {
         let route = event.route.expect("the event carries a route");
+        let deadline = event.deadline.expect("the host sets every event's deadline");
         let client = Client::connect("default".to_owned()).await?;
-        connections::send(&client, vec![event.connection], Message::Text(route)).await
+        let reply = Message::Text(format!("{route} {deadline}"));
+        connections::send(&client, vec![event.connection], reply).await
     }
 }
