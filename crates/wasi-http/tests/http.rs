@@ -631,6 +631,7 @@ async fn full_gate() {
         .entry(GuestEntry::new("guest", incoming_echo()).route_http("/echo"))
         .options(RuntimeOptions {
             max_concurrent_invocations: Some(1),
+            messaging_max_in_flight: None,
             ..RuntimeOptions::load_env().expect("runtime options")
         });
     let runtime = boot(&deployment, Backends::defaults().await).await;
@@ -796,6 +797,7 @@ async fn stalled_guest() {
         .entry(GuestEntry::new("guest", incoming_stream()).route_http("/stream"))
         .options(RuntimeOptions {
             max_concurrent_invocations: Some(1),
+            messaging_max_in_flight: None,
             ..RuntimeOptions::load_env().expect("runtime options")
         })
         .guest_timeout(GUEST_TIMEOUT);
@@ -946,6 +948,7 @@ async fn serve_stream(
         .entry(GuestEntry::new("guest", incoming_stream()).route_http("/stream"))
         .options(RuntimeOptions {
             max_concurrent_invocations: slots,
+            messaging_max_in_flight: None,
             ..RuntimeOptions::load_env().expect("runtime options")
         });
     let runtime = boot(&deployment, Backends::defaults().await).await;

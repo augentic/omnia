@@ -248,6 +248,7 @@ async fn queued_delivery() {
     let deployment = sole(handle_err())
         .options(RuntimeOptions {
             max_concurrent_invocations: Some(1),
+            messaging_max_in_flight: None,
             ..RuntimeOptions::load_env().expect("runtime options")
         })
         .guest_timeout(TIMEOUT);

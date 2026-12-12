@@ -140,6 +140,7 @@ async fn websocket_handler_echo() {
     // handler, under a gate of one.
     let deployment = Deployment::new().guest("guest", handler_echo()).options(RuntimeOptions {
         max_concurrent_invocations: Some(1),
+        messaging_max_in_flight: None,
         ..RuntimeOptions::load_env().expect("runtime options")
     });
     let runtime = boot(&deployment, Backends::defaults().await.websocket(server)).await;
