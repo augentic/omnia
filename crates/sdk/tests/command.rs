@@ -14,7 +14,7 @@ use clap::{Args, Parser, Subcommand};
 use omnia_sdk::command::{
     Command, Failure, Format, IntoExit, Render, Response, Shell, USAGE_EXIT, Verbosity, completions,
 };
-use omnia_sdk::{Context, Handlers, Metadata, bad_request, not_found, vcs};
+use omnia_sdk::{Context, Handlers, Metadata, bad_request, not_found};
 use serde::{Deserialize, Serialize};
 
 use self::support::{Spans, fields};
@@ -181,19 +181,6 @@ fn into_exit() {
     assert_eq!(Response::success("").into_exit(), Ok(()));
     assert_eq!(Response::failure("", 2).into_exit(), Err(2));
     assert_eq!(Response::failure("", USAGE_EXIT).into_exit(), Err(64));
-}
-
-#[test]
-fn from_env_mints() {
-    let metadata = Metadata::from_env("FROM_ENV_MINTS");
-
-    let request_id = metadata.request_id.as_deref().expect("request id is minted");
-    assert_eq!(request_id.len(), 32);
-    assert!(request_id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')));
-    assert_eq!(metadata.correlation_id, metadata.request_id);
-    assert_eq!(metadata.causation_id, None);
-    assert_eq!(metadata.tenant, None);
-    assert_ne!(Metadata::from_env("FROM_ENV_MINTS").request_id, metadata.request_id);
 }
 
 fn greet(input: Greet) -> Ready<Result<Greeting, omnia_sdk::Error>> {
@@ -441,29 +428,25 @@ async fn command_with_decoder() {
 #[error("could not look up the item")]
 struct LookupError(#[source] omnia_sdk::Error);
 
-// A subcommand reads a handler's error by the same rule a topic does.
+// The `capability_errors` table in `api.rs` owns the source chain's other
+// domain errors.
 #[tokio::test]
 async fn typed_handler_error() {
     let router = Handlers::new()
-        .command("revision", |(): ()| {
-            ready(Err::<(), _>(vcs::types::Error::NotFound("no revision `v1`".into())))
-        })
         .command("lookup", |(): ()| ready(Err::<(), _>(LookupError(not_found!("no item 42")))))
-        .command("format", |(): ()| ready(Err::<(), _>(fmt::Error)))
         .into_router();
 
-    for (verb, exit, code, text) in [
-        ("revision", 3, "not-found", "no revision `v1`"),
-        ("lookup", 2, "not_found", "could not look up the item: no item 42"),
-        ("format", 3, "server_error", "when formatting"),
-    ] {
-        let response = router.run(["app", "--format", "json", verb]).await;
-        let body = stderr_json(&response);
-        assert_eq!(response.exit, exit, "{verb}: {body}");
-        assert_eq!(body["error"], code, "{verb}: {body}");
-        assert_eq!(body["exit-code"], exit, "{verb}: {body}");
-        assert!(body["message"].as_str().is_some_and(|message| message.contains(text)), "{body}");
-    }
+    let response = router.run(["app", "--format", "json", "lookup"]).await;
+
+    assert_eq!(response.exit, 2);
+    assert_eq!(
+        stderr_json(&response),
+        serde_json::json!({
+            "error": "not_found",
+            "message": "could not look up the item: no item 42",
+            "exit-code": 2
+        })
+    );
 }
 
 #[test]

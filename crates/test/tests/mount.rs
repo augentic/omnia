@@ -9,7 +9,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use omnia::{ExitStatus, GuestEntry, Mount, Runtime};
-use omnia_test::host::{Backends, Deployment, scratch};
+use omnia_test::host::{Backends, Deployment, precompiled, scratch};
 use omnia_wasi_otel::WasiOtel;
 
 test_programs::foreach_mount!();
@@ -126,13 +126,14 @@ fn mount(name: &str, path: &Path, writable: bool) -> Mount {
     }
 }
 
-// the `held` guest over `mounts`, expecting `contents` in `data/marker`
+// the `held` guest over `mounts`, expecting `contents` in `data/marker`,
+// compiled once for every boot here
 async fn boot(
     mounts: impl IntoIterator<Item = Mount>, contents: &str,
 ) -> Result<Runtime<Backends>> {
     Deployment::new()
         .mounts(mounts)
-        .entry(GuestEntry::new("held", test_programs::MOUNT_HELD).command())
+        .entry(GuestEntry::new("held", precompiled(test_programs::MOUNT_HELD)?).command())
         .args([contents])
         .boot(Backends::defaults().await, |deployment| {
             deployment.host::<WasiOtel>()?;

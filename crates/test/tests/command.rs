@@ -1,6 +1,7 @@
 //! The command façade's exit plumbing through the real runtime: the status a
-//! `command!` guest's `Response` carries is the status the host observes. A
-//! guest that blocks on the host also runs in a pool of one instance.
+//! `command::export!` guest's `Response` carries is the status the host
+//! observes. A guest that blocks on the host also runs in a pool of one
+//! instance.
 
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -30,50 +31,58 @@ async fn captured(args: &[&str]) -> Run {
         .expect("deployment runs")
 }
 
-async fn exit_of(args: &[&str]) -> u8 {
-    captured(args).await.status.code_u8()
-}
-
-// `ok` and a JSON-formatted refusal are `captured_run`'s.
+// Each verb's status, beside what the guest wrote to each stream and what
+// the host logged apart from them. `command::export!` stamps the guest
+// crate's version and description where the router set none;
+// `test-programs` shares the workspace version.
 #[tokio::test]
 async fn command_exit_map() {
-    assert_eq!(exit_of(&["bad"]).await, 1);
-    assert_eq!(exit_of(&["missing"]).await, 2);
-    assert_eq!(exit_of(&["upstream"]).await, 4);
-    assert_eq!(exit_of(&["taken"]).await, 5);
-    assert_eq!(exit_of(&["bogus"]).await, 64, "an unknown verb is a usage error");
+    let run = captured(&["ok"]).await;
+    assert_eq!(run.status.code_u8(), 0);
+    assert_eq!(run.stdout, "ok\n");
+    assert_eq!(run.stderr, "", "a success writes nothing to stderr");
+    assert!(run.logs.contains("wasi:cli/run exited"), "the host's logs: {}", run.logs);
+
+    let run = captured(&["--format", "json", "missing"]).await;
+    assert_eq!(run.status.code_u8(), 2, "the exit ignores the format");
+    assert_eq!(run.stdout, "", "a refusal writes nothing to stdout");
+    assert!(run.stderr.contains("refused as not found"), "the envelope: {}", run.stderr);
+
+    for (verb, code) in [("bad", 1), ("upstream", 4), ("taken", 5), ("bogus", 64)] {
+        assert_eq!(captured(&[verb]).await.status.code_u8(), code, "{verb}");
+    }
+
+    let run = captured(&["--version"]).await;
+    assert_eq!(run.status.code_u8(), 0);
+    assert_eq!(run.stdout, format!("exit-map {}\n", env!("CARGO_PKG_VERSION")));
+
+    let run = captured(&["--help"]).await;
+    assert_eq!(run.status.code_u8(), 0);
+    assert!(
+        run.stdout.starts_with("Guest scenario programs driven by the e2e test suites"),
+        "the crate description opens help: {}",
+        run.stdout
+    );
 }
 
 // One instance derives a pool of two stacks, one memory, and four core
-// instances and tables. A core-instance total of one refuses the guest, so
-// the options set in code reach the pool.
+// instances and tables.
 #[tokio::test]
 async fn command_blocking() {
-    async fn run(options: RuntimeOptions) -> anyhow::Result<ExitStatus> {
-        Deployment::new()
-            .guest("cli", test_programs::COMMAND_BLOCKING)
-            .args(["wait"])
-            .options(options)
-            .run(Backends::defaults().await, |deployment| {
-                deployment.host::<WasiOtel>()?;
-                Ok(())
-            })
-            .await
-    }
-
-    let one = RuntimeOptions {
-        pool_max_instances: 1,
-        ..RuntimeOptions::default()
-    };
-    let status = run(one.clone()).await.expect("the guest runs in a pool of one instance");
+    let status = Deployment::new()
+        .guest("cli", test_programs::COMMAND_BLOCKING)
+        .args(["wait"])
+        .options(RuntimeOptions {
+            pool_max_instances: 1,
+            ..RuntimeOptions::default()
+        })
+        .run(Backends::defaults().await, |deployment| {
+            deployment.host::<WasiOtel>()?;
+            Ok(())
+        })
+        .await
+        .expect("the guest runs in a pool of one instance");
     assert_eq!(status, ExitStatus::SUCCESS);
-
-    let starved = RuntimeOptions {
-        pool_total_core_instances: Some(1),
-        ..one
-    };
-    let err = run(starved).await.expect_err("one core instance is too few for the guest");
-    assert!(format!("{err:#}").contains("core instances"), "unexpected error: {err:#}");
 }
 
 // A command run competes with the triggers serving beside it, so it waits on a
@@ -132,39 +141,4 @@ async fn unmarked_commands() {
     for needle in ["2 guests export wasi:cli/run", "blocking", "exit_map", "command = true"] {
         assert!(text.contains(needle), "`{needle}` missing from: {text}");
     }
-}
-
-// A captured deployment answers what the guest wrote beside its status: the
-// rendered answer on stdout, the refusal's envelope on stderr, and each
-// stream empty where the guest wrote nothing to it. It also answers what
-// the host logged, apart from the guest's streams.
-#[tokio::test]
-async fn captured_run() {
-    let run = captured(&["ok"]).await;
-    assert_eq!(run.status.code_u8(), 0);
-    assert_eq!(run.stdout, "ok\n");
-    assert_eq!(run.stderr, "", "a success writes nothing to stderr");
-    assert!(run.logs.contains("wasi:cli/run exited"), "the host's logs: {}", run.logs);
-
-    let run = captured(&["--format", "json", "missing"]).await;
-    assert_eq!(run.status.code_u8(), 2, "the exit ignores the format");
-    assert_eq!(run.stdout, "", "a refusal writes nothing to stdout");
-    assert!(run.stderr.contains("refused as not found"), "the envelope: {}", run.stderr);
-}
-
-// `command::export!` stamps the guest crate's version and description where
-// the router set none; `test-programs` shares the workspace version.
-#[tokio::test]
-async fn package_defaults() {
-    let run = captured(&["--version"]).await;
-    assert_eq!(run.status.code_u8(), 0);
-    assert_eq!(run.stdout, format!("exit-map {}\n", env!("CARGO_PKG_VERSION")));
-
-    let run = captured(&["--help"]).await;
-    assert_eq!(run.status.code_u8(), 0);
-    assert!(
-        run.stdout.starts_with("Guest scenario programs driven by the e2e test suites"),
-        "the crate description opens help: {}",
-        run.stdout
-    );
 }

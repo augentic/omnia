@@ -1,6 +1,7 @@
 //! The guest's environment is the host variables the deployment names, beside
 //! the ones the runtime sets: each argument is one `NAME=value` pair the
-//! guest sees, and it sees no other.
+//! guest sees, and it sees no other. A variable the runtime sets is compared
+//! only when an argument names it.
 
 #![cfg(target_arch = "wasm32")]
 
@@ -20,12 +21,12 @@ async fn scenario() {
         .collect();
 
     let env = wasip3::cli::environment::get_environment();
-    let inherited: BTreeMap<&str, &str> = env
+    let seen: BTreeMap<&str, &str> = env
         .iter()
-        .filter(|(name, _)| !SET_BY_RUNTIME.contains(&name.as_str()))
         .map(|(name, value)| (name.as_str(), value.as_str()))
+        .filter(|(name, _)| expected.contains_key(name) || !SET_BY_RUNTIME.contains(name))
         .collect();
 
-    assert_eq!(inherited, expected, "the guest sees the host variables the deployment names");
+    assert_eq!(seen, expected, "the guest sees the host variables the deployment names");
     assert!(env.iter().any(|(name, _)| name == "RUST_LOG"), "the runtime sets `RUST_LOG`");
 }

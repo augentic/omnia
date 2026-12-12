@@ -5,11 +5,10 @@
 
 #![cfg(target_arch = "wasm32")]
 
-use std::fmt::Debug;
-
 use omnia_sdk::docstore::store;
 use omnia_sdk::docstore::types::Document;
 use omnia_sdk::{Error, Result};
+use test_programs::expect_code;
 
 omnia_sdk::command::export!(scenario);
 
@@ -33,13 +32,4 @@ async fn scenario() {
 async fn get(collection: &str, id: &str) -> Result<Option<Document>> {
     let collection = store::open(collection.to_owned()).await?;
     Ok(collection.get(id.to_owned()).await?)
-}
-
-fn expect_code<T: Debug>(result: Result<T>, status: u16, code: &str) {
-    match result {
-        Ok(value) => panic!("returned {value:?}, not a `{code}` failure"),
-        Err(err) => {
-            assert_eq!((err.status().as_u16(), err.code()), (status, code), "{err}");
-        }
-    }
 }

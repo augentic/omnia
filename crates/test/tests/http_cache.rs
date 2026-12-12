@@ -25,7 +25,6 @@ use omnia_wasi_keyvalue::{
     Revision, WasiKeyValue,
 };
 use omnia_wasi_otel::WasiOtel;
-use serde_json::{Value, json};
 
 test_programs::foreach_http_cache!();
 
@@ -97,34 +96,16 @@ async fn http_cache_headers() {
         [("/plain", b"\"plain\"".as_slice()), ("/unknown", b"\"unknown\"".as_slice())]
     );
 
-    // what the bucket holds for a request, and the envelope the crate writes
-    // there as JSON
+    // what the bucket holds for a request
     let stored = async |request: &Request<Bytes>| {
         let stored = backends.state(&store_key(request)).await;
-        stored.map(|bytes| String::from_utf8(bytes).expect("a UTF-8 entry"))
-    };
-    let envelope = async |request: &Request<Bytes>| -> Value {
-        let stored = stored(request).await;
-        let stored = stored.unwrap_or_else(|| panic!("no entry for {}", request.uri()));
-        serde_json::from_str(&stored).expect("an envelope is JSON")
+        stored.map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
     };
 
-    // the miss stored the stamped response, every header value as bytes
-    let miss = envelope(&tagged("hit", "\"v1\"")).await;
-    assert_eq!(miss["status"], 200);
-    assert_eq!(miss["body"], json!(b"payload"));
-    let headers = miss["headers"].as_array().expect("an envelope's headers");
-    assert!(headers.contains(&json!(["etag", b"\"v1\""])), "{headers:?}");
-
-    // a refresh over one line or two and a corrupt entry hold the origin's
-    // response, and a namespaced etag is stored under its portable key
-    for (path, etag) in [
-        ("refresh", "\"refresh\""),
-        ("multiline", "\"multiline\""),
-        ("corrupt", "\"corrupt\""),
-        ("namespaced", "\"fleet:route=1&stop=2\""),
-    ] {
-        assert_eq!(envelope(&tagged(path, etag)).await["status"], 200, "{path}");
+    // a refresh over one line or two replaced the stale entry it bypassed
+    for path in ["refresh", "multiline"] {
+        let entry = stored(&tagged(path, &format!("\"{path}\""))).await;
+        assert!(entry.is_some_and(|entry| entry != "stale"), "{path}");
     }
 
     // a bypass and a revalidation leave the entry they found

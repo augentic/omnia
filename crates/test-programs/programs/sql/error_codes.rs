@@ -7,11 +7,10 @@
 
 #![cfg(target_arch = "wasm32")]
 
-use std::fmt::Debug;
-
 use omnia_sdk::Result;
 use omnia_sdk::sql::transactions::{self, Transaction};
 use omnia_sdk::sql::{DEFAULT, Row, Value, store};
+use test_programs::expect_code;
 
 omnia_sdk::command::export!(scenario);
 
@@ -43,13 +42,4 @@ async fn exec(database: &str, sql: &str) -> Result<u64> {
 async fn begin(database: &str) -> Result<Transaction> {
     let database = store::open(database.to_owned()).await?;
     Ok(transactions::begin(&database).await?)
-}
-
-fn expect_code<T: Debug>(result: Result<T>, status: u16, code: &str) {
-    match result {
-        Ok(value) => panic!("returned {value:?}, not a `{code}` failure"),
-        Err(err) => {
-            assert_eq!((err.status().as_u16(), err.code()), (status, code), "{err}");
-        }
-    }
 }

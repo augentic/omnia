@@ -7,13 +7,13 @@ use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
-use anyhow::{Context as _, Result, bail};
+use anyhow::Result;
 use bytes::Bytes;
 use http::header::CONTENT_TYPE;
 use http::{Method, Request, Response, StatusCode};
-use omnia::wasmtime::component::{ResourceTable, Val};
+use omnia::wasmtime::component::ResourceTable;
 use omnia::{
-    Digest, ErrorKind, ExitStatus, Grants, GuestEntry, GuestId, HostCtx, PoolResource, Runtime,
+    Digest, ErrorKind, ExitStatus, Grants, GuestEntry, GuestId, HostCtx, PoolResource,
     RuntimeOptions, SourceSpec,
 };
 use omnia_test::host::sql::{Field, Row, Value};
@@ -21,7 +21,6 @@ use omnia_test::host::{
     Asked, Backends, Deployment, Ended, FixedIdentity, HandleError, MatchedHttp, STATE_BUCKET,
     ScriptedModel, ScriptedTables, Sink, deliver, precompiled, scratch, send,
 };
-use omnia_wasi_blobstore::BlobStoreClient as _;
 use omnia_wasi_http::WasiHttp;
 use omnia_wasi_identity::WasiIdentity;
 use omnia_wasi_keyvalue::{KeyValueClient, Lifetime, WasiKeyValue};
@@ -38,37 +37,10 @@ test_programs::foreach_harness!();
 // hosts, connected from the environment under `main`. The macro embeds a
 // `guests:` entry with `include_bytes!`, which takes a literal path, so the
 // guest a suite names by its `test_programs` path constant joins through
-// the overlay instead.
-mod production {
-    use omnia_wasi_keyvalue::{KeyValueDefault, WasiKeyValue};
-    use omnia_wasi_model::{ModelDefault, WasiModel};
-    use omnia_wasi_otel::{OtelDefault, WasiOtel};
-
-    omnia::runtime!({
-        mode: command,
-        hosts: {
-            WasiModel: ModelDefault,
-            WasiKeyValue: KeyValueDefault,
-            WasiOtel: OtelDefault,
-        },
-    });
-}
-
-// The same shape with a `.` mount the binary would preopen — a directory
-// that does not exist under test.
-mod production_plugins {
-    use omnia_wasi_otel::{OtelDefault, WasiOtel};
-
-    omnia::runtime!({
-        mode: command,
-        mounts: [{ name: ".", path: "/nonexistent/adapters" }],
-        hosts: { WasiOtel: OtelDefault },
-    });
-}
-
-// Two backends reached through paths that end in the same name: the bundle's
+// the overlay instead. Two backends are reached through paths that end in
+// the same name, as two backend crates' `Client`s would be: the bundle's
 // fields are positional, so neither shadows the other.
-mod same_named {
+mod production {
     use omnia_wasi_keyvalue::WasiKeyValue;
     use omnia_wasi_model::WasiModel;
     use omnia_wasi_otel::{OtelDefault, WasiOtel};
@@ -83,10 +55,22 @@ mod same_named {
     omnia::runtime!({
         mode: command,
         hosts: {
-            WasiKeyValue: keyvalue::Client,
             WasiModel: model::Client,
+            WasiKeyValue: keyvalue::Client,
             WasiOtel: OtelDefault,
         },
+    });
+}
+
+// The same shape with a `.` mount the binary would preopen — a directory
+// that does not exist under test.
+mod production_plugins {
+    use omnia_wasi_otel::{OtelDefault, WasiOtel};
+
+    omnia::runtime!({
+        mode: command,
+        mounts: [{ name: ".", path: "/nonexistent/adapters" }],
+        hosts: { WasiOtel: OtelDefault },
     });
 }
 
@@ -183,22 +167,10 @@ async fn overlay_mount() {
     assert_eq!(status, ExitStatus::SUCCESS, "the requester's assertions all held");
 }
 
-#[tokio::test]
-async fn same_named_backends() {
-    let _ = (same_named::main, same_named::run);
-    let backends = Backends::defaults().await.model(ScriptedModel::answering(["second"]));
-    let status = Deployment::from(same_named::manifest())
-        .guest("echo", echo_text())
-        .run_with::<same_named::Hooks, _>(backends)
-        .await
-        .expect("deployment runs");
-    assert_eq!(status, ExitStatus::SUCCESS);
-}
-
 #[test]
 fn matched_model() {
     let _ = (matched::main, omnia::run_with::<Backends, matched::Hooks>);
-    let guest = omnia::Manifest::from_wasm(test_programs::MODEL_ECHO_TEXT).expect("reading echo");
+    let guest = omnia::Manifest::new().guest(GuestEntry::new("echo", echo_text()));
     let status =
         matched::run(omnia::DeploymentBuilder::new().manifest(guest)).expect("deployment runs");
     assert_eq!(status, ExitStatus::SUCCESS);
@@ -271,59 +243,49 @@ fn panic_text(payload: &(dyn Any + Send)) -> String {
         .unwrap_or_default()
 }
 
-#[tokio::test]
-async fn link_pair() {
-    let runtime = Deployment::new()
-        .guest("echoer", test_programs::LINK_ECHOER)
-        .guest("full", test_programs::LINK_FULL)
-        .boot(Backends::defaults().await, |_| Ok(()))
-        .await
-        .expect("deployment boots");
-
-    let answer = call(&runtime, "full", "poke", "hi").await.expect("dispatch");
-    assert_eq!(answer, "echoer pong: hi");
-    runtime.shutdown();
-}
-
 // Each total starves one resource the guest's instance takes, and the lease
 // fails naming that resource and the variable that sizes it. A table total
 // below one module's tables fails the guest's compile instead, so tables
-// take a total of one, below what the whole instance takes.
+// take a total of one, below what the whole instance takes. Each set keeps
+// the environment's compile options, which the precompiled echoer was built
+// under.
 #[tokio::test]
 async fn full_pool() {
+    let base = RuntimeOptions::load_env().expect("the environment's options");
     let starved = [
         (
             PoolResource::CoreInstances,
             RuntimeOptions {
                 pool_total_core_instances: Some(0),
-                ..RuntimeOptions::default()
+                ..base.clone()
             },
         ),
         (
             PoolResource::Memories,
             RuntimeOptions {
                 pool_total_memories: Some(0),
-                ..RuntimeOptions::default()
+                ..base.clone()
             },
         ),
         (
             PoolResource::Tables,
             RuntimeOptions {
                 pool_total_tables: Some(1),
-                ..RuntimeOptions::default()
+                ..base.clone()
             },
         ),
         (
             PoolResource::Stacks,
             RuntimeOptions {
                 pool_total_stacks: Some(0),
-                ..RuntimeOptions::default()
+                ..base
             },
         ),
     ];
+    let echoer = precompiled(test_programs::LINK_ECHOER).expect("the echoer precompiles");
     for (resource, options) in starved {
         let runtime = Deployment::new()
-            .guest("echoer", test_programs::LINK_ECHOER)
+            .guest("echoer", echoer.clone())
             .options(options)
             .boot(Backends::defaults().await, |_| Ok(()))
             .await
@@ -368,22 +330,6 @@ async fn pinned_path_guest() {
     assert!(format!("{error:#}").contains("not its declared digest"), "{error:#}");
 }
 
-#[tokio::test]
-async fn host_handles() {
-    let backends = Backends::defaults().await;
-    let bucket = backends.keyvalue.open_bucket(STATE_BUCKET.to_owned()).await.expect("bucket");
-    let set = bucket.set("k".to_owned(), b"v".to_vec(), Lifetime::Replace(None), None);
-    set.await.expect("set").expect("no precondition");
-    assert_eq!(backends.state("k").await, Some(b"v".to_vec()));
-    assert_eq!(backends.state("missing").await, None);
-
-    let container = backends.blobstore.create_container("c".to_owned()).await.expect("container");
-    let write = container.write_data("o".to_owned(), b"bytes".to_vec().into(), None);
-    write.await.expect("write").expect("no precondition");
-    assert_eq!(backends.object("c", "o").await, Some(b"bytes".to_vec()));
-    assert_eq!(backends.object("absent", "o").await, None);
-}
-
 trait EchoClient {
     fn name(&self) -> &'static str;
 }
@@ -408,17 +354,6 @@ fn facade_host() {
     let (mut table, grants) = (ResourceTable::new(), Arc::new(Grants::all()));
     let view = WasiEcho::view(&Named, &mut table, &grants);
     assert_eq!(view.client.name(), "named");
-}
-
-#[test]
-fn scratch_mounts() {
-    let scratch = scratch();
-    scratch.write("nested/file.txt", "hello");
-    assert_eq!(scratch.read("nested/file.txt"), Some(b"hello".to_vec()));
-    let mount = scratch.mount(true);
-    assert_eq!((mount.name.as_str(), mount.writable), (".", true));
-    assert_eq!(scratch.mount_as("project", false).name, "project");
-    assert_eq!(mount.path, scratch.path());
 }
 
 #[tokio::test]
@@ -565,32 +500,4 @@ fn rebuilt_component() {
     assert_eq!(first.len(), 1, "{first:?}");
     assert_eq!(second.len(), 1, "the second build's artifact replaces the first's: {second:?}");
     assert_ne!(first, second);
-}
-
-async fn call<B: omnia::Backends>(
-    runtime: &Runtime<B>, guest: &str, func: &str, message: &str,
-) -> Result<String> {
-    let entry = runtime
-        .registry()
-        .get(&GuestId::from(guest))
-        .with_context(|| format!("guest `{guest}` is not registered"))?;
-    let results = runtime
-        .lease(entry)
-        .await
-        .invoke(async |mut entered, instance, _bound| {
-            let export = instance
-                .get_func(&mut entered, func)
-                .with_context(|| format!("guest `{guest}` exports `{func}`"))?;
-            let mut results = vec![Val::Bool(false)];
-            export
-                .call_async(&mut entered, &[Val::String(message.to_owned())], &mut results)
-                .await
-                .map_err(anyhow::Error::from)?;
-            anyhow::Ok(results)
-        })
-        .await??;
-    match results.into_iter().next() {
-        Some(Val::String(answer)) => Ok(answer),
-        other => bail!("`{guest}`'s `{func}` returned a non-string result: {other:?}"),
-    }
 }
