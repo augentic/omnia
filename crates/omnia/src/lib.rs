@@ -42,10 +42,9 @@ pub use self::deployment::{
     Deployment, DeploymentBuilder, Env, GuestEntry, GuestRoutes, Manifest, Mount, PluginsConfig,
     RegistryConfig, Transport, TransportKind,
 };
+pub use self::entry::ManifestSource;
 #[doc(hidden)]
-pub use self::entry::{MainOptions, ManifestSource, main};
-pub use self::lifecycle::{ConnectAll, Mode, Wiring};
-#[doc(hidden)]
-pub use self::lifecycle::{run, run_with};
+pub use self::entry::{MainOptions, main};
+pub use self::lifecycle::{ConnectAll, Mode, Wiring, run, run_with};
 #[cfg(feature = "link")]
 pub use self::link::is_host;

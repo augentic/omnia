@@ -9,28 +9,20 @@ use omnia_core::{
 
 use crate::loader::{LoadConflict, Plugin};
 
-/// The runtime's first-use, acquisition, and admission seams — erased of the
-/// deployment's backend type so [`Plugins`](crate::Plugins) can live in the
-/// runtime's extensions.
+// Erased of the deployment's backend type so `Plugins` can live in the
+// runtime's extensions.
 pub trait Admission: Send + Sync + 'static {
-    /// Whether caller-named bytes may seat as `id` at all, asked before any
-    /// are acquired; a name the deployment declares is refused.
+    // Asked before any bytes are acquired, so a declared name reads nothing.
     fn admits(&self, id: &GuestId) -> Result<(), Error>;
 
-    /// Ensure the guest the deployment declares as `id` is loaded, and
-    /// return its handle.
     fn guest(&self, id: &GuestId) -> BoxFuture<'static, Result<Plugin, Error>>;
 
-    /// The bytes the exact `package` reference names, fetched through the
-    /// runtime's registry source — from `endpoint`, held to `grants`, when
-    /// the deployment's routing leaves the namespace open.
     fn acquire(
         &self, package: &str, endpoint: Option<&str>, grants: &Grants,
     ) -> BoxFuture<'static, Result<Vec<u8>, Error>>;
 
-    /// Admit caller-named `bytes` as `id`, held to `pin` and running under
-    /// `grants`, and return the handle of the guest standing under `id`
-    /// afterwards, or the conflict that kept the bytes out.
+    // The guest standing under `id` afterwards, or the conflict that kept the
+    // bytes out.
     fn admit_bytes(
         &self, id: GuestId, bytes: Vec<u8>, pin: Option<Digest>, grants: Grants,
     ) -> BoxFuture<'static, Result<Result<Plugin, LoadConflict>, Error>>;

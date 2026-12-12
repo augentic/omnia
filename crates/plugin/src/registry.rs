@@ -6,12 +6,13 @@
 mod named;
 
 use std::io;
+use std::pin::pin;
 
 use anyhow::{Context as _, Result};
 use futures::future::BoxFuture;
-use futures::{FutureExt as _, TryStreamExt as _};
+use futures::{FutureExt as _, Stream, TryStreamExt as _};
 use omnia_core::{Digest, Error, Grants, PACKAGE_MAX_BYTES, RegistrySource};
-use wasm_pkg_client::{Client, Config, ContentStream, PackageRef, Registry, RegistryMapping};
+use wasm_pkg_client::{Client, Config, PackageRef, Registry, RegistryMapping};
 use wasmtime::Engine;
 
 use self::named::Named;
@@ -242,19 +243,9 @@ impl<S: PackageStore> RegistryClient<S> {
         let content = client
             .stream_content(package, &release)
             .await
-            .map_err(|error| Error::unavailable(format!("fetching `{reference}`: {error}")))?;
-        let bytes = match collect(content, self.max_bytes).await {
-            Ok(bytes) => bytes,
-            Err(StreamError::TooLarge) => {
-                return Err(Error::invalid(over_limit(
-                    &format!("package `{reference}`"),
-                    self.max_bytes,
-                )));
-            }
-            Err(StreamError::Read(error)) => {
-                return Err(Error::unavailable(format!("reading `{reference}`: {error}")));
-            }
-        };
+            .map_err(|error| Error::unavailable(format!("fetching `{reference}`: {error}")))?
+            .map_err(|error| Error::unavailable(format!("reading `{reference}`: {error}")));
+        let bytes = capped(content, self.max_bytes, &format!("package `{reference}`")).await?;
         Ok((bytes, expected))
     }
 
@@ -320,22 +311,22 @@ fn is_not_found(error: &anyhow::Error) -> bool {
     })
 }
 
-enum StreamError {
-    Read(wasm_pkg_client::Error),
-    TooLarge,
-}
-
-async fn collect(mut stream: ContentStream, max_bytes: usize) -> Result<Vec<u8>, StreamError> {
+// The one size cap on a package response, for the routed and named fetches
+// alike: `Invalid` once the body streams past `max_bytes`, while a read
+// failure the caller mapped passes through.
+async fn capped<B: AsRef<[u8]>>(
+    chunks: impl Stream<Item = Result<B, Error>>, max_bytes: usize, what: &str,
+) -> Result<Vec<u8>, Error> {
+    let mut chunks = pin!(chunks);
     let mut bytes = Vec::new();
-    while let Some(chunk) = stream.try_next().await.map_err(StreamError::Read)? {
+    while let Some(chunk) = chunks.try_next().await? {
+        let chunk = chunk.as_ref();
         if bytes.len().saturating_add(chunk.len()) > max_bytes {
-            return Err(StreamError::TooLarge);
+            return Err(Error::invalid(format!(
+                "{what} exceeds the {max_bytes} byte limit on a package response"
+            )));
         }
-        bytes.extend_from_slice(&chunk);
+        bytes.extend_from_slice(chunk);
     }
     Ok(bytes)
-}
-
-fn over_limit(what: &str, max_bytes: usize) -> String {
-    format!("{what} exceeds the {max_bytes} byte limit on a package response")
 }

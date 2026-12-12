@@ -1,35 +1,4 @@
-//! # Deployment manifest (`omnia.toml`)
-//!
-//! Registry population, routing, and transport are *deployment* decisions,
-//! not build-time ones. A manifest may be loaded from a startup file or
-//! assembled programmatically before the registry is built.
-//!
-//! The manifest is parsed **generically** — Omnia sees opaque [`GuestId`]s,
-//! never `source:`/`target:`/`mcp`. Consumers write the concrete file; the
-//! runtime core stays domain-agnostic. What crosses between guests is not
-//! declared here at all: each component says what it imports and exports,
-//! and the runtime links every interface outside its own namespaces.
-//!
-//! The `[[guest]]` population is the allow-list of everything that may run:
-//! each entry is a file, embedded-bytes, or package source, named by its
-//! `name` or, absent one, by its file's stem or its package reference
-//! without the version. Bytes the process already holds load at boot; a
-//! path or package loads at its first use — the first time a route, the
-//! command drive, a link call, a host dispatch, or the guest loader names
-//! it. An entry may pin the `digest` its bytes must hash to; the format it
-//! admits follows from the source (see [`SourceSpec`]).
-//!
-//! The manifest also carries:
-//!
-//! - each guest's `routes` tables;
-//! - each guest's `grants` table: what of the deployment it reaches (see
-//!   [`Grants`]);
-//! - the `[env]` table, which names the host variables guests see;
-//! - the `[plugins]` table: the package store and the `registries`
-//!   configuration that routes package sources.
-//!
-//! Distributed `[transport]` is not yet implemented: only the in-process
-//! default is accepted.
+//! The deployment manifest (`omnia.toml`) and its parts.
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;

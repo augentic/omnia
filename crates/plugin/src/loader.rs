@@ -18,14 +18,8 @@ use crate::source::Location;
 /// Host-side `omnia:plugins/loader.load` — embedder sugar over the runtime's
 /// installed [`Plugins`] extension.
 pub trait PluginLoader {
-    /// Ensure the guest `from` names is active and return its handle, held
-    /// to `pin` when one is given. Idempotent on (name, digest).
-    ///
-    /// The embedder's load is held to no caller's grants. A guest it admits
-    /// by path or package runs under the deployment's `[plugins.grants]`.
-    ///
-    /// A load whose bytes miss `pin`, or whose name is active under other
-    /// bytes, loads nothing and answers a [`LoadConflict`].
+    /// Ensure the guest `from` names is active and return its handle, as
+    /// [`Plugins::load`] does for a caller holding [`Grants::all`].
     ///
     /// # Errors
     ///
@@ -60,25 +54,11 @@ pub fn no_plugins(from: &Location) -> Error {
     ))
 }
 
-/// The deployment's grant over the runtime's seams: the guests it declares,
-/// reached through the runtime's first-use seam; its read-only mounts; and
-/// the registry source its packages are fetched through.
+/// The guest loader a runtime holds, over the deployment's grant.
 ///
-/// The grant is fixed at install. `load` refuses a location that derives a
-/// name outside the loading guest's [`guests`](Grants::guests), and resolves
-/// any other inside the grant:
-///
-/// - a declared name to the deployment's own entry;
-/// - a path to the read-only mount beneath which it lies, of those the
-///   loading guest reaches;
-/// - a package to the registry the deployment routes it to, or to the one
-///   the load names when the loading guest's grants reach its host and every
-///   host its fetch leads to.
-///
-/// It admits the bytes it finds there through the runtime's one admission
-/// body. A guest loaded by path or package runs under the deployment's
-/// `[plugins.grants]`, else [`Grants::all`], within the loading guest's.
-/// Nothing a caller passes widens the grant.
+/// The grant is the deployment's declared guests, its read-only mounts and
+/// the registry source its packages come through. It is fixed at install,
+/// and [`load`](Self::load) resolves every location inside it.
 pub struct Plugins {
     mounts: Vec<Root>,
     grants: Grants,
@@ -86,20 +66,8 @@ pub struct Plugins {
 }
 
 impl Plugins {
-    /// Install the loader capability on `runtime`, holding each path or
-    /// package load to `grants`.
-    ///
-    /// A guest loaded by path or package runs under `grants` within the
-    /// loading guest's. The deployment passes its `[plugins.grants]`, else
-    /// [`Grants::all`].
-    ///
-    /// The runtime's mounts are the roots a path load resolves against. The
-    /// read-only ones are code roots and the writable ones refusals. Mount
-    /// directories are told apart by identity, not path, so two mount points
-    /// of one directory are one directory here. The runtime's registry
-    /// source fetches the packages a load names. A declared name loads
-    /// through the runtime's own first-use seam, so nothing of the
-    /// deployment's guests is copied here.
+    /// Install the loader on `runtime`, with `grants` as the deployment's
+    /// `[plugins.grants]`.
     ///
     /// # Errors
     ///
@@ -133,14 +101,16 @@ impl Plugins {
     /// - A declared name goes through the runtime's first-use seam. The
     ///   deployment's entry is its source, its pin, and its grants. A guest
     ///   already loaded is attested.
-    /// - A path or package is acquired inside the deployment's grant: a path
-    ///   beneath a mount `caller` reaches, and a package from a registry the
-    ///   load names only when `caller`'s [`hosts`](Grants::hosts) reach that
-    ///   registry's host and every host its fetch leads to. It is admitted
-    ///   through the runtime's one admission body as caller-named bytes: held
-    ///   to `pin` when one is given, raw wasm alone, under the name the
-    ///   location derives, which no entry of the deployment may declare. The
-    ///   guest runs under the deployment's `[plugins.grants]`, within
+    /// - A path or package is acquired inside the deployment's grant. A path
+    ///   is read beneath a read-only mount `caller` reaches. A package comes
+    ///   from the registry the deployment routes it to. A package it routes
+    ///   nowhere comes from the registry the load names, only when
+    ///   `caller`'s [`hosts`](Grants::hosts) reach that registry's host and
+    ///   every host its fetch leads to.
+    /// - The bytes are admitted as caller-named: held to `pin` when one is
+    ///   given, raw wasm alone, under the name the location derives, which no
+    ///   entry of the deployment may declare. The guest runs under the
+    ///   deployment's `[plugins.grants]`, else [`Grants::all`], within
     ///   `caller`. A name already active under the same bytes and grants is
     ///   attested.
     ///
@@ -150,9 +120,8 @@ impl Plugins {
     ///
     /// # Errors
     ///
-    /// - [`NotFound`](ErrorKind::NotFound) for an undeclared name, a path
-    ///   beneath no mount or with no file, or a package nothing routes or
-    ///   holds.
+    /// - [`NotFound`](ErrorKind::NotFound) for a location that names
+    ///   nothing, a path beneath no mount included.
     /// - [`Denied`](ErrorKind::Denied) for:
     ///   - a location deriving a name outside `caller`'s
     ///     [`guests`](Grants::guests);
@@ -166,15 +135,13 @@ impl Plugins {
     ///   - a component importing code from a package its grants do not
     ///     reach.
     /// - [`Invalid`](ErrorKind::Invalid) for a declared name with a pin, a
-    ///   malformed path, package, or registry, or bytes that miss the
-    ///   deployment's pin, are pre-compiled where raw wasm alone is admitted,
-    ///   or are not a loadable component.
+    ///   malformed path, package or registry, or pre-compiled bytes where raw
+    ///   wasm alone is admitted.
     /// - [`Unsupported`](ErrorKind::Unsupported) for a package the runtime
     ///   cannot fetch.
-    /// - [`Unavailable`](ErrorKind::Unavailable) when the mount, the store,
-    ///   or the registry did not produce the bytes.
-    /// - [`Other`](ErrorKind::Other) when the registration failed, the
-    ///   runtime has shut down, or a declared guest's load panicked.
+    /// - [`Unavailable`](ErrorKind::Unavailable) when a read or fetch fails.
+    /// - [`Other`](ErrorKind::Other) when the registration fails or the
+    ///   runtime has shut down.
     pub async fn load(
         &self, from: Location, pin: Option<Digest>, caller: &Grants,
     ) -> Result<Result<Plugin, LoadConflict>, Error> {

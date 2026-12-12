@@ -237,7 +237,9 @@ impl DeploymentBuilder {
         }
         options.validate()?;
 
-        let (engine, linker) = engine_and_linker(&options)?;
+        let engine = Engine::new(&Config::from(&options))?;
+        let mut linker = Linker::new(&engine);
+        StoreCtx::add_wasi_to_linker(&mut linker)?;
 
         // open every preopen once, so a misconfigured mount fails at startup
         let mounts = Arc::new(MountRegistry::open(manifest.preopens())?);
@@ -307,19 +309,6 @@ fn argv(mode: Mode, program_name: &str, args: Vec<String>) -> Result<Vec<String>
         bail!("a server runs no command, so it takes no arguments: {} given", args.len());
     }
     Ok(args)
-}
-
-// Build the shared engine and its WASI-linked linker.
-fn engine_and_linker<B: Send + 'static>(
-    options: &RuntimeOptions,
-) -> Result<(Engine, Linker<StoreCtx<B>>)> {
-    let engine = Engine::new(&Config::from(options))?;
-
-    // register services with runtime's Linker
-    let mut linker = Linker::new(&engine);
-    StoreCtx::add_wasi_to_linker(&mut linker)?;
-
-    Ok((engine, linker))
 }
 
 /// A compiled set of WebAssembly components with their shared Linker over the

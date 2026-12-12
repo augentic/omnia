@@ -7,10 +7,6 @@ use omnia_core::GuestId;
 
 /// Where a load's component bytes come from, and the name the guest
 /// registers under.
-///
-/// Every location resolves inside what the deployment granted: its guest
-/// list for a declared name, its read-only mounts for a path, and its
-/// `registries` routing for a package.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Location {
     /// A guest the deployment declares, by name.

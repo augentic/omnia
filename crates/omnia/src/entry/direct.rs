@@ -10,17 +10,16 @@ use crate::{Manifest, Mode};
 
 /// How a runtime's compiled-in deployment manifest is supplied.
 ///
-/// The `runtime!` macro emits [`Path`](Self::Path) for its `manifest:` key
-/// and [`Inline`](Self::Inline) for its inline manifest keys (`guests`,
-/// `mounts`). On the standard CLI path it is the
-/// lowest-priority source (behind `--manifest`/`OMNIA_MANIFEST` and a
-/// positional wasm path); on the direct-command path it is the sole source.
+/// A `runtime!` module's generated `manifest()` returns one, for a test to
+/// overlay. The generated `main` reads it last, after `--manifest`,
+/// `OMNIA_MANIFEST` and a positional wasm path. A direct command reads
+/// nothing else.
 #[derive(Clone, Debug)]
 #[expect(clippy::large_enum_variant, reason = "one per process, so boxing saves nothing")]
 pub enum ManifestSource {
-    /// A manifest path, loaded only when this source is selected.
+    /// The macro's `manifest:` path, loaded only when this source is selected.
     Path(PathBuf),
-    /// A manifest value assembled at compile time.
+    /// The manifest the macro's inline keys assemble at compile time.
     Inline(Manifest),
 }
 
@@ -38,7 +37,8 @@ impl ManifestSource {
     }
 }
 
-/// Deployment options the `runtime!` macro compiles into the generated `main`.
+// The deployment options the `runtime!` macro compiles into the generated
+// `main`.
 #[doc(hidden)]
 pub struct MainOptions {
     mode: Mode,
@@ -47,7 +47,6 @@ pub struct MainOptions {
 }
 
 impl MainOptions {
-    /// Start options for a deployment driven in `mode`.
     #[must_use]
     pub const fn new(mode: Mode) -> Self {
         Self {
@@ -57,48 +56,34 @@ impl MainOptions {
         }
     }
 
-    /// Set the compiled-in manifest source (the macro's `manifest:` key or
-    /// inline manifest keys).
     #[must_use]
     pub fn manifest(mut self, source: ManifestSource) -> Self {
         self.manifest = Some(source);
         self
     }
 
-    /// Set the program name (the macro passes the invoking crate's
-    /// `CARGO_PKG_NAME`): telemetry's component name and, in command mode,
-    /// the command guest's `argv[0]`.
+    // The macro passes the invoking crate's `CARGO_PKG_NAME`: telemetry's
+    // component name and, in command mode, the command guest's `argv[0]`.
     #[must_use]
     pub fn program_name(mut self, name: impl Into<String>) -> Self {
         self.program_name = Some(name.into());
         self
     }
 
-    /// Whether this is a direct command: command mode with a compiled-in manifest.
     #[must_use]
     pub fn is_direct(&self) -> bool {
         self.mode == Mode::Command && self.manifest.is_some()
     }
 
-    /// Split into the mode, the compiled-in manifest source, and the program name.
     #[must_use]
     pub fn into_parts(self) -> (Mode, Option<ManifestSource>, Option<String>) {
         (self.mode, self.manifest, self.program_name)
     }
 }
 
-/// Plan a direct command: argv belongs to the command guest verbatim, and the
-/// compiled-in manifest is the sole source.
-///
-/// The host reads the verbosity flags (`-v`, `-q`, and their long forms) out
-/// of argv to select the run's levels, but removes nothing: the guest
-/// declares the same flags in its own grammar, so its help lists them and
-/// its parser refuses `-v` with `-q`.
-///
-/// # Errors
-///
-/// Returns an error if argv is not UTF-8 or the compiled-in manifest cannot
-/// be loaded.
+// Argv belongs to the command guest verbatim. The verbosity flags select the
+// run's levels but stay in argv: the guest declares the same flags, so its
+// help lists them and its parser refuses `-v` with `-q`.
 pub fn plan_direct(
     options: MainOptions, argv: impl IntoIterator<Item = OsString>,
 ) -> Result<EntryPlan> {

@@ -2,8 +2,8 @@
 
 use anyhow::{Result, ensure};
 use omnia_core::Guest;
-use wasmtime::Engine;
-use wasmtime::component::types::{self, ComponentExtern, ComponentItem};
+use omnia_core::wasmtime::Engine;
+use omnia_core::wasmtime::component::types::{self, ComponentExtern, ComponentItem};
 
 use super::InProcessLinks;
 

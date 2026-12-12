@@ -6,8 +6,8 @@ mod signature;
 use std::collections::BTreeSet;
 
 use anyhow::Result;
+use omnia_core::wasmtime::component::{Component, InstancePre, Linker};
 use omnia_core::{Guest, GuestId, LinkSeam, StoreCtx};
-use wasmtime::component::{Component, InstancePre, Linker};
 
 /// Whether `interface` is under one of the runtime's built-in namespaces (`wasi:`, `omnia:`).
 ///

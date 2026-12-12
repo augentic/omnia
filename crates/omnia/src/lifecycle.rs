@@ -89,7 +89,6 @@ pub trait Wiring<B: Backends> {
     fn serve(runtime: &Runtime<B>) -> impl std::future::Future<Output = Result<()>> + Send;
 }
 
-/// Run a planned deployment builder to completion, reporting failures on stderr.
 pub async fn drive_main<B, H>(builder: DeploymentBuilder) -> ExitCode
 where
     B: ConnectAll,
@@ -116,6 +115,9 @@ pub fn report(error: &anyhow::Error) -> ExitCode {
 
 /// Connect backends, bootstrap the runtime, then run command mode or every trigger server.
 ///
+/// The wiring `H` appears in no argument, so name it at the call:
+/// `omnia::run::<_, H>(deployment)`.
+///
 /// # Errors
 ///
 /// Returns an error if backends cannot connect, runtime state cannot be
@@ -129,9 +131,11 @@ where
     run_with::<B, H>(deployment, backends).await
 }
 
-/// [`run`] over a bundle already in hand: nothing connects, `backends` is
-/// threaded in as-is. The shape a test harness uses to drive a production
-/// `runtime!`'s wiring over in-memory backends.
+/// Run a deployment over backends already in hand, connecting nothing.
+///
+/// It is [`run`] with `backends` used as given, and names `H` the same way.
+/// A test harness drives a production `runtime!`'s wiring over in-memory
+/// backends through it.
 ///
 /// # Errors
 ///
