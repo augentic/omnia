@@ -246,36 +246,39 @@ fn panic_text(payload: &(dyn Any + Send)) -> String {
 // Each total starves one resource the guest's instance takes, and the lease
 // fails naming that resource and the variable that sizes it. A table total
 // below one module's tables fails the guest's compile instead, so tables
-// take a total of one, below what the whole instance takes.
+// take a total of one, below what the whole instance takes. Each set keeps
+// the environment's compile options, which the precompiled echoer was built
+// under.
 #[tokio::test]
 async fn full_pool() {
+    let base = RuntimeOptions::load_env().expect("the environment's options");
     let starved = [
         (
             PoolResource::CoreInstances,
             RuntimeOptions {
                 pool_total_core_instances: Some(0),
-                ..RuntimeOptions::default()
+                ..base.clone()
             },
         ),
         (
             PoolResource::Memories,
             RuntimeOptions {
                 pool_total_memories: Some(0),
-                ..RuntimeOptions::default()
+                ..base.clone()
             },
         ),
         (
             PoolResource::Tables,
             RuntimeOptions {
                 pool_total_tables: Some(1),
-                ..RuntimeOptions::default()
+                ..base.clone()
             },
         ),
         (
             PoolResource::Stacks,
             RuntimeOptions {
                 pool_total_stacks: Some(0),
-                ..RuntimeOptions::default()
+                ..base
             },
         ),
     ];
