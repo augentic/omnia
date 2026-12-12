@@ -1,7 +1,8 @@
 //! Databases walked end to end against the `SQLite` default, over the raw
 //! `omnia:sql` bindings and then the `omnia_sdk` `Database` helpers.
 //!
-//! - DDL changes no row, so it returns zero, even right after an insert.
+//! - DDL changes no row, so it returns zero, even right after an insert. So
+//!   does an insert that `ON CONFLICT ... DO NOTHING` yields to an existing row.
 //! - Every `value` case binds, and reads back in the `SQLite` storage class
 //!   it was stored in.
 //! - `columns` names the select list even when no row matches, and `rows`
@@ -68,6 +69,11 @@ async fn scenario() {
     assert_eq!(database.execute(insert.to_owned(), every_case).await.expect("insert"), 1);
     let index = "CREATE INDEX items_text ON items (c_text)";
     assert_eq!(database.execute(index.to_owned(), vec![]).await.expect("create index"), 0);
+
+    // an insert that yields to an existing row changes none
+    let yielding = "INSERT INTO items (id) VALUES ($1) ON CONFLICT (id) DO NOTHING";
+    let taken = vec![Some(Value::Int64(1))];
+    assert_eq!(database.execute(yielding.to_owned(), taken).await.expect("yield"), 0);
 
     // each case reads back in the storage class it was stored in
     let (columns, rows) = select(&database, "SELECT * FROM items ORDER BY id", vec![]).await;

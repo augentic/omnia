@@ -10,15 +10,7 @@ The runtime wires the default `OtelDefault` backend, and the quick start sets no
 make example otel
 ```
 
-Or, more manually, for debugging:
-
-```bash
-# build the guest
-cargo build --example otel-wasm --target wasm32-wasip3
-
-# run the host
-cargo run --example otel -- -v run ./target/wasm32-wasip3/debug/examples/otel_wasm.wasm
-```
+To build the guest and run the host as separate steps, see the [examples README](../README.md#quick-start).
 
 ## Test
 

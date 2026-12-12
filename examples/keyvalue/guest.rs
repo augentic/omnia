@@ -1,37 +1,19 @@
-//! # KeyValue Store Wasm Guest
-//!
-//! This module demonstrates the `omnia:keyvalue` interface. It shows how to:
-//! - Open a named bucket (key-value namespace)
-//! - Store and retrieve data by key
-//! - Update an entry only while it holds the revision it was read at
-//! - Combine HTTP handling with storage operations
-//!
-//! ## Backend Flexibility
-//!
-//! This guest code works with any `omnia:keyvalue` backend:
-//! - In-memory (this example's host)
-//! - Redis (keyvalue-redis example)
-//! - NATS JetStream (keyvalue-nats example)
+//! Stores each POSTed body in an `omnia:keyvalue` bucket, then updates the
+//! entry only while it holds the revision it was read at.
 
 #![cfg(target_arch = "wasm32")]
 
-use anyhow::{Context, anyhow};
+use anyhow::Context;
+use axum::Json;
 use axum::routing::post;
-use axum::{Json, Router};
 use bytes::Bytes;
-use omnia_sdk::keyvalue;
+use omnia_sdk::{Handlers, Router, conflict, keyvalue};
 use serde_json::{Value, json};
-use wasip3::exports::http::handler::Guest;
-use wasip3::http::types::{ErrorCode, Request, Response};
 
-struct Http;
-wasip3::http::service::export!(Http);
+omnia_sdk::http::export!(router);
 
-impl Guest for Http {
-    async fn handle(request: Request) -> Result<Response, ErrorCode> {
-        let router = Router::new().route("/", post(handler));
-        omnia_sdk::http::serve(router, request).await
-    }
+fn router() -> Router {
+    Handlers::new().route("/", post(handler)).into_router()
 }
 
 #[omnia_sdk::otel::instrument]
@@ -51,7 +33,7 @@ async fn handler(body: Bytes) -> omnia_sdk::Result<Json<Value>> {
     if let Err(conflict) = update(entry.revision).await.context("updating data")? {
         let current = conflict.current.context("`my_key` was deleted")?;
         if update(current.revision).await.context("retrying the update")?.is_err() {
-            return Err(anyhow!("the retried update lost its race too").into());
+            return Err(conflict!("the retried update lost its race too"));
         }
     }
 

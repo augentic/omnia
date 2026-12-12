@@ -1,4 +1,4 @@
-//! HTTP cache example runtime.
+//! Outbound HTTP example runtime.
 
 cfg_select! {
     not(target_arch = "wasm32") => {

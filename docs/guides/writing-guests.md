@@ -39,7 +39,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ```
 
-`omnia-sdk` re-exports `wasip3` for the `export!` macros' expansion on `wasm32`, so you do not need to list `wasip3` or `wit-bindgen` in `Cargo.toml` or gate your crate with `#![cfg(target_arch = "wasm32")]`. A guest that writes a raw WASI export, as the standalone `examples/` do, depends on `wasip3` itself and gates its wasm-only modules with `#![cfg(target_arch = "wasm32")]`. Its `wasip3` must be the version `omnia-sdk` pins (see [Troubleshooting](../troubleshooting.md#outbound-http-or-spawned-work-inside-a-handler-deadlocks)).
+`omnia-sdk` re-exports `wasip3` for the `export!` macros' expansion on `wasm32`, so you do not need to list `wasip3` or `wit-bindgen` in `Cargo.toml` or gate your crate with `#![cfg(target_arch = "wasm32")]`. A guest that writes a raw WASI export, as `examples/http` does, depends on `wasip3` itself and gates its wasm-only modules with `#![cfg(target_arch = "wasm32")]`. Its `wasip3` must be the version `omnia-sdk` pins (see [Troubleshooting](../troubleshooting.md#outbound-http-or-spawned-work-inside-a-handler-deadlocks)).
 
 A raw export that may wait must be an `async func` in its WIT. On `wasm32-wasip3`, `std::thread::sleep` and every async-typed import suspend the task, and a sync-typed (`func`) export that suspends traps — see [Troubleshooting](../troubleshooting.md#cannot-block-a-synchronous-task-before-returning). The exports behind the `export!` macros are already async-typed.
 
@@ -113,9 +113,9 @@ http::export!(router);
 
 The router fn may answer an `axum::Router` instead, for a guest that needs axum's own routing features.
 
-For **outbound** HTTP requests inside a handler, start a request with `http::get`, `post`, `put`, `patch`, or `delete`, set its `header`, `bearer` token, `json` or `body`, and `timeout`, and end it with `fetch`, or `fetch_json` to require a 2xx status and decode a JSON reply. `omnia_sdk::http::fetch(request)` and `fetch_json(request)` take a standard `http::Request<Bytes>` built another way. `omnia_sdk::http::send` takes any body and fails with the host's own `ErrorCode`, as `examples/http-proxy` shows. With the default `http` feature, `omnia_sdk::http::cache::HttpCache` fetches through an `omnia:keyvalue` bucket. A request carrying `Cache-Control: max-age` and an `If-None-Match` entity-tag is then answered from the bucket while its stored response lives, as `examples/http-cache` shows. A stored response answers only an identical request, with the same method, URL, body, and headers apart from `Cache-Control`. Every guest that opens the bucket can read what it holds, so the cache leaves out a response RFC 9111 keeps from a shared cache, such as one to a request carrying `Authorization`, unless it is built with `keep_restricted`.
+For **outbound** HTTP requests inside a handler, start a request with `http::get`, `post`, `put`, `patch`, or `delete`, set its `header`, `bearer` token, `json` or `body`, and `timeout`, and end it with `fetch`, or `fetch_json` to require a 2xx status and decode a JSON reply. `omnia_sdk::http::fetch(request)` and `fetch_json(request)` take a standard `http::Request<Bytes>` built another way. `omnia_sdk::http::send` takes any body and fails with the host's own `ErrorCode`, as `examples/http-outbound` shows. With the default `http` feature, `omnia_sdk::http::cache::HttpCache` fetches through an `omnia:keyvalue` bucket. A request carrying `Cache-Control: max-age` and an `If-None-Match` entity-tag is then answered from the bucket while its stored response lives, as the same example shows. A stored response answers only an identical request, with the same method, URL, body, and headers apart from `Cache-Control`. Every guest that opens the bucket can read what it holds, so the cache leaves out a response RFC 9111 keeps from a shared cache, such as one to a request carrying `Authorization`, unless it is built with `keep_restricted`.
 
-> **Advanced: raw WASI HTTP export.** When you need to customize the `wasi:http/handler` export directly (as the standalone `examples/` do to show the low-level binding), implement `wasip3::exports::http::handler::Guest` and hand the request to `omnia_sdk::http::serve`, which opens the telemetry scope and the `handler` span itself:
+> **Advanced: raw WASI HTTP export.** When you need to customize the `wasi:http/handler` export directly (as `examples/http` does to show the low-level binding; every other example uses `http::export!`), implement `wasip3::exports::http::handler::Guest` and hand the request to `omnia_sdk::http::serve`, which opens the telemetry scope and the `handler` span itself:
 >
 > ```rust,noplayground
 > struct HttpGuest;
@@ -173,7 +173,7 @@ let message = Message::json(&payload)?.with_key("customer-7");
 client.send("my-topic", message).await?;
 ```
 
-Every interface has a module, an example, and where it needs one a deep dive:
+Every interface has a module, most have an example, and those that need one have a deep dive:
 
 | Interface | Module (`omnia_sdk`) | Opener | Example | Deep dive |
 | --------- | -------------------- | ------ | ------- | --------- |
@@ -185,7 +185,7 @@ Every interface has a module, an example, and where it needs one a deep dive:
 | Secrets | `vault` | `open`, `default` | `examples/vault` | — |
 | Config | `config` | `get`, `require` | `examples/config` | — |
 | Identity/OAuth | `identity` | `open`, `default` | `examples/identity` | — |
-| Outbound HTTP | `http` | `get`, `post`, `put`, `patch`, `delete`, `fetch` | `examples/http-proxy`, `examples/http-cache` | — |
+| Outbound HTTP | `http` | `get`, `post`, `put`, `patch`, `delete`, `fetch` | `examples/http-outbound` | — |
 | Model completions | `model` | `open`, `default`, `Request::complete` | `examples/model` | [Model Completions](model-completions.md) |
 | Version control | `vcs` | `open`, `init`, `clone` | — | — |
 | Dynamic plugins | `plugins` | `load` | — | — |
@@ -215,9 +215,9 @@ fn messaging_router() -> Router {
 messaging::export!(messaging_router);
 ```
 
-A handler that answers a request registers with `request`, which sends its output back as JSON, or with `request_with`, whose handler returns the reply `Message` (see [Messaging § Request-reply](messaging.md#request-reply)).
+A handler that answers a request registers with `request`, which sends its output back as JSON, or with `request_with`, whose handler returns the reply `Message` (see [Messaging § Request-reply](messaging.md#request-reply)). `examples/messaging` binds one router fn as both its HTTP and its messaging export, with routes for pub-sub, fan-out, and request-reply.
 
-For guests that need direct control over the raw `omnia:messaging/incoming-handler` export (for example, `examples/messaging` demonstrating request-reply and fan-out, or a guest that sets a release delay), implement `omnia_sdk::exports::messaging::incoming_handler::Guest` and bind it with `omnia_sdk::exports::messaging::export!`, which runs each delivery inside the guest telemetry scope. Dispatch through `omnia_sdk::messaging::handle`, which settles a failure:
+For guests that need direct control over the raw `omnia:messaging/incoming-handler` export (for example, a guest that sets a release delay), implement `omnia_sdk::exports::messaging::incoming_handler::Guest` and bind it with `omnia_sdk::exports::messaging::export!`, which runs each delivery inside the guest telemetry scope. Dispatch through `omnia_sdk::messaging::handle`, which settles a failure:
 
 ```rust,noplayground
 use omnia_sdk::messaging::types::{Delivery, Settle};
@@ -231,8 +231,6 @@ impl omnia_sdk::exports::messaging::incoming_handler::Guest for Messaging {
     }
 }
 ```
-
-`examples/messaging` demonstrates pub-sub, request-reply, and fan-out with the in-memory default backend; the same guest works against Kafka or NATS.
 
 ## Command-mode guests
 

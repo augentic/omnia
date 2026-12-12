@@ -1,6 +1,12 @@
 # Messaging Example
 
-Demonstrates `wasi-messaging` using the default (in-memory) implementation for pub-sub messaging.
+Demonstrates `omnia:messaging` on one `omnia_sdk` router, which the guest binds as both its HTTP and its messaging export:
+
+- `POST /pub-sub` publishes the JSON body to topic `a`.
+- Topic `a` fans out: each delivery publishes 1000 keyed messages to topic `b`.
+- `POST /request-reply` sends the body to topic `c` as a request, and topic `c`'s handler answers through the router.
+
+The host runs the default (in-memory) messaging backend. See [Messaging](../../docs/guides/messaging.md) for what each backend answers a request.
 
 ## Quick Start
 
@@ -8,18 +14,11 @@ Demonstrates `wasi-messaging` using the default (in-memory) implementation for p
 make example messaging
 ```
 
-Or, more manually, for debugging:
-
-```bash
-# build the guest
-cargo build --example messaging-wasm --target wasm32-wasip3
-
-# run the host
-cargo run --example messaging -- -v run ./target/wasm32-wasip3/debug/examples/messaging_wasm.wasm
-```
+To build the guest and run the host as separate steps, see the [examples README](../README.md#quick-start).
 
 ## Test
 
 ```bash
 curl --header 'Content-Type: application/json' -d '{"text":"hello"}' http://localhost:8080/pub-sub
+curl -d 'hello' http://localhost:8080/request-reply
 ```

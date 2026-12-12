@@ -6,30 +6,26 @@
 //! any manifest target — `run-to("extra", ...)` — so a guest registered at
 //! run time is reachable end to end. The manifest names its guests by path,
 //! so each loads at its first use: the router when `call_router` first
-//! resolves it, and `responder` inside the relay when the router first calls
-//! it. Build the guests first (see README.md), then:
+//! resolves it, and `responder` when the router first calls it. Build the
+//! guests first (see README.md), then:
 //!
 //!   cargo run --example guest-link-register
 
 cfg_select! {
     not(target_arch = "wasm32") => {
-        use std::path::Path;
-
         use anyhow::{Context as _, Result, bail};
         use omnia::wasmtime::component::Val;
         use omnia::{DeploymentBuilder, Grants, GuestEntry, GuestId, Manifest, Runtime};
 
+        mod artifacts;
+
         #[tokio::main]
         async fn main() -> Result<()> {
-            let artifacts = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../target/wasm32-wasip3/debug/examples");
+            let guests = artifacts::dir();
 
             let manifest = Manifest::new()
-                .guest(GuestEntry::new(
-                    "responder",
-                    artifacts.join("guest_link_responder_wasm.wasm"),
-                ))
-                .guest(GuestEntry::new("router", artifacts.join("guest_link_router_wasm.wasm")));
+                .guest(GuestEntry::new("responder", guests.join("guest_link_responder_wasm.wasm")))
+                .guest(GuestEntry::new("router", guests.join("guest_link_router_wasm.wasm")));
 
             let deployment = DeploymentBuilder::new()
                 .manifest(manifest)
@@ -40,7 +36,7 @@ cfg_select! {
 
             // absent from the manifest; an install pipeline would verify the
             // bytes first, here the "install" is a file read
-            let wasm = std::fs::read(artifacts.join("guest_link_extra_wasm.wasm")).context(
+            let wasm = std::fs::read(guests.join("guest_link_extra_wasm.wasm")).context(
                 "extra guest not built: cargo build -p examples --example \
                  guest-link-extra-wasm --target wasm32-wasip3",
             )?;

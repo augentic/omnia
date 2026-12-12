@@ -143,10 +143,6 @@ criteria = "safe-to-deploy"
 version = "0.5.6"
 criteria = "safe-to-deploy"
 
-[[exemptions.axum-macros]]
-version = "0.5.1"
-criteria = "safe-to-deploy"
-
 [[exemptions.base16ct]]
 version = "1.0.0"
 criteria = "safe-to-deploy"

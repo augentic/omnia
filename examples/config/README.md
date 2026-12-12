@@ -12,15 +12,7 @@ variables `CONFIG_KEYS` names, and none when it is unset.
 make example config
 ```
 
-Or, more manually, for debugging:
-
-```bash
-# build the guest
-cargo build --example config-wasm --target wasm32-wasip3
-
-# run the host
-cargo run --example config -- -v run ./target/wasm32-wasip3/debug/examples/config_wasm.wasm
-```
+To build the guest and run the host as separate steps, see the [examples README](../README.md#quick-start).
 
 ## Test
 

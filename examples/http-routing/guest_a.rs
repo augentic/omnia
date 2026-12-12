@@ -1,22 +1,15 @@
-//! # Routing example — guest A
+//! A minimal HTTP guest that identifies itself as `a`.
 //!
-//! A minimal HTTP guest that identifies itself as `a`. The deployment manifest
-//! (`omnia.toml`) routes the `/a` path prefix to this guest.
+//! The deployment manifest (`omnia.toml`) routes the `/a` path prefix to this
+//! guest.
 
 #![cfg(target_arch = "wasm32")]
 
-use axum::Router;
-use wasip3::exports::http::handler::Guest;
-use wasip3::http::types::{ErrorCode, Request, Response};
+omnia_sdk::http::export!(router);
 
-struct GuestA;
-wasip3::http::service::export!(GuestA);
-
-impl Guest for GuestA {
-    async fn handle(request: Request) -> Result<Response, ErrorCode> {
-        let router = Router::new().fallback(respond);
-        omnia_sdk::http::serve(router, request).await
-    }
+// a fallback answers every path under the prefix, which needs axum's own router
+fn router() -> axum::Router {
+    axum::Router::new().fallback(respond)
 }
 
 // `omnia.toml` passes the host's `HTTP_ADDR`, the address the server binds

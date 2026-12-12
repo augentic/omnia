@@ -1,34 +1,43 @@
-//! Host-mediated dynamic linking example runtime.
+//! Host-mediated dispatch between two guests, with the deployment manifest
+//! assembled in Rust.
 //!
-//! Two guests are embedded via the `runtime!` macro's inline manifest keys
-//! (the Rust equivalent of `omnia.toml`): `responder` (exports
-//! `example:link/echo`) and `router` (imports it, exports `run`). `build.rs`
-//! compiles both and names their artifacts in `GUEST_LINK_RESPONDER_WASM`
-//! and `GUEST_LINK_ROUTER_WASM`; each entry gives its `name:` because the
-//! router dispatches to `responder`, not to the file's stem. The router's
-//! import is unsatisfied by its own component and lies outside the runtime's
-//! own namespaces, so the host installs a relay for the router, and each
-//! call runs the responder's export of the same name on a fresh instance.
-//! Nothing declares the seam.
-//!
-//! The router exports a plain `run` rather than an HTTP/messaging trigger;
-//! running this binary starts the host and wires the link. See `README.md`.
+//! The guests are read into bytes, so both load at boot. A `GuestEntry`
+//! naming a path instead loads at the guest's first use (see `register.rs`).
 
 cfg_select! {
     not(target_arch = "wasm32") => {
+        use anyhow::Context as _;
+        use omnia::{DeploymentBuilder, GuestEntry, Manifest};
         use omnia_wasi_http::{HttpDefault, WasiHttp};
         use omnia_wasi_otel::{OtelDefault, WasiOtel};
 
-        omnia::runtime!({
-            guests: [
-                { name: "responder", path: env!("GUEST_LINK_RESPONDER_WASM") },
-                { name: "router", path: env!("GUEST_LINK_ROUTER_WASM") },
-            ],
-            hosts: {
-                WasiHttp: HttpDefault,
-                WasiOtel: OtelDefault,
-            }
-        });
+        mod artifacts;
+
+        mod host {
+            use super::*;
+
+            omnia::runtime!({
+                hosts: {
+                    WasiHttp: HttpDefault,
+                    WasiOtel: OtelDefault,
+                }
+            });
+        }
+
+        fn main() -> anyhow::Result<()> {
+            let guests = artifacts::dir();
+            let read = |file: &str| {
+                std::fs::read(guests.join(file)).with_context(|| {
+                    format!("{file} not built: cargo build -p examples --examples --target wasm32-wasip3")
+                })
+            };
+            let manifest = Manifest::new()
+                .guest(GuestEntry::new("responder", read("guest_link_responder_wasm.wasm")?))
+                .guest(GuestEntry::new("router", read("guest_link_router_wasm.wasm")?));
+
+            host::run(DeploymentBuilder::new().manifest(manifest))?;
+            Ok(())
+        }
     }
     _ => {
         fn main() {}

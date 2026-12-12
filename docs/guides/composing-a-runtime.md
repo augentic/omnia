@@ -151,6 +151,6 @@ host::run(DeploymentBuilder::new().manifest(manifest))?;
 
 Without `.manifest(...)`, `run` fails with `no deployment manifest supplied`. It does not read `OMNIA_MANIFEST`, which only the generated `main` honors.
 
-The [`guest-link-dynamic`](../../examples/guest-link/dynamic.rs) example is a complete host built this way. For still deeper control, implement the `omnia::Wiring` trait yourself, build a `Deployment`, and call `omnia::run::<_, H>(deployment)` with your wiring as `H`, or `deployment.assemble(backends)` to obtain an `omnia::Runtime<B>`. The [`crates/omnia` README](../../crates/omnia/README.md) lists the public API surface; [Architecture](../Architecture.md) explains how the pieces fit together.
+The [`guest-link`](../../examples/guest-link/runtime.rs) example is a complete host built this way. For still deeper control, implement the `omnia::Wiring` trait yourself, build a `Deployment`, and call `omnia::run::<_, H>(deployment)` with your wiring as `H`, or `deployment.assemble(backends)` to obtain an `omnia::Runtime<B>`. The [`crates/omnia` README](../../crates/omnia/README.md) lists the public API surface; [Architecture](../Architecture.md) explains how the pieces fit together.
 
 No subcommand needs this: the generated `main` runs `compile` as well as `run`, under the compile-affecting settings its environment sets, and a build without the default `jit` feature refuses `compile`.

@@ -8,15 +8,7 @@ Demonstrates a basic HTTP server using `wasi-http` with GET and POST endpoints.
 make example http
 ```
 
-Or, more manually, for debugging:
-
-```bash
-# build the guest
-cargo build --example http-wasm --target wasm32-wasip3
-
-# run the host
-cargo run --example http -- -v run ./target/wasm32-wasip3/debug/examples/http_wasm.wasm
-```
+To build the guest and run the host as separate steps, see the [examples README](../README.md#quick-start).
 
 ## Test
 

@@ -11,15 +11,7 @@ helpers, mapping result `Row`s back into a Rust struct.
 make example sql
 ```
 
-Or, more manually, for debugging:
-
-```bash
-# build the guest
-cargo build --example sql-wasm --target wasm32-wasip3
-
-# run the host
-cargo run --example sql -- -v run ./target/wasm32-wasip3/debug/examples/sql_wasm.wasm
-```
+To build the guest and run the host as separate steps, see the [examples README](../README.md#quick-start).
 
 ## Test
 
@@ -38,7 +30,7 @@ curl -X DELETE http://localhost:8080/agencies/1
 
 ## Features Demonstrated
 
-- **Opening a database** — `sql::open` on the `default` database, then schema creation with `exec`
+- **Opening a database** — `sql::default()` opens the `default` database, then schema creation with `exec`
 - **`Database` helpers** — executing SQL with `query_as` / `exec`
 - **Parameterized filters** — `$1`, `$2`, ... placeholders bound from `Value`s
 - **Row mapping** — decoding each `Row` into a `Serialize` struct with `FromRow`

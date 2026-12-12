@@ -1,52 +1,34 @@
-//! # Messaging Wasm Guest (Default Backend)
-//!
-//! This module demonstrates the `omnia:messaging` interface with the default
-//! (in-memory) backend. It shows the same patterns as the Kafka and NATS
-//! examples but without requiring external services.
-//!
-//! ## Two Interfaces
-//!
-//! This guest implements two interfaces:
-//! 1. **HTTP Handler**: Exposes REST endpoints to trigger messaging operations
-//! 2. **Messaging Handler**: Processes incoming messages from subscribed topics
-//!
-//! ## Patterns Demonstrated
-//!
-//! - **Pub-Sub**: Publish messages to topics, receive via subscription
-//! - **Request-Reply**: Send message and wait for response
-//! - **Fan-out**: Receive one message, produce many
+//! Pub-sub, request-reply, and fan-out over `omnia:messaging`, on one router
+//! that serves both the HTTP routes that start each pattern and the topics
+//! that handle them.
 
 #![cfg(target_arch = "wasm32")]
 
 use std::time::Instant;
 
 use anyhow::Context as _;
+use axum::Json;
 use axum::routing::post;
-use axum::{Json, Router};
 use bytes::Bytes;
-use http_body_util::Full;
-use omnia_sdk::messaging::types::{Delivery, Release, Settle};
-use omnia_sdk::messaging::{self, Message};
+use futures::future;
+use omnia_sdk::messaging::{self, Delivery, Message};
+use omnia_sdk::{Handlers, Router};
 use serde_json::{Value, json};
-use wasip3::exports::http::handler::Guest;
-use wasip3::http::types::{ErrorCode, Request, Response};
 
-pub struct Http;
-wasip3::http::service::export!(Http);
+omnia_sdk::http::export!(router);
+omnia_sdk::messaging::export!(router);
 
-impl Guest for Http {
-    async fn handle(request: Request) -> Result<Response, ErrorCode> {
-        let router = Router::new()
-            .route("/pub-sub", post(pub_sub))
-            .route("/request-reply", post(request_reply_handler))
-            .route("/upstream", post(upstream_handler));
-        omnia_sdk::http::serve(router, request).await
-    }
+fn router() -> Router {
+    Handlers::new()
+        .route("/pub-sub", post(pub_sub))
+        .route("/request-reply", post(request_reply))
+        .topic("a", fan_out)
+        .topic_with("b", fanned_out, |delivery: &Delivery| Ok(delivery.payload.clone()))
+        .request_with("c", reply, |delivery: &Delivery| Ok(delivery.payload.clone()))
+        .into_router()
 }
 
 async fn pub_sub(Json(body): Json<Value>) -> omnia_sdk::Result<Json<Value>> {
-    tracing::debug!("sending message to topic 'a'");
-
     let client = messaging::default().await.context("connect")?;
     let outgoing = Message::json(&body)?.with_key("example_key");
     client.send("a", outgoing).await.context("publishing to topic 'a'")?;
@@ -54,113 +36,37 @@ async fn pub_sub(Json(body): Json<Value>) -> omnia_sdk::Result<Json<Value>> {
     Ok(Json(json!({"message": "message published"})))
 }
 
-async fn request_reply_handler(body: Bytes) -> omnia_sdk::Result<Json<Value>> {
+async fn request_reply(body: Bytes) -> omnia_sdk::Result<Json<Value>> {
     let client = messaging::default().await.context("connect")?;
     let reply = client.request("c", Message::new(body), None).await.context("request-reply")?;
 
-    let data_str = String::from_utf8_lossy(&reply.data);
-
-    Ok(Json(json!({"reply": data_str})))
+    Ok(Json(json!({"reply": String::from_utf8_lossy(&reply.data)})))
 }
 
-// the target for outbound http from the messaging handler
-async fn upstream_handler(body: Bytes) -> Json<Value> {
-    Json(json!({"echo": String::from_utf8_lossy(&body)}))
+// each delivery on `a` publishes 1000 keyed messages to `b`
+async fn fan_out(body: Value) -> omnia_sdk::Result<()> {
+    tracing::debug!("received on topic 'a': {body}");
+    let client = messaging::default().await.context("connect")?;
+    let timer = Instant::now();
+
+    // publish concurrently, stopping at the first failed send
+    let sends = (0..1000).map(|i| {
+        let keyed = Message::new(format!("topic a iteration {i}")).with_key(format!("key-{i}"));
+        client.send("b", keyed)
+    });
+    future::try_join_all(sends).await.context("publishing to topic 'b'")?;
+
+    tracing::info!("published 1000 messages in {} milliseconds", timer.elapsed().as_millis());
+    Ok(())
 }
 
-pub struct Messaging;
-omnia_sdk::exports::messaging::export!(Messaging);
-
-impl omnia_sdk::exports::messaging::incoming_handler::Guest for Messaging {
-    async fn handle(delivery: Delivery) -> Result<(), Settle> {
-        tracing::debug!("start processing msg");
-
-        let topic = delivery.topic.clone();
-        tracing::debug!("message received for: {topic}");
-
-        match topic.as_str() {
-            "a" => {
-                tracing::debug!("handling topic a");
-
-                let timer = Instant::now();
-
-                for i in 0..1000 {
-                    wit_bindgen::spawn_local(async move {
-                        tracing::debug!("sending message iteration {i}");
-                        let Ok(client) = messaging::default().await else {
-                            tracing::error!("failed to connect default client");
-                            return;
-                        };
-
-                        let keyed = Message::new(format!("topic a iteration {i}"))
-                            .with_key(format!("key-{i}"));
-
-                        if let Err(e) = client.send("b", keyed).await {
-                            tracing::error!("error sending message to topic 'b': {e}");
-                        }
-                        tracing::debug!("message iteration {i} sent");
-
-                        if i % 100 == 0 {
-                            wit_bindgen::yield_async().await;
-                            println!("sent 100 messages");
-                        }
-                    });
-                }
-
-                // the sends run in spawned tasks, so the timer covers spawning, not delivery
-                println!("spawned 1000 sends in {} milliseconds", timer.elapsed().as_millis());
-            }
-            "b" => {
-                tracing::debug!("handling topic b");
-            }
-            "c" => {
-                let data_str = String::from_utf8(delivery.message.data)
-                    .map_err(|e| Settle::Reject(format!("not utf8: {e}")))?;
-                tracing::debug!("message received on topic 'c': {data_str}");
-
-                // HACK!: outbound http here proves wasip3's wit-bindgen matches the
-                // workspace's; a mismatch deadlocks, its body writer landing in a
-                // different spawned queue than the active executor
-                let upstream = http::Request::builder()
-                    .method(http::Method::POST)
-                    .uri("http://localhost:8080/upstream")
-                    .body(Full::new(Bytes::from(data_str.clone())))
-                    .map_err(|e| Settle::Reject(format!("building request: {e}")))?;
-
-                println!("calling upstream HTTP from messaging handler");
-                let upstream_body = match omnia_sdk::http::send(upstream).await {
-                    Ok(resp) => {
-                        println!("upstream responded: {}", resp.status());
-                        String::from_utf8_lossy(resp.body()).to_string()
-                    }
-                    Err(e) => {
-                        println!("upstream call failed: {e}");
-                        format!("error: {e}")
-                    }
-                };
-
-                let combined =
-                    format!("Hello from topic c | input: {data_str} | upstream: {upstream_body}");
-
-                if let Some(reply_to) = delivery.reply_to {
-                    let client = messaging::default().await.map_err(release)?;
-                    client.reply(&reply_to, Message::new(combined)).await.map_err(release)?;
-                }
-            }
-            _ => {
-                tracing::debug!("unknown topic: {topic}");
-            }
-        }
-
-        tracing::debug!("finished processing msg");
-        Ok(())
-    }
+async fn fanned_out(payload: Bytes) -> omnia_sdk::Result<()> {
+    tracing::debug!("received on topic 'b': {}", String::from_utf8_lossy(&payload));
+    Ok(())
 }
 
-// a failure that may pass, so the broker delivers the message again
-fn release(error: omnia_sdk::Error) -> Settle {
-    Settle::Release(Release {
-        reason: error.to_string(),
-        delay_ms: None,
-    })
+// the router sends the returned message to the request's reply address
+async fn reply(payload: Bytes) -> omnia_sdk::Result<Message> {
+    let input = String::from_utf8_lossy(&payload);
+    Ok(Message::new(format!("Hello from topic c | input: {input}")))
 }

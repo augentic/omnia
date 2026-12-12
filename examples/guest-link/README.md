@@ -44,30 +44,7 @@ The host does not parse what `echo` means, and nothing declares it. `example:lin
 
 ## Quick start
 
-The deployment is embedded in [`runtime.rs`](runtime.rs): the examples package's `build.rs` compiles both guests for `wasm32-wasip3`, and the `runtime!` invocation embeds them, naming them `responder` and `router` — the names the router dispatches by — rather than by their files' stems. So a bare `run` works from any directory with no build step first:
-
-```bash
-cargo run --example guest-link -- -v run
-```
-
-If startup succeeds, the import was wired: `router` can resolve `echo`, and `responder` is registered to serve it. The process then sits in server mode. To actually *see* a round-trip printed, use the register variant below.
-
-The same deployment as a TOML file is [`omnia.toml`](omnia.toml), which reads each guest from disk at its first use rather than at start (so under this server-mode host, which never calls the router, it boots and sits without loading either); those build first:
-
-```bash
-cargo build -p examples \
-  --example guest-link-responder-wasm \
-  --example guest-link-router-wasm \
-  --target wasm32-wasip3
-
-cargo run --example guest-link -- -v run --manifest examples/guest-link/omnia.toml
-```
-
-Cargo writes underscored names: `target/wasm32-wasip3/debug/examples/guest_link_responder_wasm.wasm` and `guest_link_router_wasm.wasm`. The manifest points at those paths.
-
-## The same deployment, built in Rust
-
-[`dynamic.rs`](dynamic.rs) does not compile the guest list into the binary. It builds an `omnia::Manifest` at runtime, reading the guests built above into bytes — so, like the embedded pair, they load at boot and startup proves the wiring — and hands it to the generated host:
+[`runtime.rs`](runtime.rs) builds the deployment in Rust. It reads both guests into an `omnia::Manifest`, naming them `responder` and `router` (the names the router dispatches by) rather than by their files' stems, and hands it to the host the `runtime!` invocation generates:
 
 ```rust
 let manifest = Manifest::new()
@@ -77,11 +54,20 @@ let manifest = Manifest::new()
 host::run(DeploymentBuilder::new().manifest(manifest))?;
 ```
 
-Handing `GuestEntry::new` the *path* instead declares a guest that loads at its first use, as a `[[guest]]` in a manifest file does.
+Build the guests first, then run the host:
 
 ```bash
-cargo run --example guest-link-dynamic
+cargo build -p examples \
+  --example guest-link-responder-wasm \
+  --example guest-link-router-wasm \
+  --target wasm32-wasip3
+
+cargo run --example guest-link
 ```
+
+Guests given as bytes load at boot, so a successful start shows that both guests loaded and that the host relays the router's `echo` import. It does not show that `responder` answers it, since an import nothing exports is relayed too. The process then sits in server mode. To *see* a round-trip printed, use the register variant below.
+
+Handing `GuestEntry::new` the *path* instead declares a guest that loads at its first use, as a `[[guest]]` in a manifest file does.
 
 ## Adding a guest after startup
 
@@ -107,10 +93,5 @@ runtime.register("extra", bytes, Grants::all()).await?;
 The third argument is what `extra` reaches. `Grants::all()` reaches everything the deployment has. A narrower `Grants` holds the guest to the variables, mounts, and packages it lists.
 
 The bytes must be a raw `.wasm`, compiled at registration. `register` refuses `omnia compile` output, since deserializing native code is safe only for an artifact the embedder's own toolchain produced; such an artifact is admitted through `Runtime::admit` with an `unsafe` `Verified::trusted`. Verifying the bytes (digest, signature, provenance) is the install pipeline's job, before they reach the runtime; the registry records their digest either way.
-
-## Also in this directory
-
-- **`echo-slow` / `run-slow`.** Same call, but the responder waits 5ms on a host timer before answering. This shows the path still works when the callee is actually waiting, not just returning immediately.
-- **[`relay.rs`](relay.rs).** Exports `echo` *and* imports it again. Each call decrements a hop count and dispatches onward, so one inbound call becomes a chain. Used to exercise the depth ceiling (`MAX_DISPATCH_DEPTH`, default 8).
 
 The broader picture — manifests, HTTP routing across guests, mounts — is in [Multi-Guest Deployments](../../docs/guides/multi-guest-deployments.md).

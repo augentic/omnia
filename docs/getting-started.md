@@ -110,4 +110,4 @@ The key point: the guest never mentions an implementation. It talks to `omnia:ke
 - **[Writing Guests](guides/writing-guests.md)** — the full guest-side toolkit: more WASI capabilities, tracing, command-mode guests.
 - **[Composing a Runtime](guides/composing-a-runtime.md)** — everything the `runtime!` macro accepts and what it generates.
 - **[Multi-Guest Deployments](guides/multi-guest-deployments.md)** — run several guests in one runtime with routing and linking.
-- Browse [`examples/`](../examples/README.md) — every WASI interface has a runnable example.
+- Browse [`examples/`](../examples/README.md) — most interfaces have a runnable example.

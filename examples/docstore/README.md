@@ -13,15 +13,7 @@ declares (`default` when unset), so the host runs with `stops` declared.
 DOCSTORE_COLLECTIONS=stops make example docstore
 ```
 
-Or, more manually, for debugging:
-
-```bash
-# build the guest
-cargo build --example docstore-wasm --target wasm32-wasip3
-
-# run the host
-DOCSTORE_COLLECTIONS=stops cargo run --example docstore -- -v run ./target/wasm32-wasip3/debug/examples/docstore_wasm.wasm
-```
+To build the guest and run the host as separate steps, see the [examples README](../README.md#quick-start).
 
 ## Test
 
@@ -67,9 +59,9 @@ curl -s "http://localhost:8080/stops?limit=2"
 curl -s -X DELETE http://localhost:8080/stops/stop-003
 ```
 
-The query endpoint builds `Filter::and(...)` from whichever query params are
-present, sorts by `stop_name`, and passes `continuation` as the `Query`'s
-`after` cursor. A page's `next` cursor comes back as `continuation`. See the [Document Store
+The query endpoint combines whichever query params are present with
+`Filter::all(...)`, sorts by `stop_name`, and passes `continuation` as the
+`Query`'s `after` cursor. A page's `next` cursor comes back as `continuation`. See the [Document Store
 guide](../../docs/guides/document-store.md) for the full filter vocabulary
 (`ne`, `in_list`, `is_null`, `or`, `not`, `on_date`, ...) and the
 [docstore reference](../../docs/reference/docstore.md) for the interface
