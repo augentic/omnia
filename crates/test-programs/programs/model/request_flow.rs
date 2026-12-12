@@ -1,13 +1,18 @@
-//! The host refuses malformed or unauthorized requests before the backend
-//! runs, and the SDK refuses one the WIT cannot carry.
+//! One request crosses the boundary intact under a `hosts` grant of
+//! `*.npmjs.org` and `api.cursor.sh`, and the host refuses every other
+//! before the backend runs.
 //!
-//! - A malformed request is `invalid`, at the host or at the SDK.
+//! - `generation`, a tool and a worker grant reach the backend intact. An
+//!   effort level the host does not know reaches it by its name.
+//! - Worker egress reaching past the `hosts` grant is `denied`.
+//! - A malformed request is `invalid`, at the host or at the SDK. The host
+//!   checks a worker grant's shape before the `hosts` grant.
 //! - Over the raw bindings, a nested directory descriptor is not an
 //!   authorized mount root, and a lend of it is `denied`.
 
 #![cfg(target_arch = "wasm32")]
 
-use omnia_sdk::model::{Request, Tool, WorkerGrant, types};
+use omnia_sdk::model::{Effort, Generation, Request, Tool, WorkerGrant, types};
 use omnia_sdk::wit_stream;
 use test_programs::{lookup, raw_model, raw_request, user, verdict_format};
 use wasip3::filesystem::preopens;
@@ -15,41 +20,48 @@ use wasip3::filesystem::types::{DescriptorFlags, OpenFlags, PathFlags};
 
 omnia_sdk::command::export!(scenario);
 
-async fn refused(request: Request) -> String {
-    let error = request.complete().await.expect_err("the request is refused");
-    assert_eq!(error.code(), "invalid", "unexpected: {error:?}");
-    error.description().to_owned()
-}
-
-// a worker grant over the lent `.`, so the host's shape rules are what refuse it
-async fn worker_refused(grant: WorkerGrant) -> String {
-    refused(Request::builder().messages(vec![user("hi")]).workspace(".").worker(grant).build())
-        .await
-}
-
-fn egress(entry: &str) -> WorkerGrant {
-    WorkerGrant {
-        egress: vec![entry.to_owned()],
-        ..WorkerGrant::default()
-    }
-}
-
-fn read(entry: &str) -> WorkerGrant {
-    WorkerGrant {
-        read: vec![entry.to_owned()],
-        ..WorkerGrant::default()
-    }
-}
-
-fn tool(name: &str, input_schema: &str) -> Tool {
-    Tool {
-        name: name.to_owned(),
-        description: Some("a test tool".to_owned()),
-        input_schema: input_schema.to_owned(),
-    }
-}
-
 async fn scenario() {
+    shape().await;
+    egress_denied().await;
+    refused_requests().await;
+    nested_root().await;
+}
+
+async fn shape() {
+    let reply = Request::builder()
+        .messages(vec![user("hi")])
+        .generation(Generation {
+            temperature: Some(0.25),
+            max_tokens: Some(32),
+            effort: Some(Effort::Other("max".to_owned())),
+            ..Generation::default()
+        })
+        .tools(vec![tool("docs", "{}")])
+        .workspace(".")
+        .worker(WorkerGrant {
+            egress: ["registry.npmjs.org", "*.cdn.npmjs.org", "api.cursor.sh"]
+                .map(str::to_owned)
+                .into(),
+            read: vec!["~/.nvm/versions/node".to_owned()],
+            env: vec![("VOLTA_HOME".to_owned(), "~/.volta".to_owned())],
+        })
+        .build()
+        .complete()
+        .await
+        .expect("the completion runs")
+        .expect("the model answers");
+    assert_eq!(reply.answer, "hi");
+}
+
+async fn egress_denied() {
+    for entry in ["*.cursor.sh", "npmjs.com", "*.org"] {
+        let error = worker(egress(entry)).complete().await.expect_err("the egress is refused");
+        assert_eq!(error.code(), "denied", "egress `{entry}`: {error:?}");
+        assert!(error.description().contains(entry), "egress `{entry}`: {error:?}");
+    }
+}
+
+async fn refused_requests() {
     let empty = Request::builder().messages(vec![]).build();
     assert_eq!(refused(empty).await, "empty request");
 
@@ -90,7 +102,7 @@ async fn scenario() {
         ("bad_host", "is not a host name"),
         ("", "is not a host name"),
     ] {
-        let detail = worker_refused(egress(entry)).await;
+        let detail = refused(worker(egress(entry))).await;
         assert!(detail.contains(what), "egress `{entry}`: {detail}");
     }
 
@@ -109,7 +121,11 @@ async fn scenario() {
         ("~/./tools", "is not a plain `/`-separated path"),
         ("~/tools\\..\\..", "is not a plain `/`-separated path"),
     ] {
-        let detail = worker_refused(read(entry)).await;
+        let grant = WorkerGrant {
+            read: vec![entry.to_owned()],
+            ..WorkerGrant::default()
+        };
+        let detail = refused(worker(grant)).await;
         assert!(detail.contains(what), "read root `{entry}`: {detail}");
     }
 
@@ -118,11 +134,9 @@ async fn scenario() {
             env: vec![(name.to_owned(), "x".to_owned())],
             ..WorkerGrant::default()
         };
-        let detail = worker_refused(grant).await;
+        let detail = refused(worker(grant)).await;
         assert!(detail.contains("is not an environment variable name"), "env `{name}`: {detail}");
     }
-
-    nested_root().await;
 }
 
 async fn nested_root() {
@@ -164,4 +178,30 @@ async fn nested_root() {
         matches!(error, types::Error::Denied(ref detail) if detail.contains("not an authorized mount")),
         "unexpected: {error:?}"
     );
+}
+
+async fn refused(request: Request) -> String {
+    let error = request.complete().await.expect_err("the request is refused");
+    assert_eq!(error.code(), "invalid", "unexpected: {error:?}");
+    error.description().to_owned()
+}
+
+// a worker grant over the lent `.`, so the host's rules are what decide
+fn worker(grant: WorkerGrant) -> Request {
+    Request::builder().messages(vec![user("hi")]).workspace(".").worker(grant).build()
+}
+
+fn egress(entry: &str) -> WorkerGrant {
+    WorkerGrant {
+        egress: vec![entry.to_owned()],
+        ..WorkerGrant::default()
+    }
+}
+
+fn tool(name: &str, input_schema: &str) -> Tool {
+    Tool {
+        name: name.to_owned(),
+        description: Some("a test tool".to_owned()),
+        input_schema: input_schema.to_owned(),
+    }
 }

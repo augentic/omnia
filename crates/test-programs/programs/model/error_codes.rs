@@ -1,15 +1,20 @@
 //! Every `omnia:model` outcome reaches the guest by its case: a host error
 //! is an SDK error under the case's name, and `exhausted` is the outcome the
 //! completion answers with. The suite's faulting backend fails a completion
-//! by the model it names. The host refuses an empty model name before it
-//! reaches the backend, and fails a session answered with the wrong kind of
-//! result.
+//! by the model it names. The host fails a completion whose backend breaks
+//! its rules, whatever the backend answers:
+//!
+//! - a call to an undeclared tool, ignored by the backend, is `other`;
+//! - a question its backend finishes without running the check, or on a
+//!   candidate the check rejected, is `other`;
+//! - an empty model name is `invalid` before it reaches the backend;
+//! - a session answered with the wrong kind of result is `invalid`.
 
 #![cfg(target_arch = "wasm32")]
 
-use omnia_sdk::model::{self, Budget, Request, completion, types};
+use omnia_sdk::model::{self, Budget, Question, Request, completion, types};
 use omnia_sdk::wit_stream;
-use test_programs::{lookup, raw_model, raw_request, user};
+use test_programs::{Verdict, fails_with, lookup, raw_model, raw_request, user};
 
 omnia_sdk::command::export!(scenario);
 
@@ -29,6 +34,20 @@ async fn scenario() {
     assert_eq!(exhausted.budget, Budget::Tokens, "unexpected: {exhausted:?}");
 
     // the host's own rules
+    let request = Request::builder().model("ignoring").messages(vec![user("hi")]).build();
+    let error = request.complete().await.expect_err("undeclared tool fails the completion");
+    fails_with(&error, "other", "does not declare");
+    for (name, detail) in [
+        ("unchecked", "the backend finished without running the check"),
+        ("heedless", "the backend finished on a candidate the check rejected"),
+    ] {
+        let error = Question::<Verdict>::new("verdict")
+            .model(name)
+            .ask("judge this", None, Verdict::passing)
+            .await
+            .expect_err("no candidate was accepted");
+        assert_eq!((error.code(), error.description()), ("other", detail));
+    }
     let error = model::open("").await.expect_err("the host refuses an empty name");
     assert_eq!(error.code(), "invalid", "unexpected: {error:?}");
 

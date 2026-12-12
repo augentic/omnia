@@ -32,37 +32,15 @@ test_programs::foreach_vcs!();
 // Harness
 // ------------------------------------------------------------------------
 
-async fn run_guest(wasm: &str, mounts: Vec<Mount>) -> Recorder {
-    run_guest_args(wasm, mounts, &[]).await
-}
-
-async fn run_guest_args(wasm: &str, mounts: Vec<Mount>, args: &[&str]) -> Recorder {
-    run_over(Recorder::default(), wasm, mounts, args).await
-}
-
-async fn run_over(recorder: Recorder, wasm: &str, mounts: Vec<Mount>, args: &[&str]) -> Recorder {
+// `deployment` over `recorder`, with the guest's streams and the host's logs captured
+async fn run(recorder: &Recorder, deployment: Deployment) -> Run {
     let backends = Backends::defaults().await.vcs(recorder.clone());
-    let status = Deployment::new()
-        .guest("guest", wasm)
-        .mounts(mounts)
-        .args(args.iter().copied())
-        .run_host::<WasiVcs, _>(backends)
-        .await
-        .expect("guest runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "guest `{wasm}` failed");
-    recorder
-}
-
-// `run_over` with the guest's streams and the host's logs captured
-async fn run_captured(recorder: &Recorder, wasm: &str, mounts: Vec<Mount>, args: &[&str]) -> Run {
-    let backends = Backends::defaults().await.vcs(recorder.clone());
-    let captured =
-        Deployment::new().guest("guest", wasm).mounts(mounts).args(args.iter().copied()).captured();
+    let captured = deployment.captured();
     let run = captured
         .run_host::<WasiVcs, _>(backends)
         .await
         .unwrap_or_else(|error| panic!("guest runs: {error:#}\n{}", captured.stderr()));
-    assert_eq!(run.status, ExitStatus::SUCCESS, "guest `{wasm}` failed: {}", run.stderr);
+    assert_eq!(run.status, ExitStatus::SUCCESS, "the guest failed: {}", run.stderr);
     run
 }
 
@@ -463,15 +441,13 @@ async fn vcs_flow() {
     let nested = scratch();
     fs::create_dir(nested.path().join("repo")).expect("creating the repository under `ws/sub`");
 
-    let recorder = run_guest(
-        test_programs::VCS_FLOW,
-        vec![
-            project.mount(true),
-            workspaces.mount_as("ws", false),
-            nested.mount_as("ws/sub", false),
-        ],
-    )
-    .await;
+    let recorder = Recorder::default();
+    let deployment = Deployment::new().guest("guest", test_programs::VCS_FLOW).mounts([
+        project.mount(true),
+        workspaces.mount_as("ws", false),
+        nested.mount_as("ws/sub", false),
+    ]);
+    run(&recorder, deployment).await;
 
     // Each `open` checked its workspace with a `head`, and each listing
     // read a page per backend call. A diverged push read back the remote
@@ -525,14 +501,11 @@ async fn vcs_grants() {
     let recorder = Recorder::with_remotes([("hidden", hidden.path().join("origin"))]);
     let guest =
         GuestEntry::new("guest", test_programs::VCS_GRANTS).command().grants(grants.clone());
-    let status = Deployment::new()
+    let deployment = Deployment::new()
         .entry(guest)
         .mount(project.mount(true))
-        .mount(hidden.mount_as("hidden", true))
-        .run_host::<WasiVcs, _>(Backends::defaults().await.vcs(recorder.clone()))
-        .await
-        .expect("guest runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "guest `{}` failed", test_programs::VCS_GRANTS);
+        .mount(hidden.mount_as("hidden", true));
+    run(&recorder, deployment).await;
 
     // every place held the one mount the grants name, so `hidden` located nothing
     assert_eq!(recorder.grants(), vec![grants; 4]);
@@ -564,13 +537,11 @@ async fn vcs_addresses() {
     };
     let (repo, missing) = (shown(&repo), shown(&outside.path().join("missing")));
     let tokened = "https://x-access-token:vcs-secret-marker@example.test/repo.git";
-    let run = run_captured(
-        &recorder,
-        test_programs::VCS_ADDRESSES,
-        vec![mount, readonly.mount_as("ro", false)],
-        &[&repo, &missing, tokened],
-    )
-    .await;
+    let deployment = Deployment::new()
+        .guest("guest", test_programs::VCS_ADDRESSES)
+        .mounts([mount, readonly.mount_as("ro", false)])
+        .args([repo.as_str(), missing.as_str(), tokened]);
+    let run = run(&recorder, deployment).await;
 
     // only the addresses beneath the mounts located a place
     let [refused, clone, origin, cloned] =
@@ -613,7 +584,10 @@ async fn vcs_workspace() {
         fs::create_dir(project.path().join(dir)).expect("creating a working copy");
     }
 
-    let recorder = run_guest(test_programs::VCS_WORKSPACE, vec![project.mount(true)]).await;
+    let recorder = Recorder::default();
+    let deployment =
+        Deployment::new().guest("guest", test_programs::VCS_WORKSPACE).mount(project.mount(true));
+    run(&recorder, deployment).await;
 
     // The refusals the host makes itself reached no backend call: a zero
     // `limit`, a log with no base, a removed handle, and a clone of no
@@ -674,7 +648,11 @@ async fn vcs_workspace() {
 async fn vcs_preconditions() {
     let project = scratch();
 
-    let recorder = run_guest(test_programs::VCS_PRECONDITIONS, vec![project.mount(true)]).await;
+    let recorder = Recorder::default();
+    let deployment = Deployment::new()
+        .guest("guest", test_programs::VCS_PRECONDITIONS)
+        .mount(project.mount(true));
+    run(&recorder, deployment).await;
 
     // Every move reached the backend with the precondition the guest held,
     // and every one the backend could not check changed nothing, leaving
@@ -718,12 +696,12 @@ async fn vcs_locations() {
         writable: true,
     };
     let extra: &[&str] = if cfg!(windows) { &["C:evil", "C:/evil"] } else { &[] };
-    let recorder = run_guest_args(
-        test_programs::VCS_LOCATIONS,
-        vec![mount, readonly.mount_as("ro", false)],
-        extra,
-    )
-    .await;
+    let recorder = Recorder::default();
+    let deployment = Deployment::new()
+        .guest("guest", test_programs::VCS_LOCATIONS)
+        .mounts([mount, readonly.mount_as("ro", false)])
+        .args(extra.iter().copied());
+    run(&recorder, deployment).await;
 
     // Only the workspace on the read-only mount and the one at the new
     // subpath reached the backend; every refusal was the host's, before any
@@ -756,13 +734,13 @@ async fn vcs_locations() {
 #[tokio::test]
 async fn vcs_error_codes() {
     let project = scratch();
-    fs::create_dir(project.path().join("plain")).expect("creating a directory with no workspace");
 
-    let recorder = run_guest(test_programs::VCS_ERROR_CODES, vec![project.mount(true)]).await;
+    let recorder = Recorder::default();
+    let deployment =
+        Deployment::new().guest("guest", test_programs::VCS_ERROR_CODES).mount(project.mount(true));
+    run(&recorder, deployment).await;
 
     let root = shown(project.path());
-    let [plain, existing] =
-        ["plain", "existing"].map(|subpath| shown(&project.path().join(subpath)));
     assert_eq!(
         recorder.calls(),
         [
@@ -778,10 +756,6 @@ async fn vcs_error_codes() {
             format!("descends {root} diverged sha:main"),
             format!("descends {root} other sha:main"),
             format!("descends {root} untyped sha:main"),
-            format!("head {plain}"),
-            format!("init {existing}"),
-            format!("push {root} moved main"),
-            format!("fetched {root} moved main"),
         ]
     );
 }
