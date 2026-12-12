@@ -12,6 +12,7 @@ Unreleased
 
 - `omnia_wasi_websocket::Endpoint::handled` acknowledges an incoming event after processing. The default releases events from the built-in server, so a backend that wraps it need not override the method, and does nothing for other backends ([#557](https://github.com/augentic/omnia/issues/557)).
 - `omnia_wasi_types::{page_size, MAX_PAGE, distinct}`, the listing and batch rules the store hosts share, and `omnia_wasi_types::{Revision, Precondition}`, the conditional-write types key-value and blob storage share ([#570](https://github.com/augentic/omnia/issues/570)).
+- `HTTP_FIRST_BYTE_TIMEOUT_MS` (default 10 seconds) and `HTTP_BETWEEN_BYTES_TIMEOUT_MS` (default 60 seconds) limit how long `HttpDefault` waits for an outbound reply's first byte and between its body bytes, when a request sets no timeout of its own. `0` is refused ([#556](https://github.com/augentic/omnia/issues/556)).
 
 ### Changed
 
@@ -19,6 +20,8 @@ Unreleased
 - A zero listing `limit` fails as `invalid` with one message, `a listing limit must be at least 1`, on every host that lists. A docstore query read ``a query `limit` must be at least 1`` and a version-control page ``a page `limit` must be at least 1`` ([#570](https://github.com/augentic/omnia/issues/570)).
 - **Blob etags and key-value revisions are one Rust type:** `omnia_wasi_blobstore::Etag` re-exports `omnia_wasi_types::Revision`, as `omnia_wasi_keyvalue::Revision` does, and both crates' `Precondition` is `omnia_wasi_types::Precondition`. Every existing import path still works. A crate that implemented a trait for both `Etag` and `Revision` keeps one of the two impls, and an etag's `Debug` text reads `Revision(..)` ([#570](https://github.com/augentic/omnia/issues/570)).
 - Removed: the contract checks `omnia_test::contract::state::conflict`, `omnia_test::contract::state::json_revision` and `omnia_test::contract::document::filter_limits`, which only repeated other checks. `state::revision` and `state::json` now cover what they checked, and `document::all` no longer opens a `filterlimits` collection ([#572](https://github.com/augentic/omnia/issues/572)).
+- **An outbound HTTP request with no timeout of its own no longer waits for ever.** A stalled reply head or body fails with `connection-read-timeout`. The SDK's `fetch` reports either as `unavailable` instead of returning a partial body as a success. Long polls, slow uploads and streams with long gaps can set their own timeouts, or an operator can raise the defaults ([#556](https://github.com/augentic/omnia/issues/556)).
+- `omnia_wasi_http::ConnectOptions` has the fields `first_byte_timeout` and `between_bytes_timeout`. A struct literal naming every field adds them or ends with `..ConnectOptions::default()`. `HttpDefault` refuses options with either set to zero when it connects ([#556](https://github.com/augentic/omnia/issues/556)).
 
 ### Fixed
 

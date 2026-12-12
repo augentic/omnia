@@ -4,8 +4,8 @@
 //! is not requested. A JSON `POST` from the builder, under a bearer token and
 //! an API key set by hand, to a URL whose query carries a token, reaches the
 //! origin whole, and the origin's echo decodes back to what was sent. A reply
-//! that is not JSON fails as a bad gateway, and a timeout bounds a request
-//! whose head never comes.
+//! that is not JSON fails as a bad gateway. A stalled head or body is
+//! unavailable, but a slow body arrives intact under a longer request timeout.
 
 #![cfg(target_arch = "wasm32")]
 
@@ -57,4 +57,17 @@ async fn scenario() {
         .expect_err("a head that never comes must time out");
     assert_eq!(err.code(), "unavailable", "{err}");
     assert!(err.description().contains("ConnectionReadTimeout"), "{err}");
+
+    let slow = format!("{stalling}/slow-body");
+    let err =
+        http::get(slow.as_str()).fetch().await.expect_err("the partial body must not succeed");
+    assert_eq!(err.code(), "unavailable", "{err}");
+    assert!(err.description().contains("ConnectionReadTimeout"), "{err}");
+
+    let response = http::get(slow)
+        .timeout(Duration::from_secs(10))
+        .fetch()
+        .await
+        .expect("the request allows the gap between chunks");
+    assert_eq!(response.body().as_ref(), b"12345678");
 }

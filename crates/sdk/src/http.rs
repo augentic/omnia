@@ -32,10 +32,10 @@ use anyhow::Context as _;
 use bytes::Bytes;
 use http::{Request, Response};
 use http_body::Body;
-use http_body_util::Full;
+use http_body_util::{BodyExt as _, Full};
 use serde::de::DeserializeOwned;
 use wasip3::http::client;
-use wasip3::http_compat::{IncomingMessage as _, http_from_wasi_response, http_into_wasi_request};
+use wasip3::http_compat::{http_from_wasi_response, http_into_wasi_request};
 
 pub use self::request::{RequestBuilder, delete, get, patch, post, put};
 #[cfg(feature = "http")]
@@ -51,7 +51,7 @@ use crate::{Error, Result};
 /// # Errors
 ///
 /// [`BadGateway`](crate::ErrorKind::BadGateway) with the code `unavailable` when the
-/// upstream does not answer.
+/// upstream does not answer or the response body fails before it is complete.
 pub async fn fetch(request: Request<Bytes>) -> Result<Response<Bytes>> {
     let target = format!("{} {}", request.method(), request.uri());
     send(request.map(Full::new))
@@ -97,16 +97,9 @@ where
     let response = client::send(request).await.context("calling the outbound client")?;
     let response = http_from_wasi_response(response).context("converting response")?;
 
-    let (parts, mut body) = response.into_parts();
-    let bytes: Vec<u8> = if let Some(response) = body.take_unstarted() {
-        let (_, body_rx) = wasip3::wit_future::new(|| Ok(()));
-        let (stream, _trailers) = response.consume_body(body_rx);
-        stream.collect().await
-    } else {
-        vec![]
-    };
-
-    let response = Response::from_parts(parts, Bytes::from(bytes));
+    let (parts, body) = response.into_parts();
+    let bytes = body.collect().await.context("reading response body")?.to_bytes();
+    let response = Response::from_parts(parts, bytes);
     tracing::trace!(status = %response.status(), body_len = response.body().len(), "received response");
     Ok(response)
 }

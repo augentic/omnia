@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::task::{self, Poll, ready};
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use base64ct::{Base64, Encoding};
 use bytes::Bytes;
 use futures::{Future, TryStreamExt};
@@ -16,7 +16,7 @@ use http_body::{Body, Frame, SizeHint};
 use http_body_util::BodyExt;
 use omnia_core::{Connect, FromEnv, Grants};
 use reqwest::redirect;
-use tokio::time::Sleep;
+use tokio::time::{Instant, Sleep};
 use tracing::instrument;
 use wasmtime::component::ResourceTable;
 use wasmtime_wasi_http::{
@@ -28,14 +28,51 @@ use super::{HttpBorrow, client_cert};
 pub type FutureResult<T> = Box<dyn Future<Output = Result<T, HttpError>> + Send>;
 
 /// Options for the default `wasi:http` backend.
+///
+/// A request's own `request-options` timeouts win over these. Loading refuses
+/// zero limits and deadlines outside the clock's range, and so does
+/// [`HttpDefault`] when it connects.
 #[derive(Debug, Clone, FromEnv)]
+#[env(validate = Self::validate)]
 pub struct ConnectOptions {
     /// Connect timeout in seconds (`HTTP_CONNECT_TIMEOUT`, default 10; `0` is refused).
     #[env(from = "HTTP_CONNECT_TIMEOUT", default = "10")]
     pub connect_timeout: NonZeroU64,
+    /// How long a request waits for the first byte of its reply (`HTTP_FIRST_BYTE_TIMEOUT_MS`, default 10s, min 1ms).
+    ///
+    /// It counts from when the request is sent, on top of the whole connect
+    /// timeout, so it covers sending the request's body too. Past it, the
+    /// request fails with `connection-read-timeout`.
+    #[env(from = "HTTP_FIRST_BYTE_TIMEOUT_MS", default = "10000", with = omnia_core::env::millis)]
+    pub first_byte_timeout: Duration,
+    /// How long a reply's body may go without a byte (`HTTP_BETWEEN_BYTES_TIMEOUT_MS`, default 60s, min 1ms).
+    ///
+    /// The limit restarts at every chunk, so a body that keeps arriving,
+    /// however slowly, is never cut. Past it, the body fails with
+    /// `connection-read-timeout`.
+    #[env(from = "HTTP_BETWEEN_BYTES_TIMEOUT_MS", default = "60000", with = omnia_core::env::millis)]
+    pub between_bytes_timeout: Duration,
     /// Body writes a guest may buffer ahead of the network, for the responses it serves and the requests it sends (`HTTP_BODY_BUFFER_CHUNKS`, default 1).
     #[env(from = "HTTP_BODY_BUFFER_CHUNKS", default = "1")]
     pub body_buffer_chunks: NonZeroUsize,
+}
+
+impl ConnectOptions {
+    fn validate(&self) -> Result<()> {
+        for (limit, name) in [
+            (self.first_byte_timeout, "HTTP_FIRST_BYTE_TIMEOUT_MS"),
+            (self.between_bytes_timeout, "HTTP_BETWEEN_BYTES_TIMEOUT_MS"),
+        ] {
+            ensure!(!limit.is_zero(), "{name} must be at least 1");
+        }
+        head_deadline(Duration::from_secs(self.connect_timeout.get()), self.first_byte_timeout)
+            .context(
+                "HTTP_CONNECT_TIMEOUT plus HTTP_FIRST_BYTE_TIMEOUT_MS exceeds the clock range",
+            )?;
+        deadline(self.between_bytes_timeout)
+            .context("HTTP_BETWEEN_BYTES_TIMEOUT_MS exceeds the clock range")?;
+        Ok(())
+    }
 }
 
 /// Default implementation for `wasi:http`.
@@ -63,6 +100,7 @@ impl Connect for HttpDefault {
 
     #[instrument]
     async fn connect_with(options: Self::ConnectOptions) -> Result<Self> {
+        options.validate()?;
         let clients = Clients::new(Duration::from_secs(options.connect_timeout.get()), None)
             .context("building HTTP client")?;
         Ok(Self {
@@ -70,6 +108,8 @@ impl Connect for HttpDefault {
                 clients,
                 held: Arc::default(),
                 grants: Arc::new(Grants::all()),
+                first_byte_timeout: options.first_byte_timeout,
+                between_bytes_timeout: options.between_bytes_timeout,
                 body_buffer_chunks: options.body_buffer_chunks,
             },
             ctx: WasiHttpCtx::default(),
@@ -84,6 +124,8 @@ struct HttpHooks {
     clients: Clients,
     held: Arc<Held>,
     grants: Arc<Grants>,
+    first_byte_timeout: Duration,
+    between_bytes_timeout: Duration,
     body_buffer_chunks: NonZeroUsize,
 }
 
@@ -140,10 +182,13 @@ impl WasiHttpHooks for HttpHooks {
         let grants = Arc::clone(&self.grants);
         let clients = self.clients();
 
-        // guest-supplied timeouts from `wasi:http/types.request-options`
+        // guest-supplied timeouts from `wasi:http/types.request-options`,
+        // with the configured limits for the waits a request leaves unset
         let opt_connect = options.and_then(|o| o.connect_timeout);
-        let opt_first_byte = options.and_then(|o| o.first_byte_timeout);
-        let opt_between = options.and_then(|o| o.between_bytes_timeout);
+        let first_byte =
+            options.and_then(|o| o.first_byte_timeout).unwrap_or(self.first_byte_timeout);
+        let between =
+            options.and_then(|o| o.between_bytes_timeout).unwrap_or(self.between_bytes_timeout);
 
         Box::new(async move {
             let (mut parts, body) = request.into_parts();
@@ -177,27 +222,18 @@ impl WasiHttpHooks for HttpHooks {
             let send = client.request(parts.method, url).headers(parts.headers).body(body).send();
 
             // the first byte is awaited on top of the connect, which reqwest
-            // bounds itself; the streamed body is paced by `between_bytes`
-            let resp = match opt_first_byte {
-                Some(first_byte) => {
-                    let budget =
-                        opt_connect.unwrap_or(clients.connect_timeout).saturating_add(first_byte);
-                    match tokio::time::timeout(budget, send).await {
-                        Ok(result) => result.map_err(|e| reqwest_err(&e))?,
-                        Err(_elapsed) => return Err(HttpError::ConnectionReadTimeout),
-                    }
-                }
-                None => send.await.map_err(|e| reqwest_err(&e))?,
+            // bounds itself; the streamed body is paced by `between`
+            let head = head_deadline(opt_connect.unwrap_or(clients.connect_timeout), first_byte)?;
+            let resp = match tokio::time::timeout_at(head, send).await {
+                Ok(result) => result.map_err(|e| reqwest_err(&e))?,
+                Err(_elapsed) => return Err(HttpError::ConnectionReadTimeout),
             };
 
             // forbidden headers are stripped by the runtime before the guest sees them
             let converted: Response<reqwest::Body> = resp.into();
             let (parts, body) = converted.into_parts();
             let body = body.map_err(|e| reqwest_err(&e)).boxed_unsync();
-            let body = match opt_between {
-                Some(between) => Paced::new(body, between).boxed_unsync(),
-                None => body,
-            };
+            let body = Paced::new(body, between)?.boxed_unsync();
             let response = Response::from_parts(parts, body);
 
             Ok((response, fut))
@@ -286,7 +322,7 @@ fn held_redirects(grants: Arc<Grants>) -> redirect::Policy {
 #[error("a redirect to `{0}` is a host the guest's grants do not reach")]
 struct RedirectDenied(String);
 
-// A response body held to the guest's `between-bytes-timeout`: the deadline
+// A response body held to its between-bytes limit: the deadline
 // restarts at every frame, and a body silent past it fails as a read timeout.
 struct Paced {
     inner: WasiBody,
@@ -295,12 +331,12 @@ struct Paced {
 }
 
 impl Paced {
-    fn new(inner: WasiBody, between: Duration) -> Self {
-        Self {
+    fn new(inner: WasiBody, between: Duration) -> Result<Self, HttpError> {
+        Ok(Self {
             inner,
             between,
-            deadline: Box::pin(tokio::time::sleep(between)),
-        }
+            deadline: Box::pin(tokio::time::sleep_until(deadline(between)?)),
+        })
     }
 }
 
@@ -313,14 +349,15 @@ impl Body for Paced {
     ) -> Poll<Option<Result<Frame<Bytes>, HttpError>>> {
         let this = self.get_mut();
         match Pin::new(&mut this.inner).poll_frame(cx) {
-            Poll::Ready(frame) => {
-                this.deadline.as_mut().reset(tokio::time::Instant::now() + this.between);
-                Poll::Ready(frame)
+            Poll::Ready(Some(Ok(frame))) => {
+                this.deadline.as_mut().reset(deadline(this.between)?);
+                Poll::Ready(Some(Ok(frame)))
             }
             Poll::Pending => {
                 ready!(this.deadline.as_mut().poll(cx));
                 Poll::Ready(Some(Err(HttpError::ConnectionReadTimeout)))
             }
+            done @ Poll::Ready(_) => done,
         }
     }
 
@@ -331,6 +368,14 @@ impl Body for Paced {
     fn size_hint(&self) -> SizeHint {
         self.inner.size_hint()
     }
+}
+
+fn head_deadline(connect: Duration, first_byte: Duration) -> Result<Instant, HttpError> {
+    deadline(connect.saturating_add(first_byte))
+}
+
+fn deadline(after: Duration) -> Result<Instant, HttpError> {
+    Instant::now().checked_add(after).ok_or(HttpError::ConfigurationError)
 }
 
 fn internal_err(e: impl Display) -> HttpError {
