@@ -1,5 +1,7 @@
 //! Shared helpers for the guest scenario programs in `programs/<capability>/`.
 
+use std::fmt::Debug;
+
 use omnia_sdk::model::{self, Format, Message, Model, Schema, Tool, completion, types};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -82,6 +84,19 @@ pub fn raw_request(tools: Vec<Tool>, grants: types::Grants) -> completion::Reque
 /// Panics when the host refuses to open it.
 pub async fn raw_model() -> Model {
     model::open(model::DEFAULT).await.expect("open the default model")
+}
+
+/// Assert that `result` failed with the HTTP `status` and `code`.
+///
+/// # Panics
+///
+/// Panics when `result` is `Ok`, or failed with another status or code.
+#[track_caller]
+pub fn expect_code<T: Debug>(result: omnia_sdk::Result<T>, status: u16, code: &str) {
+    match result {
+        Ok(value) => panic!("returned {value:?}, not a `{code}` failure"),
+        Err(err) => assert_eq!((err.status().as_u16(), err.code()), (status, code), "{err}"),
+    }
 }
 
 /// Assert that `error` carries `code` and a description holding `needle`.

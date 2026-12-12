@@ -1,11 +1,5 @@
-//! Compiles every guest program under `programs/<capability>/` to a
-//! `wasm32-wasip3` component and generates `gen.rs`: one path constant per
-//! program plus a `foreach_<capability>!` completeness macro per capability
-//! directory, for the native side of this crate to `include!`.
-//!
-//! The nested build compiles this same package for `wasm32`, running this
-//! script again; `Components` is a no-op under that target, so the recursion
-//! stops there.
+//! Compiles every guest program under `programs/<capability>/` and generates
+//! `gen.rs`, as `docs/guides/testing-policy.md` describes.
 
 use omnia_test::build::Components;
 

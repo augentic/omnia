@@ -12,6 +12,7 @@ use std::fmt::Debug;
 
 use omnia_sdk::messaging::types::{Client, Error, Message};
 use omnia_sdk::messaging::{DEFAULT, admin, consumer, log, producer, request_reply};
+use test_programs::expect_code;
 
 omnia_sdk::command::export!(scenario);
 
@@ -55,15 +56,6 @@ async fn publish(topic: &str) -> omnia_sdk::Result<()> {
 
 fn order() -> Message {
     Message::new(b"order")
-}
-
-fn expect_code<T: Debug>(result: omnia_sdk::Result<T>, status: u16, code: &str) {
-    match result {
-        Ok(value) => panic!("returned {value:?}, not a `{code}` failure"),
-        Err(err) => {
-            assert_eq!((err.status().as_u16(), err.code()), (status, code), "{err}");
-        }
-    }
 }
 
 #[track_caller]

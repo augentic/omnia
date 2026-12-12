@@ -13,10 +13,10 @@ use omnia_wasi_otel::WasiOtel;
 
 test_programs::foreach_cli!();
 
-// each program here boots more than once, so it is compiled once
-async fn run(deployment: Deployment, program: &str, args: Vec<String>) -> ExitStatus {
+// the `env` guest over `args`, compiled once for every boot here
+async fn run(deployment: Deployment, args: Vec<String>) -> ExitStatus {
     deployment
-        .guest("cli", precompiled(program).expect("the guest precompiles"))
+        .guest("cli", precompiled(test_programs::CLI_ENV).expect("the guest precompiles"))
         .args(args)
         .run(Backends::defaults().await, |deployment| {
             deployment.host::<WasiOtel>()?;
@@ -35,8 +35,8 @@ fn expected(level: Option<LevelFilter>) -> String {
 }
 
 #[tokio::test]
-async fn cli_rust_log() {
-    let status = run(Deployment::new(), test_programs::CLI_RUST_LOG, vec![expected(None)]).await;
+async fn default_level() {
+    let status = run(Deployment::new(), vec![format!("RUST_LOG={}", expected(None))]).await;
     assert_eq!(status, ExitStatus::SUCCESS);
 }
 
@@ -45,7 +45,7 @@ async fn selected_level() {
     let deployment = Deployment::new().level(LevelFilter::DEBUG);
     let expected = expected(Some(LevelFilter::DEBUG));
     assert!(expected.starts_with("debug"), "the selected level leads: {expected}");
-    let status = run(deployment, test_programs::CLI_RUST_LOG, vec![expected]).await;
+    let status = run(deployment, vec![format!("RUST_LOG={expected}")]).await;
     assert_eq!(status, ExitStatus::SUCCESS);
 }
 
@@ -72,16 +72,16 @@ async fn cli_env() {
     );
 
     let deployment = Deployment::new().inherit(["CARGO_MANIFEST_DIR", "CARGO_PKG_*"]);
-    let status = run(deployment, test_programs::CLI_ENV, expected).await;
+    let status = run(deployment, expected).await;
     assert_eq!(status, ExitStatus::SUCCESS);
 
-    let status = run(Deployment::new(), test_programs::CLI_ENV, Vec::new()).await;
+    let status = run(Deployment::new(), Vec::new()).await;
     assert_eq!(status, ExitStatus::SUCCESS, "a deployment that names none passes none");
 }
 
 #[tokio::test]
 async fn inherit_all() {
     let deployment = Deployment::new().inherit(["*"]);
-    let status = run(deployment, test_programs::CLI_ENV, host_pairs(|_| true)).await;
+    let status = run(deployment, host_pairs(|_| true)).await;
     assert_eq!(status, ExitStatus::SUCCESS);
 }

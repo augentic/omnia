@@ -165,6 +165,7 @@ async fn ids(metadata: Metadata, context: Context) -> Json<Ids> {
 // extractor, and the `Context` extractor all carry.
 #[tokio::test]
 async fn missing_request_id() {
+    let (spans, _guard) = Spans::install();
     let router = axum::Router::new().route("/ids", get(ids)).layer(from_fn(trace));
     let request = Request::get("/ids").body(Body::empty()).expect("build request");
     let (status, value) = send(router, request).await;
@@ -173,6 +174,7 @@ async fn missing_request_id() {
     let minted = value["metadata"].as_str().expect("request id is minted");
     assert!(is_minted_id(minted), "{minted:?} is not 32 lowercase hex chars");
     assert_eq!(value["context"], minted);
+    assert!(spans.handler().contains(&("request_id".to_owned(), minted.to_owned())));
 }
 
 #[tokio::test]
@@ -367,15 +369,6 @@ fn from_lookup_reads() {
     assert_eq!(unparseable.deadline, None);
 }
 
-#[test]
-fn from_lookup_correlation() {
-    let metadata = Metadata::from_lookup(|name| (name == "request-id").then(|| "req-2".to_owned()));
-
-    assert_eq!(metadata.request_id.as_deref(), Some("req-2"));
-    assert_eq!(metadata.correlation_id.as_deref(), Some("req-2"));
-    assert_eq!(metadata.causation_id, None);
-}
-
 #[tokio::test]
 async fn route_and_topic() {
     let router = router();
@@ -399,6 +392,15 @@ async fn capability_errors() {
     use omnia_sdk::plugins::Conflict;
     use omnia_sdk::vcs::{Diverged, Occupied, Unmerged};
 
+    // A topic or subcommand finds a typed outcome by searching its handler's
+    // source chain, so each one goes through that search.
+    fn chained<E>(outcome: E) -> omnia_sdk::Error
+    where
+        E: std::error::Error + Send + Sync + 'static,
+    {
+        anyhow::Error::from(outcome).into()
+    }
+
     async fn route(Path(kind): Path<String>) -> Result<Json<()>, omnia_sdk::Error> {
         let occupied = || Occupied {
             detail: "work".into(),
@@ -410,21 +412,21 @@ async fn capability_errors() {
             "unsupported" => Err(Wire::Unsupported("no effort".into()))?,
             "unavailable" => Err(Wire::Unavailable("rate limited".into()))?,
             "other" => Err(Wire::Other("bridge gone".into()))?,
-            "exhausted" => Err(Exhausted {
-                budget: Budget::Responses,
-                detail: "3 rounds".into(),
+            "exhausted" => Err(chained(Exhausted {
+                budget: Budget::Tokens,
+                detail: "4096 tokens".into(),
                 usage: None,
-            })?,
-            "conflict" => Err(Conflict {
+            })),
+            "conflict" => Err(chained(Conflict {
                 found: "sha256:ab".into(),
                 current: None,
-            })?,
-            "occupied" => Err(occupied())?,
-            "diverged" => Err(Diverged {
+            })),
+            "occupied" => Err(chained(occupied())),
+            "diverged" => Err(chained(Diverged {
                 current: Some("abc".into()),
-            })?,
-            "conflicts" => Err(Unmerged::Conflicts(vec!["Cargo.lock".into()]))?,
-            "pending" => Err(Unmerged::Pending(vec!["a.rs".into(), "b.md".into()]))?,
+            })),
+            "conflicts" => Err(chained(Unmerged::Conflicts(vec!["Cargo.lock".into()]))),
+            "pending" => Err(chained(Unmerged::Pending(vec!["a.rs".into(), "b.md".into()]))),
             "wire-context" => {
                 Err(anyhow::Error::from(Wire::Unavailable("store down".into())).context("read"))?
             }
@@ -446,7 +448,7 @@ async fn capability_errors() {
             "exhausted",
             StatusCode::BAD_REQUEST,
             "exhausted",
-            "the responses budget is exhausted: 3 rounds",
+            "the tokens budget is exhausted: 4096 tokens",
         ),
         (
             "conflict",

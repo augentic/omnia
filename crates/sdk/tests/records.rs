@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use omnia_sdk::ErrorKind;
 use omnia_sdk::docstore::Document;
 use omnia_sdk::identity::AccessToken;
 use omnia_sdk::keyvalue::{self, Lifetime};
@@ -57,7 +58,7 @@ fn message_unserializable() {
 
     let error = Message::json(&keyed_by_pairs).expect_err("JSON keys are strings");
 
-    assert_eq!(error.code(), "invalid");
+    assert_eq!((error.kind(), error.code()), (ErrorKind::ServerError, "invalid"));
 }
 
 #[test]

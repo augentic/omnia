@@ -3,12 +3,11 @@
 mod support;
 
 use std::collections::BTreeMap;
-use std::fmt;
 use std::future::{Ready, ready};
 use std::sync::{Arc, Mutex};
 
 use omnia_sdk::messaging::{Delivery, Message};
-use omnia_sdk::{Context, ErrorKind, Handlers, bad_gateway, bad_request, model, plugins, vcs};
+use omnia_sdk::{Context, ErrorKind, Handlers, bad_request};
 use serde::{Deserialize, Serialize};
 
 use self::support::{Spans, fields};
@@ -80,81 +79,28 @@ async fn malformed_delivery() {
 #[error("could not place the order")]
 struct PlaceError(#[source] omnia_sdk::Error);
 
-#[derive(Debug, thiserror::Error)]
-#[error("could not review")]
-struct ReviewError(#[source] model::Exhausted);
-
-fn unavailable() -> omnia_sdk::Error {
-    omnia_sdk::Error::bad_gateway("unavailable", "store did not answer")
-}
-
+// The `capability_errors` table in `api.rs` owns the source chain's other
+// domain errors.
 #[tokio::test]
 async fn failing_handler() {
     let router = Handlers::new()
-        .topic("gateway", |_: EchoInput| {
-            ready(Err::<(), _>(bad_gateway!("upstream did not answer")))
-        })
-        .topic("store", |_: EchoInput| ready(Err::<(), _>(unavailable())))
-        .topic("order", |_: EchoInput| ready(Err::<(), _>(PlaceError(unavailable()))))
-        .topic("request", |_: EchoInput| ready(Err::<(), _>(bad_request!("no name"))))
-        .topic("format", |_: EchoInput| ready(Err::<(), _>(fmt::Error)))
-        .topic("revision", |_: EchoInput| {
-            ready(Err::<(), _>(vcs::types::Error::NotFound("no revision `v1`".into())))
-        })
-        .topic("plugin", |_: EchoInput| {
-            let conflict = plugins::Conflict {
-                found: "sha256:ab".into(),
-                current: None,
-            };
-            ready(Err::<(), _>(conflict))
-        })
-        .topic("review", |_: EchoInput| {
-            let exhausted = model::Exhausted {
-                budget: model::Budget::Tokens,
-                detail: "4096 tokens".into(),
-                usage: None,
-            };
-            ready(Err::<(), _>(ReviewError(exhausted)))
+        .topic("order", |_: EchoInput| {
+            let unavailable = omnia_sdk::Error::bad_gateway("unavailable", "store did not answer");
+            ready(Err::<(), _>(PlaceError(unavailable)))
         })
         .into_router();
 
-    for (topic, status, code, text) in [
-        ("gateway", 502, "bad_gateway", "upstream did not answer"),
-        ("store", 502, "unavailable", "store did not answer"),
-        ("order", 502, "unavailable", "could not place the order: store did not answer"),
-        ("request", 400, "bad_request", "no name"),
-        ("format", 500, "server_error", "when formatting"),
-        ("revision", 500, "not-found", "no revision `v1`"),
-        ("plugin", 409, "conflict", "not the pinned digest"),
-        ("review", 400, "exhausted", "could not review: the tokens budget is exhausted"),
-    ] {
-        let Err(error) = router.handle(delivery(Some(topic), br#"{"name":"message"}"#)).await
-        else {
-            panic!("`{topic}` fails in its handler");
-        };
-        assert_eq!(error.status().as_u16(), status, "{topic}: {error}");
-        assert_eq!(error.code(), code, "{topic}: {error}");
-        assert!(error.description().contains(text), "{topic}: {error}");
-    }
-}
-
-#[tokio::test]
-async fn topic_span() {
-    let (spans, _guard) = Spans::install();
-    let router = Handlers::new().topic("events.created", echo).into_router();
-    let delivery = Delivery::new("events.created", br#"{"name":"message"}"#)
-        .with_metadata("request-id", "req-1")
-        .with_metadata("correlation-id", "corr-1");
-
-    router.handle(delivery).await.expect("the route handles the delivery");
+    let error = router
+        .handle(delivery(Some("order"), br#"{"name":"message"}"#))
+        .await
+        .expect_err("the handler fails");
 
     assert_eq!(
-        spans.handler(),
-        fields([
-            ("request_id", "req-1"),
-            ("correlation_id", "corr-1"),
-            ("topic", "events.created"),
-        ])
+        error,
+        omnia_sdk::Error::bad_gateway(
+            "unavailable",
+            "could not place the order: store did not answer"
+        )
     );
 }
 
@@ -288,69 +234,39 @@ async fn tenant_metadata() {
     assert_eq!(seen.lock().expect("seen").as_deref(), Some("acme"));
 }
 
-#[derive(Debug, Deserialize)]
-struct QuoteRequest {
-    sku: String,
-    quantity: u32,
-}
-
-#[derive(Debug, Serialize)]
-struct Quote {
-    sku: String,
-    total_cents: u32,
-}
-
-fn quote(input: QuoteRequest) -> Ready<Result<Quote, omnia_sdk::Error>> {
-    ready(Ok(Quote {
-        sku: input.sku,
-        total_cents: input.quantity * 125,
-    }))
-}
-
 #[tokio::test]
 async fn request_reply() {
-    let router = Handlers::new().request("quotes", quote).into_router();
-
-    let reply = router
-        .handle(delivery(Some("quotes"), br#"{"sku":"apple","quantity":3}"#))
-        .await
-        .expect("the route handles the request")
-        .expect("a request route replies");
-
-    assert_eq!(reply.data, br#"{"sku":"apple","total_cents":375}"#);
-    assert_eq!(reply.content_type.as_deref(), Some("application/json"));
-}
-
-#[tokio::test]
-async fn request_with_message() {
-    let echo = |text: String| {
+    let text = |text: String| {
         ready(Ok::<_, omnia_sdk::Error>(Message::new(text).with_content_type("text/plain")))
     };
+    let pairs = |_: EchoInput| ready(Ok::<_, omnia_sdk::Error>(BTreeMap::from([((1, 2), 3)])));
     let router = Handlers::new()
-        .request_with("echo", echo, |delivery: &Delivery| {
+        .request("json", echo)
+        .request("pairs", pairs)
+        .request_with("text", text, |delivery: &Delivery| {
             Ok(String::from_utf8_lossy(&delivery.payload).into_owned())
         })
         .into_router();
 
-    let reply = router
-        .handle(delivery(Some("echo"), b"ping"))
+    let json = router
+        .handle(delivery(Some("json"), br#"{"name":"message","count":3}"#))
         .await
         .expect("the route handles the request")
         .expect("a request route replies");
+    assert_eq!(json.data, br#"{"name":"message","count":3,"correlation_id":"delivery-1"}"#);
+    assert_eq!(json.content_type.as_deref(), Some("application/json"));
 
-    assert_eq!(reply.data, b"ping");
-    assert_eq!(reply.content_type.as_deref(), Some("text/plain"));
-}
+    let text = router
+        .handle(delivery(Some("text"), b"ping"))
+        .await
+        .expect("the route handles the request")
+        .expect("a request route replies");
+    assert_eq!(text.data, b"ping");
+    assert_eq!(text.content_type.as_deref(), Some("text/plain"));
 
-#[tokio::test]
-async fn unencodable_reply() {
-    let pairs = |_: EchoInput| ready(Ok::<_, omnia_sdk::Error>(BTreeMap::from([((1, 2), 3)])));
-    let router = Handlers::new().request("pairs", pairs).into_router();
-
-    let error = router
+    // `message_unserializable` in `records.rs` owns the error's kind and code
+    router
         .handle(delivery(Some("pairs"), br#"{"name":"message"}"#))
         .await
         .expect_err("a tuple key has no JSON form");
-
-    assert_eq!((error.kind(), error.code()), (ErrorKind::ServerError, "invalid"));
 }

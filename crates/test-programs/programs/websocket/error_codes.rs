@@ -12,6 +12,7 @@ use std::fmt::Debug;
 
 use omnia_sdk::websocket::types::{Client, CloseFrame, Error, Message};
 use omnia_sdk::websocket::{DEFAULT, broadcast, connections};
+use test_programs::expect_code;
 
 omnia_sdk::command::export!(scenario);
 
@@ -58,15 +59,6 @@ async fn send_to(sockets: &[&str]) -> omnia_sdk::Result<()> {
     let sockets = sockets.iter().map(|&socket| socket.to_owned()).collect();
     connections::send(&client, sockets, Message::Binary(b"ping".to_vec())).await?;
     Ok(())
-}
-
-fn expect_code<T: Debug>(result: omnia_sdk::Result<T>, status: u16, code: &str) {
-    match result {
-        Ok(value) => panic!("returned {value:?}, not a `{code}` failure"),
-        Err(err) => {
-            assert_eq!((err.status().as_u16(), err.code()), (status, code), "{err}");
-        }
-    }
 }
 
 fn case<T: Debug>(result: Result<T, Error>) -> &'static str {

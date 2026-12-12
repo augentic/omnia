@@ -65,6 +65,9 @@ async fn blobstore_container() {
 
     // the object written once the deleted name existed again
     assert_eq!(backends.object("deleted", "doc").await, Some(b"new".to_vec()));
+
+    // a container that does not exist holds no object
+    assert_eq!(backends.object("absent", "doc").await, None);
 }
 
 #[tokio::test]

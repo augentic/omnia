@@ -7,10 +7,8 @@
 
 #![cfg(target_arch = "wasm32")]
 
-use std::fmt::Debug;
-
-use omnia_sdk::Result;
 use omnia_sdk::config::{self, entries, types};
+use test_programs::expect_code;
 
 omnia_sdk::command::export!(scenario);
 
@@ -34,13 +32,4 @@ async fn scenario() {
     // the host's refusal
     let listing = entries::list(String::new(), None, Some(0)).await;
     assert!(matches!(listing, Err(types::Error::Invalid(_))), "{listing:?}");
-}
-
-fn expect_code<T: Debug>(result: Result<T>, status: u16, code: &str) {
-    match result {
-        Ok(value) => panic!("returned {value:?}, not a `{code}` failure"),
-        Err(err) => {
-            assert_eq!((err.status().as_u16(), err.code()), (status, code), "{err}");
-        }
-    }
 }
