@@ -1,6 +1,6 @@
 # Examples
 
-Every WASI capability has a runnable example here. Each example is a **guest** (a WASI component compiled to `.wasm`, holding the application logic) plus a **runtime** (a native binary that loads the guest and provides its capabilities).
+Most of Omnia's capabilities have a runnable example here; `omnia:vcs` and `omnia:plugins` have none yet. Each example is a **guest** (a WASI component compiled to `.wasm`, holding the application logic) plus a **runtime** (a native binary that loads the guest and provides its capabilities).
 
 ## Quick start
 
@@ -10,14 +10,14 @@ From the repo root, build and run any single-guest example with:
 make example http
 ```
 
-Or use Cargo directly — the two steps behind `make example`:
+Or use Cargo directly, for debugging. These are the two steps behind `make example <name>`: build the `<name>-wasm` guest, then run the `<name>` host against it.
 
 ```bash
 cargo build --example http-wasm --target wasm32-wasip3
-cargo run --example http -- run ./target/wasm32-wasip3/debug/examples/http_wasm.wasm
+cargo run --example http -- -v run ./target/wasm32-wasip3/debug/examples/http_wasm.wasm
 ```
 
-(Guest artifact names use underscores: `http_wasm.wasm`, not `http-wasm.wasm`.)
+Guest artifact names use underscores: `http_wasm.wasm`, not `http-wasm.wasm`. Set any variable an example's README names in front of `cargo run`, as in front of `make example`. A command guest's arguments follow a second `--`, as in `cargo run --example cli -- run ./target/wasm32-wasip3/debug/examples/cli_wasm.wasm -- greet Ada`.
 
 Servers are quiet by default: `-v` shows startup and readiness, `-vv` each request. `make example` passes `-v`. `RUST_LOG` targets a single crate on top (`RUST_LOG=omnia_wasi_http=trace`); see [Verbosity flags](../docs/reference/configuration.md#verbosity-flags).
 
@@ -29,9 +29,9 @@ Each example directory has a `README.md` with test commands and example-specific
 
 | Example | Demonstrates |
 | ------- | ------------ |
-| [`http`](http) | Basic HTTP server: WASI HTTP handler + Axum routing |
+| [`http`](http) | Basic HTTP server: the raw WASI HTTP export, written out by hand, with Axum routing |
 | [`keyvalue`](keyvalue) | Storing and retrieving state through `omnia:keyvalue` |
-| [`cli`](cli) | A `wasi:cli/run` command-mode guest driven as a one-shot trigger |
+| [`cli`](cli) | A command guest, run once through the host's `run` grammar |
 
 ### One per capability
 
@@ -52,15 +52,14 @@ Each example directory has a `README.md` with test commands and example-specific
 
 | Example | Demonstrates |
 | ------- | ------------ |
-| [`http-proxy`](http-proxy) | Outbound HTTP from a guest, including mTLS client certificates |
-| [`http-cache`](http-cache) | Outbound HTTP responses cached in an `omnia:keyvalue` bucket through `omnia_sdk::http::cache` |
+| [`http-outbound`](http-outbound) | Outbound HTTP from a guest, relayed or cached in an `omnia:keyvalue` bucket through `omnia_sdk::http::cache`, with mTLS client certificates |
 | [`http-routing`](http-routing) | Two HTTP guests behind path prefixes via a deployment manifest |
-| [`guest-link`](guest-link) | Host-mediated guest-to-guest linking by in-memory routing |
+| [`guest-link`](guest-link) | Host-mediated dispatch between two guests, with the manifest assembled in Rust |
 | [`cli-static`](cli-static) | A compiled-in command deployment: inline guests, direct-command argv |
 
 ## Backends
 
-All examples run against **in-memory** default backends — no external infrastructure needed. Data is process-local: keyvalue state is lost when the runtime stops, messages are delivered only within the process, SQL uses SQLite.
+All examples run against **in-memory** default backends. Two still reach outside the process: `identity` asks an OAuth server for a token, and `http-outbound` fetches from an origin. Data is process-local: keyvalue state is lost when the runtime stops, messages are delivered only within the process, SQL uses SQLite.
 
 Swapping a default for a production backend (Redis, Kafka, Postgres, Azure, ...) is a one-line change in the runtime, with the guest untouched — see [Production Backends](../docs/guides/production-backends.md) for the wiring recipe:
 

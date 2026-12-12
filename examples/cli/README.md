@@ -22,19 +22,7 @@ make example cli -- fail; echo $?            # 3 (server-error)
 make example cli -- fail not-found; echo $?  # 2
 ```
 
-Or, more manually, for debugging:
-
-```bash
-# build the guest
-cargo build --example cli-wasm --target wasm32-wasip3
-
-# run the host (everything after `--` is the guest argv)
-cargo run --example cli -- run ./target/wasm32-wasip3/debug/examples/cli_wasm.wasm -- greet Ada
-
-# test
-cargo run --example cli -- run ./target/wasm32-wasip3/debug/examples/cli_wasm.wasm -- greet Ada
-...
-```
+To build the guest and run the host as separate steps, see the [examples README](../README.md#quick-start).
 
 ## Environment
 

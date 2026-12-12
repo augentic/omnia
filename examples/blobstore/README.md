@@ -9,15 +9,7 @@ their `Container` helpers, using the default (in-memory) implementation.
 make example blobstore
 ```
 
-Or, more manually, for debugging:
-
-```bash
-# build the guest
-cargo build --example blobstore-wasm --target wasm32-wasip3
-
-# run the host
-cargo run --example blobstore -- -v run ./target/wasm32-wasip3/debug/examples/blobstore_wasm.wasm
-```
+To build the guest and run the host as separate steps, see the [examples README](../README.md#quick-start).
 
 ## Test
 

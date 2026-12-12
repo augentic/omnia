@@ -1,36 +1,27 @@
-//! # SQL Wasm Guest (Default Backend)
-//!
-//! Demonstrates `omnia:sql`: opening the default database and creating the
-//! schema, then running hand-written CRUD SQL with `$1`, `$2`, ...
-//! placeholders through the `Database` helpers, with rows decoded into a
-//! record type through `FromRow`.
+//! CRUD over one `agency` table in the `default` `omnia:sql` database, with
+//! `$1`, `$2`, ... placeholders and rows decoded through `FromRow`.
 
 #![cfg(target_arch = "wasm32")]
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
+use axum::Json;
 use axum::extract::Path;
 use axum::routing::{delete, get};
-use axum::{Json, Router};
 use jiff::Timestamp;
 use omnia_sdk::sql::{self, Database, FromRow};
+use omnia_sdk::{Handlers, Router, conflict, not_found};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use wasip3::exports::http::handler::Guest;
-use wasip3::http::types::{ErrorCode, Request, Response};
 
-struct Http;
-wasip3::http::service::export!(Http);
+omnia_sdk::http::export!(router);
 
-impl Guest for Http {
-    async fn handle(request: Request) -> Result<Response, ErrorCode> {
-        let router = Router::new()
-            .route("/agencies", get(list_agencies).post(create_agency))
-            .route("/agencies/{id}", delete(delete_agency));
-        omnia_sdk::http::serve(router, request).await
-    }
+fn router() -> Router {
+    Handlers::new()
+        .route("/agencies", get(list_agencies).post(create_agency))
+        .route("/agencies/{id}", delete(delete_agency))
+        .into_router()
 }
 
-#[axum::debug_handler]
 #[omnia_sdk::otel::instrument]
 async fn list_agencies() -> omnia_sdk::Result<Json<serde_json::Value>> {
     let database = database().await?;
@@ -46,7 +37,6 @@ async fn list_agencies() -> omnia_sdk::Result<Json<serde_json::Value>> {
     Ok(Json(json!({ "agencies": agencies })))
 }
 
-#[axum::debug_handler]
 #[omnia_sdk::otel::instrument]
 async fn create_agency(
     Json(req): Json<CreateAgencyRequest>,
@@ -61,10 +51,11 @@ async fn create_agency(
         created_at: Timestamp::now().strftime("%Y-%m-%d %H:%M:%S").to_string(),
     };
 
-    database
+    // insert unless the id is taken
+    let inserted = database
         .exec(
             "INSERT INTO agency (agency_id, name, url, timezone, created_at) \
-             VALUES ($1, $2, $3, $4, $5)",
+             VALUES ($1, $2, $3, $4, $5) ON CONFLICT (agency_id) DO NOTHING",
             sql::params![
                 agency.agency_id,
                 agency.name.as_str(),
@@ -75,12 +66,13 @@ async fn create_agency(
         )
         .await
         .context("inserting agency")?;
+    if inserted == 0 {
+        return Err(conflict!("agency {} already exists", agency.agency_id));
+    }
 
     Ok(Json(json!({ "agency": agency })))
 }
 
-// zero affected rows means it did not exist
-#[axum::debug_handler]
 #[omnia_sdk::otel::instrument]
 async fn delete_agency(Path(id): Path<i64>) -> omnia_sdk::Result<Json<serde_json::Value>> {
     let database = database().await?;
@@ -91,7 +83,7 @@ async fn delete_agency(Path(id): Path<i64>) -> omnia_sdk::Result<Json<serde_json
         .context("deleting agency")?;
 
     if rows_affected == 0 {
-        return Err(anyhow!("agency not found").into());
+        return Err(not_found!("agency {id} not found"));
     }
 
     Ok(Json(json!({ "message": "agency deleted", "agency_id": id })))

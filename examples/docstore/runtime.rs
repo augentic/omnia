@@ -1,6 +1,4 @@
-//! # DocStore Runtime (Default Backend)
-//!
-//! Host binary for the `omnia:docstore` example. Uses the in-memory default backend.
+//! DocStore example runtime.
 
 cfg_select! {
     not(target_arch = "wasm32") => {

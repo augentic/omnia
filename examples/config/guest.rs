@@ -1,25 +1,17 @@
-//! # Config Wasm Guest
-//!
-//! This module demonstrates the `omnia:config` interface for listing
-//! configuration variables.
+//! Lists the configuration variables `omnia:config` serves.
 
 #![cfg(target_arch = "wasm32")]
 
+use axum::Json;
 use axum::routing::get;
-use axum::{Json, Router};
 use omnia_sdk::config::entries;
+use omnia_sdk::{Handlers, Router};
 use serde_json::{Value, json};
-use wasip3::exports::http::handler::Guest;
-use wasip3::http::types::{ErrorCode, Request, Response};
 
-struct HttpGuest;
-wasip3::http::service::export!(HttpGuest);
+omnia_sdk::http::export!(router);
 
-impl Guest for HttpGuest {
-    async fn handle(request: Request) -> Result<Response, ErrorCode> {
-        let router = Router::new().route("/", get(config_get));
-        omnia_sdk::http::serve(router, request).await
-    }
+fn router() -> Router {
+    Handlers::new().route("/", get(config_get)).into_router()
 }
 
 #[omnia_sdk::otel::instrument]

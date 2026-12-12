@@ -1,11 +1,8 @@
-//! # Model example — session guest
+//! A command guest that **imports** `omnia:model` and drives one completion
+//! session when the host calls `wasi:cli/run`.
 //!
-//! A `wasi:cli/command` reactor that **imports** `omnia:model` and drives one
-//! completion session when the host calls `wasi:cli/run`.
-//!
-//! The happy path uses the `omnia-sdk` sugar: a tool-less schema completion,
-//! lending the `.` mount through `grants.workspace` when the host preopened
-//! one.
+//! It uses the `omnia-sdk` helpers: a tool-less schema completion, lending the
+//! `.` mount through `grants.workspace` when the host preopened one.
 
 #![cfg(target_arch = "wasm32")]
 

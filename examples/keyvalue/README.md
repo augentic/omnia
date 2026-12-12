@@ -12,15 +12,7 @@ host runs with that bucket declared.
 KEYVALUE_BUCKETS=omnia_bucket make example keyvalue
 ```
 
-Or, more manually, for debugging:
-
-```bash
-# build the guest
-cargo build --example keyvalue-wasm --target wasm32-wasip3
-
-# run the host
-KEYVALUE_BUCKETS=omnia_bucket cargo run --example keyvalue -- -v run ./target/wasm32-wasip3/debug/examples/keyvalue_wasm.wasm
-```
+To build the guest and run the host as separate steps, see the [examples README](../README.md#quick-start).
 
 ## Test
 

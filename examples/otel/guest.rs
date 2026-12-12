@@ -1,82 +1,51 @@
-//! # OpenTelemetry Wasm Guest
-//!
-//! This module demonstrates comprehensive OpenTelemetry instrumentation in a
-//! WebAssembly guest. It showcases both the `tracing` API and the native
-//! OpenTelemetry API for distributed tracing and metrics.
+//! Records metrics and spans through both the `tracing` API and the native
+//! OpenTelemetry API, which `omnia:otel` exports with the host's own.
 
 #![cfg(target_arch = "wasm32")]
 
+use axum::Json;
 use axum::routing::post;
-use axum::{Json, Router};
-use http::Method;
+use omnia_sdk::{Handlers, Router};
 use opentelemetry::trace::{TraceContextExt, Tracer};
 use opentelemetry::{KeyValue, global};
 use serde_json::{Value, json};
-use tower_http::cors::{Any, CorsLayer};
-use tracing::Level;
-use wasip3::exports::http::handler::Guest;
-use wasip3::http::types::{ErrorCode, Request, Response};
 
-struct Http;
-wasip3::http::service::export!(Http);
+omnia_sdk::http::export!(router);
 
-impl Guest for Http {
-    #[omnia_sdk::otel::instrument(name = "http_guest_handle", level = Level::DEBUG)]
-    async fn handle(request: Request) -> Result<Response, ErrorCode> {
-        // tracing-based metrics
-        tracing::info!(monotonic_counter.tracing_counter = 1, key1 = "value 1");
-        tracing::info!(gauge.tracing_gauge = 1);
-
-        // opentelemetry metrics api
-        let meter = global::meter("my_meter");
-        let counter = meter.u64_counter("otel_counter").build();
-        counter.add(1, &[KeyValue::new("key1", "value 1")]);
-
-        // opentelemetry spans
-        let tracer = global::tracer("basic");
-        tracer.in_span("main-operation", |cx| {
-            let span = cx.span();
-            span.set_attribute(KeyValue::new("my-attribute", "my-value"));
-            span.add_event("main span event", vec![KeyValue::new("foo", "1")]);
-
-            tracer.in_span("child-operation", |cx| {
-                cx.span().add_event("sub span event", vec![KeyValue::new("bar", "1")]);
-            });
-
-            tracing::info_span!("child info span").in_scope(|| {
-                tracing::info!("info event");
-            });
-        });
-
-        tracing::info_span!("handler span")
-            .in_scope(|| {
-                tracing::info!("received request");
-
-                // `layer` only wraps routes added before it, so cors comes after the routes
-                let router = Router::new().route("/", post(handler).options(handle_options)).layer(
-                    CorsLayer::new()
-                        .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
-                        .allow_headers(Any)
-                        .allow_origin(Any),
-                );
-
-                omnia_sdk::http::serve(router, request)
-            })
-            .await
-    }
+fn router() -> Router {
+    Handlers::new().route("/", post(otel_example_handler)).into_router()
 }
 
-#[axum::debug_handler]
 #[omnia_sdk::otel::instrument]
-async fn handler(Json(body): Json<Value>) -> omnia_sdk::Result<Json<Value>> {
-    tracing::info!("handling request: {:?}", body);
+async fn otel_example_handler(Json(body): Json<Value>) -> omnia_sdk::Result<Json<Value>> {
+    // tracing-based metrics
+    tracing::info!(monotonic_counter.tracing_counter = 1, key1 = "value 1");
+    tracing::info!(gauge.tracing_gauge = 1);
+
+    // opentelemetry metrics api
+    let meter = global::meter("my_meter");
+    let counter = meter.u64_counter("otel_counter").build();
+    counter.add(1, &[KeyValue::new("key1", "value 1")]);
+
+    // opentelemetry spans
+    let tracer = global::tracer("basic");
+    tracer.in_span("main-operation", |cx| {
+        let span = cx.span();
+        span.set_attribute(KeyValue::new("my-attribute", "my-value"));
+        span.add_event("main span event", vec![KeyValue::new("foo", "1")]);
+
+        tracer.in_span("child-operation", |cx| {
+            cx.span().add_event("sub span event", vec![KeyValue::new("bar", "1")]);
+        });
+
+        tracing::info_span!("child info span").in_scope(|| {
+            tracing::info!("info event");
+        });
+    });
+
+    tracing::info!("handling request: {body:?}");
     Ok(Json(json!({
         "message": "Hello, World!",
         "request": body
     })))
-}
-
-// cors preflight
-async fn handle_options() -> omnia_sdk::Result<()> {
-    Ok(())
 }

@@ -51,7 +51,7 @@ host::run(DeploymentBuilder::new().manifest(manifest))?;
 
 `Manifest::load(path)?` loads a TOML file into the same value, resolving relative paths against the file's directory. `Manifest::from_wasm(path)?` is the one-guest shorthand (what you get from `run guest.wasm`): it reads the component now, so that guest loads at boot like an embedded one. A `GuestEntry::new(name, path)` is a first-use guest exactly as a `[[guest]]` file entry is; `GuestEntry::new(name, bytes)` loads at boot. Relative paths in a programmatic manifest resolve against the process working directory.
 
-The [`guest-link-dynamic`](../../examples/guest-link/dynamic.rs) example builds a host this way.
+The [`guest-link`](../../examples/guest-link/runtime.rs) example builds a host this way.
 
 ## Routing inbound traffic
 

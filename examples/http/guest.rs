@@ -1,6 +1,6 @@
-//! # HTTP Server Wasm Guest
+//! The basic WASI HTTP handler pattern, with the export written out by hand.
 //!
-//! This module demonstrates the basic WASI HTTP handler pattern. It shows how to:
+//! It shows how to:
 //! - Implement the WASI HTTP `Guest` trait
 //! - Use Axum for routing within a WebAssembly guest
 //! - Handle JSON request/response bodies

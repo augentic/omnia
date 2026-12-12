@@ -1,55 +1,34 @@
-//! # Vault Wasm Guest
-//!
-//! This module demonstrates the `omnia:vault` interface for secure secret
-//! storage. It shows how to:
-//! - Open a locker (namespace for secrets) the deployment declares
-//! - Store secrets securely
-//! - Retrieve secrets by name
-//!
-//! ## Backend Agnostic
-//!
-//! This guest code works with any `omnia:vault` backend:
-//! - In-memory (this example's host)
-//! - Azure Key Vault (`omnia-azure-vault` in `omnia-backends`)
-//!
-//! ## Security
-//!
-//! Secrets stored via `omnia:vault` are:
-//! - Encrypted at rest (backend-dependent)
-//! - Access-controlled by the host
-//! - Never exposed in logs or traces
+//! Stores each POSTed body as a secret in the deployment's `default`
+//! `omnia:vault` locker and reads it back by name.
 
 #![cfg(target_arch = "wasm32")]
 
-use anyhow::Context;
+use anyhow::{Context, anyhow};
+use axum::Json;
 use axum::routing::post;
-use axum::{Json, Router};
 use bytes::Bytes;
-use omnia_sdk::vault;
-use serde_json::Value;
-use wasip3::exports::http::handler::Guest;
-use wasip3::http::types::{ErrorCode, Request, Response};
+use omnia_sdk::{Handlers, Router, vault};
+use serde_json::{Value, json};
 
-struct Http;
-wasip3::http::service::export!(Http);
+omnia_sdk::http::export!(router);
 
-impl Guest for Http {
-    async fn handle(request: Request) -> Result<Response, ErrorCode> {
-        let router = Router::new().route("/", post(handler));
-        omnia_sdk::http::serve(router, request).await
-    }
+fn router() -> Router {
+    Handlers::new().route("/", post(handler)).into_router()
 }
 
 #[omnia_sdk::otel::instrument]
 async fn handler(body: Bytes) -> omnia_sdk::Result<Json<Value>> {
-    let locker = vault::default().await.context("failed to open vault locker")?;
+    let locker = vault::default().await.context("opening the vault locker")?;
 
-    locker.write("greeting", &body).await.context("issue setting secret")?;
+    locker.write("greeting", &body).await.context("storing the secret")?;
 
-    let secret = locker.read("greeting").await.context("issue retrieving secret")?;
-    assert_eq!(secret.unwrap(), body);
+    let secret = locker
+        .read("greeting")
+        .await
+        .context("reading the secret")?
+        .ok_or_else(|| anyhow!("secret not found"))?;
 
-    let response = serde_json::from_slice::<Value>(&body).context("deserializing data")?;
-    tracing::debug!("sending response: {response:?}");
-    Ok(Json(response))
+    // report the secret's size, never its value
+    tracing::debug!("read back a {}-byte secret", secret.len());
+    Ok(Json(json!({ "stored": "greeting", "bytes": secret.len() })))
 }

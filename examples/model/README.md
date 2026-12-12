@@ -1,10 +1,10 @@
 # Model completion (canned)
 
-Proves the deterministic side of the `wasi-model` boundary: a guest calls `complete` across the `omnia:model` boundary and receives a **deterministic** answer from an example-local canned backend — no live model, no network.
+Shows the deterministic side of the `wasi-model` boundary: a guest calls `complete` across the `omnia:model` boundary and receives a **deterministic** answer from an example-local canned backend — no live model, no network.
 
 ## What it shows
 
-- `guest` ([`guest.rs`](guest.rs)) **imports** `omnia:model` and exposes an async `run`. In its default scenario it builds a `json-schema` prompt from its `system` and `messages` channels, reads the preopen table via `wasi:filesystem/preopens` and lends the workspace named `.` through `grants.workspace`, then completes the request.
+- `guest` ([`guest.rs`](guest.rs)) **imports** `omnia:model` and exposes an async `run`. It builds a `json-schema` prompt from its `system` and `messages` channels, reads the preopen table via `wasi:filesystem/preopens` and lends the workspace named `.` through `grants.workspace`, then completes the request.
 - [`runtime.rs`](runtime.rs) binds the `WasiModel` host to the example-local `CannedVerdict` backend — an inline `ModelClient` impl that answers every completion with one fixed schema answer.
 - [`omnia.toml`](omnia.toml)'s `[[mount]]` preopens the repo root as a read-only workspace named `.`. The host resolves the lent descriptor back to that mount by directory identity; the canned backend ignores it (it never runs tools).
 

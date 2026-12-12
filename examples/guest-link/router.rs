@@ -1,9 +1,8 @@
-//! # Linking example — router guest
+//! The linking example's router guest, which imports `example:link/echo`.
 //!
-//! Imports the host-mediated `example:link/echo` and exposes a plain `run(message)`
-//! entry. The import is *not* satisfied by this component: the host has
-//! installed a relay for the router's import, so calling it dispatches by in-memory
-//! routing to the guest that exports `echo` (here, `responder`).
+//! It exposes a plain `run(message)` entry. The import is *not* satisfied by
+//! this component: the host polyfills it, so calling it dispatches to the
+//! guest that exports `echo` (here, `responder`).
 //!
 //! The router names its target with the leading argument (`"responder"`), which
 //! the host reads and forwards through.
@@ -25,18 +24,8 @@ impl Guest for Router {
         example::link::echo::echo("responder", &message)
     }
 
-    // `echo-slow` is an async-typed import, so only an async-lifted export may call it
-    async fn run_slow(message: String) -> String {
-        example::link::echo::echo_slow("responder".to_owned(), message).await
-    }
-
     // an arbitrary target: the path that reaches guests registered after startup
     fn run_to(target: String, message: String) -> String {
         example::link::echo::echo(&target, &message)
-    }
-
-    // the callee parks on a timer, so a dispatch can be in flight at deregistration
-    async fn run_to_slow(target: String, message: String) -> String {
-        example::link::echo::echo_slow(target, message).await
     }
 }

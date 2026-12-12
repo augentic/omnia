@@ -1,53 +1,31 @@
-// A trivial host-mediated interface used to prove guest-to-guest dynamic
-// linking.
+// A trivial interface two guests share through host-mediated dispatch.
 //
-// The caller (`router`) *imports* `echo`; the host has polyfilled that import on
-// the shared linker, so invoking it reads the target guest from the leading
-// argument and dispatches the call by in-memory routing to that guest, which
-// *exports* `echo` (`responder`). Caller and callee share one interface — the
-// adapter pattern — so the leading `target` argument the host reads is
-// forwarded straight through to the export.
+// The caller (`router`) *imports* `echo`, and the callee (`responder`)
+// *exports* it. The host polyfills the import on the caller, reads the target
+// guest from the leading argument, and calls that guest's export, forwarding
+// every argument unchanged.
 package example:link;
 
-/// The host-mediated interface. Resource-free by design: resource handles
+/// The interface the guests share. Resource-free by design: resource handles
 /// never cross the link seam.
 interface echo {
     /// Echo `message`, tagged with the responder's identity. `target` names the
     /// guest that should answer (read by the host) and is forwarded
     /// through to the export unchanged.
     echo: func(target: string, message: string) -> string;
-
-    /// The async-typed dual of `echo`. The responder parks on a host timer
-    /// before answering, so the callee is genuinely pending while the dispatch
-    /// round-trip is in flight.
-    echo-slow: async func(target: string, message: string) -> string;
 }
 
 /// The responder guest: serves `echo`. It declares no trigger of its own — it is
-/// reachable *only* through host-mediated dispatch. The clock import backs
-/// `echo-slow`'s pending await.
+/// reachable *only* through host-mediated dispatch.
 world responder {
-    import wasi:clocks/monotonic-clock@0.3.2;
     export echo;
 }
 
-/// The relay guest: exports `echo` and re-imports it, dispatching onward while
-/// the message (a decimal hop count) has hops left. One inbound call thus
-/// produces a host-mediated dispatch chain of arbitrary depth.
-world relay {
-    import echo;
-    export echo;
-}
-
-/// The router guest: imports the host-mediated `echo` and exposes plain `run` /
-/// `run-slow` entries that call it. `run-slow` is itself async-lifted — a
-/// sync-lifted export cannot call the async-typed `echo-slow` import.
-/// `run-to` / `run-to-slow` forward an arbitrary target, reaching guests
-/// registered after startup (dynamic registration).
+/// The router guest: imports `echo` and exposes plain entries that call it.
+/// `run` targets `responder`; `run-to` forwards an arbitrary target, reaching
+/// guests registered after startup.
 world router {
     import echo;
     export run: func(message: string) -> string;
-    export run-slow: async func(message: string) -> string;
     export run-to: func(target: string, message: string) -> string;
-    export run-to-slow: async func(target: string, message: string) -> string;
 }

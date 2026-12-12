@@ -2,7 +2,7 @@
 
 The `omnia:messaging` interface gives guests topic-based publish/subscribe, request-reply, and an inbound message trigger. The in-memory default (`MessagingDefault`, a broadcast channel) makes all three patterns runnable with zero infrastructure; Kafka (`omnia-kafka`) and NATS (`omnia-nats`) are drop-in production backends. The interface also declares `consumer`, `log`, and `admin` for batched consumption, ordered logs, and topic administration. All three are unstable. The SDK re-exports them raw as `messaging::consumer`, `log`, and `admin`, with no helpers, and every host answers `unsupported` for all three today.
 
-The [`messaging`](../../examples/messaging/) example demonstrates every pattern below with the default backend.
+The [`messaging`](../../examples/messaging/) example builds pub-sub, fan-out, and request-reply on one router, the patterns below.
 
 > **Host prerequisite.** The runtime serving your guest must link this interface: add `WasiMessaging: MessagingDefault` (from `omnia_wasi_messaging`) to the `runtime!` `hosts:` map — see [Composing a Runtime](composing-a-runtime.md). Everything below is guest code.
 
@@ -75,18 +75,17 @@ The final `request` argument is an optional `Duration`; `None` defers to the bac
 
 ## Fan-out and async work
 
-Handlers can publish further messages, including many at once. Use `wit_bindgen::spawn_local` for concurrent sends and `yield_async` to keep the instance cooperative:
+Handlers can publish further messages, including many at once. Join the sends to run them concurrently on one client. The first failed send then fails the handler, and the router settles the delivery by that failure's class:
 
 ```rust
-for i in 0..1000 {
-    wit_bindgen::spawn_local(async move {
-        let client = messaging::default().await?;
-        client.send("downstream", make_message(i)).await
-    });
-}
+let client = messaging::default().await?;
+let sends = (0..1000).map(|i| client.send("downstream", make_message(i)));
+futures::future::try_join_all(sends).await?;
 ```
 
-A handler can also make outbound HTTP calls mid-message (the example's topic `c` handler does exactly that) — capabilities compose freely inside one guest.
+A send handed to `wit_bindgen::spawn_local` runs apart from the handler instead. Unless the handler awaits the `JoinHandle` it returns, the send's failure reaches no one, and the delivery settles as handled whatever the send did.
+
+A handler can also make outbound HTTP calls mid-message — capabilities compose freely inside one guest.
 
 ## Combining with HTTP
 

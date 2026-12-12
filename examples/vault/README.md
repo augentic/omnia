@@ -8,15 +8,7 @@ Demonstrates `wasi-vault` using the default (in-memory) implementation for secur
 make example vault
 ```
 
-Or, more manually, for debugging:
-
-```bash
-# build the guest
-cargo build --example vault-wasm --target wasm32-wasip3
-
-# run the host
-cargo run --example vault -- -v run ./target/wasm32-wasip3/debug/examples/vault_wasm.wasm
-```
+To build the guest and run the host as separate steps, see the [examples README](../README.md#quick-start).
 
 ## Test
 

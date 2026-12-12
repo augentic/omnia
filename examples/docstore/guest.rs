@@ -1,32 +1,24 @@
-//! # DocStore Wasm Guest (Default Backend)
-//!
-//! Demonstrates the `omnia:docstore` document store interface: CRUD on a
-//! single `stops` collection plus one query endpoint showing filters
-//! (`contains`, `eq`, `gte`/`lte`), sorting, limits, and cursor pagination.
+//! CRUD on an `omnia:docstore` `stops` collection, plus one query endpoint
+//! with filters, sorting, a limit, and cursor pagination.
 
 #![cfg(target_arch = "wasm32")]
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
+use axum::Json;
 use axum::extract::{Path, Query};
 use axum::routing::get;
-use axum::{Json, Router};
-use omnia_sdk::bad_request;
 use omnia_sdk::docstore::{self, Collection, Filter, SortField};
+use omnia_sdk::{Handlers, Router, conflict, not_found};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use wasip3::exports::http::handler::Guest;
-use wasip3::http::types::{ErrorCode, Request, Response};
 
-struct Http;
-wasip3::http::service::export!(Http);
+omnia_sdk::http::export!(router);
 
-impl Guest for Http {
-    async fn handle(request: Request) -> Result<Response, ErrorCode> {
-        let router = Router::new()
-            .route("/stops", get(list_stops).post(create_stop))
-            .route("/stops/{id}", get(get_stop).put(upsert_stop).delete(delete_stop));
-        omnia_sdk::http::serve(router, request).await
-    }
+fn router() -> Router {
+    Handlers::new()
+        .route("/stops", get(list_stops).post(create_stop))
+        .route("/stops/{id}", get(get_stop).put(upsert_stop).delete(delete_stop))
+        .into_router()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -54,16 +46,14 @@ struct StopQuery {
     continuation: Option<String>,
 }
 
-#[axum::debug_handler]
 #[omnia_sdk::otel::instrument]
 async fn create_stop(Json(req): Json<CreateStopRequest>) -> omnia_sdk::Result<Json<Value>> {
     if stops().await?.insert(&req.id, &req.stop).await.context("inserting stop")?.is_err() {
-        return Err(bad_request!("stop {} already exists", req.id));
+        return Err(conflict!("stop {} already exists", req.id));
     }
     Ok(Json(json!({ "stop": req.stop, "id": req.id })))
 }
 
-#[axum::debug_handler]
 #[omnia_sdk::otel::instrument]
 async fn get_stop(Path(id): Path<String>) -> omnia_sdk::Result<Json<Value>> {
     let stop: Stop = stops()
@@ -71,11 +61,10 @@ async fn get_stop(Path(id): Path<String>) -> omnia_sdk::Result<Json<Value>> {
         .get_json(&id)
         .await
         .context("fetching stop")?
-        .ok_or_else(|| anyhow!("stop not found"))?;
+        .ok_or_else(|| not_found!("stop {id} not found"))?;
     Ok(Json(json!({ "id": id, "stop": stop })))
 }
 
-#[axum::debug_handler]
 #[omnia_sdk::otel::instrument]
 async fn upsert_stop(
     Path(id): Path<String>, Json(stop): Json<Stop>,
@@ -84,17 +73,15 @@ async fn upsert_stop(
     Ok(Json(json!({ "id": id, "stop": stop })))
 }
 
-#[axum::debug_handler]
 #[omnia_sdk::otel::instrument]
 async fn delete_stop(Path(id): Path<String>) -> omnia_sdk::Result<Json<Value>> {
     let removed = stops().await?.remove(&id).await.context("deleting stop")?;
     if !removed {
-        return Err(anyhow!("stop not found").into());
+        return Err(not_found!("stop {id} not found"));
     }
     Ok(Json(json!({ "message": "stop deleted", "id": id })))
 }
 
-#[axum::debug_handler]
 #[omnia_sdk::otel::instrument]
 async fn list_stops(Query(p): Query<StopQuery>) -> omnia_sdk::Result<Json<Value>> {
     let mut filters = Vec::new();
