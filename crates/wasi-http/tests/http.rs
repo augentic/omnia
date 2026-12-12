@@ -31,11 +31,12 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioExecutor;
 use omnia::{
-    ExitStatus, Grants, GuestEntry, GuestId, LevelFilter, RegistrySource, Runtime, RuntimeOptions,
+    Connect, ExitStatus, Grants, GuestEntry, GuestId, LevelFilter, RegistrySource, Runtime,
+    RuntimeOptions,
 };
 use omnia_test::host::{Backends, Captured, Deployment, Metrics, Run};
 use omnia_wasi_config::WasiConfig;
-use omnia_wasi_http::{ConnectOptions, HttpHandler, ServerOptions, WasiHttp};
+use omnia_wasi_http::{ConnectOptions, HttpDefault, HttpHandler, ServerOptions, WasiHttp};
 use omnia_wasi_otel::WasiOtel;
 use rcgen::{
     BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
@@ -333,9 +334,8 @@ async fn http_outgoing_tls() {
     assert_eq!(origin.handshakes(), 1);
 }
 
-// a loopback origin that reads a request's head and then stalls: `/head` is
-// never answered, `/body` is answered with a body that stops short of its
-// declared length; either way the connection is held until the client hangs up
+// `/head` and `/body` stall until the client hangs up. `/slow-body` resumes
+// after the backend's body timeout, within the guest's longer override.
 #[derive(Clone, Debug, Default)]
 struct StallingOrigin {
     accepted: Arc<AtomicUsize>,
@@ -371,6 +371,14 @@ impl StallingOrigin {
         if head.starts_with(b"GET /body ") {
             let _ =
                 stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 32\r\n\r\n12345678").await;
+        } else if head.starts_with(b"GET /slow-body ") {
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 8\r\nconnection: close\r\n\r\n1234")
+                .await
+                .expect("writing the start of the slow body");
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let _ = stream.write_all(b"5678").await;
+            return;
         }
 
         // the client hanging up is the only way out
@@ -382,22 +390,43 @@ impl StallingOrigin {
     }
 }
 
+async fn short_timeouts() -> HttpDefault {
+    // the first-byte limit counts on top of the whole connect limit
+    let options = ConnectOptions {
+        connect_timeout: 1.try_into().expect("nonzero"),
+        first_byte_timeout: Duration::from_millis(200),
+        between_bytes_timeout: Duration::from_millis(200),
+        ..ConnectOptions::default()
+    };
+    HttpDefault::connect_with(options).await.expect("outbound http client")
+}
+
 #[tokio::test]
 async fn http_outgoing_timeout() {
     let (origin, url) = StallingOrigin::serve().await;
-    let backends = Backends::defaults().await.config([("ORIGIN", url)]);
+    let backends =
+        Backends::defaults().await.http(short_timeouts().await).config([("ORIGIN", url)]);
 
-    run_guest(test_programs::HTTP_OUTGOING_TIMEOUT, backends).await;
+    // a request left unbounded would hang, so the wait is bounded here
+    tokio::time::timeout(
+        Duration::from_secs(20),
+        run_guest(test_programs::HTTP_OUTGOING_TIMEOUT, backends),
+    )
+    .await
+    .expect("every stalled request timed out");
 
-    // both timeouts fired on a connection the origin held, not before one was made
-    assert_eq!(origin.accepted(), 2);
+    // every timeout fired on a connection the origin held, not before one was made
+    assert_eq!(origin.accepted(), 4);
 }
 
 #[tokio::test]
 async fn http_builder() {
     let (origin, url) = Origin::serve().await;
     let (stalling, stalling_url) = StallingOrigin::serve().await;
-    let backends = Backends::defaults().await.config([("ORIGIN", url), ("STALLING", stalling_url)]);
+    let backends = Backends::defaults()
+        .await
+        .http(short_timeouts().await)
+        .config([("ORIGIN", url), ("STALLING", stalling_url)]);
     let deployment =
         Deployment::new().guest("guest", test_programs::HTTP_BUILDER).level(LevelFilter::TRACE);
 
@@ -417,8 +446,7 @@ async fn http_builder() {
     let body: Value = serde_json::from_slice(&posted.body).expect("a JSON body");
     assert_eq!(body, json!({ "sku": "a-1", "quantity": 2, "coupon": "coupon-secret-marker" }));
 
-    // the timeout fired on a connection the origin held, not before one was made
-    assert_eq!(stalling.accepted(), 1);
+    assert_eq!(stalling.accepted(), 3);
 
     // both sides' logs were captured, the guest's at trace, and neither holds a
     // credential, the token in the query, or the echoed body
@@ -1351,17 +1379,40 @@ fn epoch_millis(instant: SystemTime) -> u64 {
     u64::try_from(since_epoch.as_millis()).expect("fits in u64 milliseconds")
 }
 
-// `0` leaves a new connection no time to complete, so startup refuses it
-// rather than reading it as no timeout.
+// `0` leaves a connection or a reply no time to arrive, so startup refuses
+// each limit rather than reading it as no timeout.
 #[test]
-fn zero_connect_timeout() {
-    let error =
-        ConnectOptions::load_from(|name| (name == "HTTP_CONNECT_TIMEOUT").then(|| "0".to_owned()))
-            .expect_err("a zero connect timeout is refused");
-    assert!(error.to_string().contains("HTTP_CONNECT_TIMEOUT"), "{error}");
+fn zero_outgoing_timeouts() {
+    for name in
+        ["HTTP_CONNECT_TIMEOUT", "HTTP_FIRST_BYTE_TIMEOUT_MS", "HTTP_BETWEEN_BYTES_TIMEOUT_MS"]
+    {
+        let error = ConnectOptions::load_from(|key| (key == name).then(|| "0".to_owned()))
+            .expect_err("a zero timeout is refused");
+        let detail = format!("{error:#}");
+        assert!(detail.contains(name), "{detail}");
+    }
 
     let options = ConnectOptions::load_from(|_| None).expect("defaults load");
     assert_eq!(options.connect_timeout.get(), 10);
+    assert_eq!(options.first_byte_timeout, Duration::from_millis(10_000));
+    assert_eq!(options.between_bytes_timeout, Duration::from_millis(60_000));
+}
+
+#[tokio::test]
+async fn unrepresentable_outgoing_deadlines() {
+    let second = Duration::from_secs(1);
+    for (first_byte_timeout, between_bytes_timeout, name) in [
+        (Duration::MAX, second, "HTTP_FIRST_BYTE_TIMEOUT_MS"),
+        (second, Duration::MAX, "HTTP_BETWEEN_BYTES_TIMEOUT_MS"),
+    ] {
+        let options = ConnectOptions {
+            first_byte_timeout,
+            between_bytes_timeout,
+            ..ConnectOptions::default()
+        };
+        let error = HttpDefault::connect_with(options).await.expect_err("no such deadline");
+        assert!(error.to_string().contains(name), "{error}");
+    }
 }
 
 // `0` would close every connection at once, so startup refuses each limit,
