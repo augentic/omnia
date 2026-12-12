@@ -1,5 +1,4 @@
-//! Raw bindings: what a `workspace` handle answers over the scripted
-//! backend.
+//! Workspace operations over the scripted backend.
 //!
 //! - `open` and `init` give handles, and `open` where no workspace is
 //!   fails with `not-found`.
@@ -20,7 +19,7 @@
 
 use omnia_sdk::vcs::types::{Error, Location};
 use omnia_sdk::vcs::workspace::{ChangeKind, LogEntry, Rule, Strategy, Unmerged};
-use omnia_sdk::vcs::{remotes, store, workspaces};
+use omnia_sdk::vcs::{self, remotes, store, workspaces};
 use wasip3::filesystem::preopens;
 use wasip3::filesystem::types::Descriptor;
 
@@ -41,9 +40,10 @@ async fn scenario() {
     let project = store::open(at(root, "")).await.expect("open the project");
     let fresh = store::init(at(root, "fresh")).await.expect("init").expect("a new workspace");
     assert_eq!(fresh.head().await.expect("head of what init made"), Some("head-sha".to_owned()));
-    let existing = store::init(at(root, "existing")).await.expect("init");
+    let existing = vcs::init("./existing").await.expect("init");
     assert_eq!(existing.expect_err("a workspace already there").detail, "existing");
-    refused(store::open(at(root, "plain")).await.err(), "not-found", "not a repository");
+    let absent = vcs::open("./plain").await.expect_err("no workspace at `plain`");
+    assert_eq!((absent.code(), absent.description()), ("not-found", "not a repository"));
 
     // a lookup that finds nothing
     assert_eq!(

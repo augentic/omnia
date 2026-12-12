@@ -61,7 +61,7 @@ assert_eq!(model.exchanges(), [Exchange { tool: "lookup".into(), arguments: "{}"
 
 A behaviour a FIFO script cannot express — two tool calls in flight at once, a backend that ignores a hard failure — is a hand-written `ModelClient` defined inline next to the test, with a comment saying why the script could not do it. The in-tree echo `ModelDefault` covers scenarios where the answer does not matter, or where its schema rejection is itself under test.
 
-The same inline pattern serves hosts whose default backend records nothing observable: `wasi-identity` and `wasi-otel` each define a recording `XxxClient` next to their tests, wrapped in a local bundle providing that host plus `WasiOtel`, and assert the recorded calls after the run. `wasi-websocket` asserts what its default backend delivers to real peers, and swaps in a faulting `WebSocketClient` through the `websocket` setter for its error test.
+Hosts whose default backend records nothing observable assert through a recording double instead: `wasi-otel` defines a recording `OtelClient` next to its tests and sets it through the `otel` setter, and `wasi-identity` sets the harness's `FixedIdentity` through the `identity` setter. Each asserts the recorded calls after the run. `wasi-websocket` asserts what its default backend delivers to real peers, and swaps in a faulting `WebSocketClient` through the `websocket` setter for its error test.
 
 ## Running
 

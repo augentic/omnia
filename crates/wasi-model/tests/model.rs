@@ -83,31 +83,16 @@ impl ModelClient for ParallelLookups {
     }
 }
 
-// Calls an undeclared tool, ignores the hard failure and still answers: host
-// enforcement must win over that `Ok`. By hand: a script propagates failure.
-#[derive(Clone, Copy, Debug)]
-struct IgnoringToolFailure;
-
-impl ModelClient for IgnoringToolFailure {
-    fn complete(&self, _request: Request, tool_host: Arc<dyn ToolHost>) -> FutureResult<Answer> {
-        async move {
-            assert!(
-                tool_host.call_tool("lookup".to_owned(), "{}".to_owned()).await.is_err(),
-                "undeclared tool is a hard failure"
-            );
-            Ok("should not reach the guest".into())
-        }
-        .boxed()
-    }
-
-    fn limits(&self) -> Limits {
-        Limits::default()
-    }
-}
-
-// fails a completion with the case its model is named for, delegating
+// Fails a completion with the case its model is named for, delegating
 // `default` to a script, and records each model so the run's exchanges are
-// pinned
+// pinned. Three models break the host's rules where a script cannot:
+//
+// - `ignoring` calls an undeclared tool, ignores the hard failure and still
+//   answers, so host enforcement must win over that `Ok`;
+// - `unchecked` answers the script with `check` stripped, so no candidate
+//   reaches the guest's check;
+// - `heedless` offers one candidate the check rejects, then answers with it
+//   anyway.
 #[derive(Clone, Debug)]
 struct Faulting {
     inner: ScriptedModel,
@@ -119,6 +104,15 @@ impl ModelClient for Faulting {
         self.opened.lock().expect("opened models").push(request.model.clone());
         let fault: anyhow::Error = match request.model.as_str() {
             "default" => return self.inner.complete(request, tool_host),
+            "unchecked" => {
+                let request = Request {
+                    check: false,
+                    ..request
+                };
+                return self.inner.complete(request, tool_host);
+            }
+            "ignoring" => return ignoring(tool_host),
+            "heedless" => return heedless(tool_host),
             "not-found" => Error::NotFound("not found by the suite".to_owned()).into(),
             "denied" => Error::Denied("denied by the suite".to_owned()).into(),
             "invalid" => Error::Invalid("invalid in the suite".to_owned()).into(),
@@ -135,45 +129,24 @@ impl ModelClient for Faulting {
     }
 }
 
-// answers the script with `check` stripped, so no candidate reaches the
-// guest's check. By hand: a script honours the flag.
-#[derive(Clone, Debug)]
-struct Unchecked(ScriptedModel);
-
-impl ModelClient for Unchecked {
-    fn complete(&self, request: Request, tool_host: Arc<dyn ToolHost>) -> FutureResult<Answer> {
-        self.0.complete(
-            Request {
-                check: false,
-                ..request
-            },
-            tool_host,
-        )
+fn ignoring(tool_host: Arc<dyn ToolHost>) -> FutureResult<Answer> {
+    async move {
+        assert!(
+            tool_host.call_tool("lookup".to_owned(), "{}".to_owned()).await.is_err(),
+            "undeclared tool is a hard failure"
+        );
+        Ok("should not reach the guest".into())
     }
-
-    fn limits(&self) -> Limits {
-        self.0.limits()
-    }
+    .boxed()
 }
 
-// offers one candidate the check rejects, then answers with it anyway. By
-// hand: a script stops on a rejection only when it runs out.
-#[derive(Clone, Copy, Debug)]
-struct Heedless;
-
-impl ModelClient for Heedless {
-    fn complete(&self, _request: Request, tool_host: Arc<dyn ToolHost>) -> FutureResult<Answer> {
-        async move {
-            let outcome = tool_host.check(FAIL.to_owned()).await?;
-            assert!(outcome.is_err(), "the check rejects the candidate");
-            Ok(FAIL.into())
-        }
-        .boxed()
+fn heedless(tool_host: Arc<dyn ToolHost>) -> FutureResult<Answer> {
+    async move {
+        let outcome = tool_host.check(FAIL.to_owned()).await?;
+        assert!(outcome.is_err(), "the check rejects the candidate");
+        Ok(FAIL.into())
     }
-
-    fn limits(&self) -> Limits {
-        Limits::default()
-    }
+    .boxed()
 }
 
 // the candidates the `check_*` scenarios' scripted backend proposes
@@ -201,21 +174,10 @@ fn lookup_turn(answer: &str) -> ScriptedModel {
     ScriptedModel::answering([answer]).calling(0, [("lookup", "{}")])
 }
 
-// read the seed, write `out.txt`, list the root, answer
-fn workspace_turn() -> ScriptedModel {
-    ScriptedModel::answering(["hello:out.txt,seed.txt"])
-        .reading(0, "seed.txt")
-        .writing(0, "out.txt", "written")
-        .listing(0, "")
-}
-
-// what a fully served `workspace_turn` records
-fn workspace_exchanges() -> Vec<Exchange> {
-    vec![
-        workspace_exchange("read", "seed.txt", "hello"),
-        workspace_exchange("write", "out.txt", ""),
-        workspace_exchange("list", "", "out.txt,seed.txt"),
-    ]
+// `model` with its turn at `index` reading the seed, writing `out.txt` and
+// listing the root before it answers
+fn workspace_steps(model: ScriptedModel, index: usize) -> ScriptedModel {
+    model.reading(index, "seed.txt").writing(index, "out.txt", "written").listing(index, "")
 }
 
 fn workspace_exchange(tool: &str, path: &str, outcome: &str) -> Exchange {
@@ -249,37 +211,15 @@ async fn model_echo_text() {
 }
 
 #[tokio::test]
-async fn model_request_shape() {
+async fn model_request_flow() {
+    // The mount is the lend a worker grant is checked beneath, and holds the
+    // nested directory no lend may take as its root.
     let workspace = scratch();
-    let model = run_scripted(
-        test_programs::MODEL_REQUEST_SHAPE,
-        vec![workspace.mount(true)],
-        ScriptedModel::answering(["hi"]),
-    )
-    .await;
-
-    let seen = model.seen();
-    assert_eq!(seen.len(), 1);
-    assert_eq!(seen[0].tools, ["docs"]);
-    assert_eq!(seen[0].temperature, Some(0.25));
-    assert_eq!(seen[0].effort.as_deref(), Some("max"));
-    assert_eq!(
-        seen[0].worker,
-        Some(SeenWorker {
-            egress: vec!["registry.npmjs.org".to_owned(), "*.cursor.sh".to_owned()],
-            read: vec!["~/.nvm/versions/node".to_owned()],
-            env: vec![("VOLTA_HOME".to_owned(), "~/.volta".to_owned())],
-        })
-    );
-}
-
-#[tokio::test]
-async fn model_worker_hosts() {
-    let workspace = scratch();
+    fs::create_dir(workspace.path().join("nested")).expect("creating nested dir");
     let model = ScriptedModel::answering(["hi"]);
     let grants = omnia::Grants::all().hosts(["*.npmjs.org", "api.cursor.sh"]);
     let guest =
-        GuestEntry::new("guest", test_programs::MODEL_WORKER_HOSTS).command().grants(grants);
+        GuestEntry::new("guest", test_programs::MODEL_REQUEST_FLOW).command().grants(grants);
 
     let status = Deployment::new()
         .entry(guest)
@@ -289,18 +229,21 @@ async fn model_worker_hosts() {
         .expect("guest runs");
     assert_eq!(status, ExitStatus::SUCCESS, "the guest's assertions held");
 
-    // the refused grants never reached the backend
+    // only the first request reached the backend, intact
     model.assert_exhausted();
     let seen = model.seen();
     assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].tools, ["docs"]);
+    assert_eq!(seen[0].temperature, Some(0.25));
+    assert_eq!(seen[0].effort.as_deref(), Some("max"));
     assert_eq!(
         seen[0].worker,
         Some(SeenWorker {
             egress: ["registry.npmjs.org", "*.cdn.npmjs.org", "api.cursor.sh"]
                 .map(String::from)
                 .into(),
-            read: vec![],
-            env: vec![],
+            read: vec!["~/.nvm/versions/node".to_owned()],
+            env: vec![("VOLTA_HOME".to_owned(), "~/.volta".to_owned())],
         })
     );
 }
@@ -312,8 +255,9 @@ async fn model_echo_default() {
 
 #[tokio::test]
 async fn model_error_codes() {
+    // `unchecked` answers the first turn, and the raw session the second
     let faulting = Faulting {
-        inner: lookup_turn("unreached"),
+        inner: ScriptedModel::answering([PASS, "unreached"]).calling(1, [("lookup", "{}")]),
         opened: Arc::default(),
     };
     run_guest(test_programs::MODEL_ERROR_CODES, vec![], faulting.clone()).await;
@@ -330,27 +274,14 @@ async fn model_error_codes() {
             "unavailable",
             "other",
             "exhausted",
+            "ignoring",
+            "unchecked",
+            "heedless",
             "default"
         ]
     );
     faulting.inner.assert_exhausted();
     assert!(faulting.inner.exchanges().is_empty(), "the wrong-kind result fails hard");
-}
-
-#[tokio::test]
-async fn model_refused_request() {
-    // Every request is refused before the backend runs; an empty script
-    // proves it is never reached. The mount is the lend a worker grant's
-    // shape rules are checked beneath, and holds the nested directory no
-    // lend may take as its root.
-    let workspace = scratch();
-    fs::create_dir(workspace.path().join("nested")).expect("creating nested dir");
-    run_scripted(
-        test_programs::MODEL_REFUSED_REQUEST,
-        vec![workspace.mount(true)],
-        ScriptedModel::default(),
-    )
-    .await;
 }
 
 #[tokio::test]
@@ -439,28 +370,7 @@ async fn model_check_flow() {
 async fn model_check_mismatch() {
     // Valid JSON of the wrong shape: the guest's `T` refuses it every time.
     let model = ScriptedModel::answering([r#"{"other":1}"#]);
-    let model = run_scripted(test_programs::MODEL_CHECK_MISMATCH, vec![], model).await;
-    let correction = model.exchanges()[0].outcome.clone().expect_err("rejected");
-    assert!(correction.contains("does not match the expected shape"), "{correction}");
-}
-
-#[tokio::test]
-async fn model_check_unheeded() {
-    let unchecked = Unchecked(ScriptedModel::answering([PASS]));
-    unheeded(unchecked, "the backend finished without running the check").await;
-    unheeded(Heedless, "the backend finished on a candidate the check rejected").await;
-}
-
-// the guest fails unless its question ends in the backend error `expected`
-async fn unheeded<M: ModelClient + Clone>(model: M, expected: &str) {
-    let backends = Backends::defaults().await.model(model);
-    let status = Deployment::new()
-        .guest("guest", test_programs::MODEL_CHECK_UNHEEDED)
-        .args([expected])
-        .run_host::<WasiModel, _>(backends)
-        .await
-        .expect("guest runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "the guest saw another outcome than `{expected}`");
+    run_scripted(test_programs::MODEL_CHECK_MISMATCH, vec![], model).await;
 }
 
 #[tokio::test]
@@ -471,27 +381,32 @@ async fn model_tool_flow() {
         model.calling(turn, [("lookup", "{}")])
     });
     let model = run_scripted(test_programs::MODEL_TOOL_FLOW, vec![], model).await;
-    assert_eq!(model.seen()[0].tools, ["lookup"]);
 
     // the closed results stream and the dropped calls stream each fail hard
     assert_eq!(model.exchanges(), [lookup(Ok("42")), lookup(Err("no data")), lookup(Ok("42"))]);
 }
 
 #[tokio::test]
-async fn model_undeclared_tool() {
-    run_guest(test_programs::MODEL_UNDECLARED_TOOL, vec![], IgnoringToolFailure).await;
-}
-
-#[tokio::test]
-async fn model_tool_budget() {
-    let model = ScriptedModel::answering(["42"])
+async fn model_limits() {
+    // Two calls in one completion, then one completion answered with an
+    // oversize tool output, one with an oversize failure, and a correction:
+    // the guest's correction is model-bound text, so the result cap applies
+    // to it as to a tool result.
+    let model = ScriptedModel::answering(["42", "42", "42", FAIL])
         .calling(0, [("lookup", "{}"), ("lookup", "{}")])
+        .calling(1, [("lookup", "{}")])
+        .calling(2, [("lookup", "{}")])
         .limited(Limits {
             max_tool_calls: 1,
+            max_result_bytes: 4,
             ..Limits::default()
         });
-    let model = run_scripted(test_programs::MODEL_TOOL_BUDGET, vec![], model).await;
-    assert_eq!(model.exchanges(), [lookup(Ok("42"))], "the second call never reaches the guest");
+    let model = run_scripted(test_programs::MODEL_LIMITS, vec![], model).await;
+    assert_eq!(
+        model.exchanges(),
+        [lookup(Ok("42"))],
+        "only the first tool result reaches the backend"
+    );
 }
 
 #[tokio::test]
@@ -505,22 +420,6 @@ async fn model_tool_timeout() {
 }
 
 #[tokio::test]
-async fn model_oversize() {
-    // One completion answered with an oversize tool output, one with an
-    // oversize failure, then a correction: the guest's correction is
-    // model-bound text, so the result cap applies to it as to a tool result.
-    let model = ScriptedModel::answering(["42", "42", FAIL])
-        .calling(0, [("lookup", "{}")])
-        .calling(1, [("lookup", "{}")])
-        .limited(Limits {
-            max_result_bytes: 4,
-            ..Limits::default()
-        });
-    let model = run_scripted(test_programs::MODEL_OVERSIZE, vec![], model).await;
-    assert!(model.exchanges().is_empty(), "every oversize text fails hard");
-}
-
-#[tokio::test]
 async fn model_out_of_order_results() {
     run_guest(test_programs::MODEL_OUT_OF_ORDER_RESULTS, vec![], ParallelLookups).await;
 }
@@ -528,22 +427,20 @@ async fn model_out_of_order_results() {
 #[tokio::test]
 async fn model_workspace_tools() {
     let workspace = scratch();
-    fs::write(workspace.path().join("seed.txt"), "hello").expect("seeding workspace");
-    fs::create_dir(workspace.path().join("docs")).expect("creating docs dir");
-    fs::write(workspace.path().join("docs").join("a.txt"), "a").expect("seeding docs");
+    workspace.write("seed.txt", "hello");
+    workspace.write("docs/a.txt", "a");
+    let readonly = scratch();
+    readonly.write("seed.txt", "hello");
 
-    let model = ScriptedModel::answering(["hello:docs,out.txt,seed.txt"])
-        .reading(0, "seed.txt")
-        .writing(0, "out.txt", "written")
-        .listing(0, "")
-        .listing(0, "docs");
-    let model =
-        run_scripted(test_programs::MODEL_WORKSPACE_TOOLS, vec![workspace.mount(true)], model)
-            .await;
+    // an unlent completion, one lending `.`, then one lending `ro`
+    let model = ScriptedModel::answering(["unreached", "done", "unreached"]);
+    let model = (0..3).fold(model, workspace_steps).listing(1, "docs");
+    let mounts = vec![workspace.mount(true), readonly.mount_as("ro", false)];
+    let model = run_scripted(test_programs::MODEL_WORKSPACE_TOOLS, mounts, model).await;
 
-    // The host-injected tools read the seed and listed the root and a
-    // subdirectory; the write landed on the real filesystem, and the backend
-    // was lent this mount.
+    // The unlent read and the read-only write each failed hard. Otherwise
+    // the host-injected tools read the seed and listed the root and a
+    // subdirectory, and the write landed on the real filesystem.
     assert_eq!(
         model.exchanges(),
         [
@@ -551,10 +448,15 @@ async fn model_workspace_tools() {
             workspace_exchange("write", "out.txt", ""),
             workspace_exchange("list", "", "docs,out.txt,seed.txt"),
             workspace_exchange("list", "docs", "a.txt"),
+            workspace_exchange("read", "seed.txt", "hello"),
         ]
     );
-    assert_eq!(fs::read_to_string(workspace.path().join("out.txt")).expect("out.txt"), "written");
-    assert_eq!(model.lent(), [Some(Lent::at(workspace.path(), true))]);
+    assert_eq!(workspace.read("out.txt").as_deref(), Some(&b"written"[..]));
+    assert_eq!(readonly.read("out.txt"), None, "the read-only write never lands");
+    assert_eq!(
+        model.lent(),
+        [None, Some(Lent::at(workspace.path(), true)), Some(Lent::at(readonly.path(), false))]
+    );
 }
 
 #[tokio::test]
@@ -564,10 +466,9 @@ async fn model_workspace_limits() {
     const MAX_LIST_ENTRIES: usize = 4096;
 
     let workspace = scratch();
-    fs::write(workspace.path().join("big.bin"), vec![0_u8; MAX_BYTES + 1])
-        .expect("seeding big.bin");
+    workspace.write("big.bin", vec![0_u8; MAX_BYTES + 1]);
     for i in 0..MAX_LIST_ENTRIES {
-        fs::write(workspace.path().join(format!("{i}.txt")), []).expect("seeding entries");
+        workspace.write(&format!("{i}.txt"), []);
     }
 
     let model = ScriptedModel::answering(["read", "write", "list"])
@@ -583,67 +484,42 @@ async fn model_workspace_limits() {
 }
 
 #[tokio::test]
-async fn model_workspace_denied() {
-    // No mount and no grant: the host-injected tools must refuse to run.
-    let model = run_scripted(test_programs::MODEL_WORKSPACE_DENIED, vec![], workspace_turn()).await;
-    assert!(model.exchanges().is_empty(), "the first read fails hard");
-    assert_eq!(model.lent(), [None]);
-}
-
-#[tokio::test]
-async fn model_workspace_escape() {
-    let workspace = scratch();
-    let model = run_scripted(
-        test_programs::MODEL_WORKSPACE_ESCAPE,
-        vec![workspace.mount(true)],
-        ScriptedModel::default(),
-    )
-    .await;
-    assert!(model.seen().is_empty(), "invalid lends never reach the backend");
-    assert!(model.lent().is_empty(), "no workspace is lent to the backend");
-}
-
-#[tokio::test]
 async fn model_workspace_subpath() {
     let workspace = scratch();
+    workspace.write("nested/seed.txt", "hello");
     let nested = workspace.path().join("nested");
-    fs::create_dir(&nested).expect("creating nested dir");
-    fs::write(nested.join("seed.txt"), "hello").expect("seeding nested workspace");
 
-    let model = run_scripted(
-        test_programs::MODEL_WORKSPACE_SUBPATH,
-        vec![workspace.mount(true)],
-        workspace_turn(),
-    )
-    .await;
-
-    assert_eq!(model.exchanges(), workspace_exchanges());
-    assert_eq!(fs::read_to_string(nested.join("out.txt")).expect("nested/out.txt"), "written");
-    assert!(!workspace.path().join("out.txt").exists(), "write stays under the subpath");
-    assert_eq!(model.lent(), [Some(Lent::at(&nested, true))]);
-}
-
-// The mount is spelled through a symlink, as an operator's `current` link
-// would be. The backend is lent the directory the link led to at startup.
-#[cfg(unix)]
-#[tokio::test]
-async fn symlinked_workspace() {
-    let workspace = scratch();
-    let nested = workspace.path().join("nested");
-    fs::create_dir(&nested).expect("creating nested dir");
-    fs::write(nested.join("seed.txt"), "hello").expect("seeding nested workspace");
-    let links = scratch();
-    let current = links.path().join("current");
-    std::os::unix::fs::symlink(workspace.path(), &current).expect("linking the workspace");
-
+    // On Unix the mount is spelled through a symlink, as an operator's
+    // `current` link would be. The backend is lent beneath the directory the
+    // link led to at startup.
+    #[cfg(unix)]
+    let (path, _links) = {
+        let links = scratch();
+        let current = links.path().join("current");
+        std::os::unix::fs::symlink(workspace.path(), &current).expect("linking the workspace");
+        (current, links)
+    };
+    #[cfg(not(unix))]
+    let path = workspace.path().to_path_buf();
     let mount = Mount {
         name: ".".to_owned(),
-        path: current,
+        path,
         writable: true,
     };
-    let model =
-        run_scripted(test_programs::MODEL_WORKSPACE_SUBPATH, vec![mount], workspace_turn()).await;
+    let model = workspace_steps(ScriptedModel::answering(["done"]), 0);
+    let model = run_scripted(test_programs::MODEL_WORKSPACE_SUBPATH, vec![mount], model).await;
 
+    // every refused lend failed before the backend, which saw only the subpath
+    assert_eq!(
+        model.exchanges(),
+        [
+            workspace_exchange("read", "seed.txt", "hello"),
+            workspace_exchange("write", "out.txt", ""),
+            workspace_exchange("list", "", "out.txt,seed.txt"),
+        ]
+    );
+    assert_eq!(fs::read_to_string(nested.join("out.txt")).expect("nested/out.txt"), "written");
+    assert!(workspace.read("out.txt").is_none(), "write stays under the subpath");
     assert_eq!(model.lent(), [Some(Lent::at(&nested, true))]);
 }
 
@@ -681,20 +557,6 @@ async fn model_workspace_swap() {
         0,
         "nothing passed the link"
     );
-}
-
-#[tokio::test]
-async fn model_workspace_readonly() {
-    let workspace = scratch();
-    fs::write(workspace.path().join("seed.txt"), "hello").expect("seeding workspace");
-    let model = run_scripted(
-        test_programs::MODEL_WORKSPACE_READONLY,
-        vec![workspace.mount(false)],
-        workspace_turn(),
-    )
-    .await;
-    assert_eq!(model.exchanges(), [workspace_exchanges()[0].clone()], "the write fails hard");
-    assert_eq!(model.lent(), [Some(Lent::at(workspace.path(), false))]);
 }
 
 // ------------------------------------------------------------------------

@@ -324,11 +324,6 @@ path = "programs/model/check_mismatch.rs"
 crate-type = ["cdylib"]
 
 [[example]]
-name = "model_check_unheeded"
-path = "programs/model/check_unheeded.rs"
-crate-type = ["cdylib"]
-
-[[example]]
 name = "model_echo_default"
 path = "programs/model/echo_default.rs"
 crate-type = ["cdylib"]
@@ -344,28 +339,18 @@ path = "programs/model/error_codes.rs"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "model_limits"
+path = "programs/model/limits.rs"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "model_out_of_order_results"
 path = "programs/model/out_of_order_results.rs"
 crate-type = ["cdylib"]
 
 [[example]]
-name = "model_oversize"
-path = "programs/model/oversize.rs"
-crate-type = ["cdylib"]
-
-[[example]]
-name = "model_refused_request"
-path = "programs/model/refused_request.rs"
-crate-type = ["cdylib"]
-
-[[example]]
-name = "model_request_shape"
-path = "programs/model/request_shape.rs"
-crate-type = ["cdylib"]
-
-[[example]]
-name = "model_tool_budget"
-path = "programs/model/tool_budget.rs"
+name = "model_request_flow"
+path = "programs/model/request_flow.rs"
 crate-type = ["cdylib"]
 
 [[example]]
@@ -379,33 +364,8 @@ path = "programs/model/tool_timeout.rs"
 crate-type = ["cdylib"]
 
 [[example]]
-name = "model_undeclared_tool"
-path = "programs/model/undeclared_tool.rs"
-crate-type = ["cdylib"]
-
-[[example]]
-name = "model_worker_hosts"
-path = "programs/model/worker_hosts.rs"
-crate-type = ["cdylib"]
-
-[[example]]
-name = "model_workspace_denied"
-path = "programs/model/workspace_denied.rs"
-crate-type = ["cdylib"]
-
-[[example]]
-name = "model_workspace_escape"
-path = "programs/model/workspace_escape.rs"
-crate-type = ["cdylib"]
-
-[[example]]
 name = "model_workspace_limits"
 path = "programs/model/workspace_limits.rs"
-crate-type = ["cdylib"]
-
-[[example]]
-name = "model_workspace_readonly"
-path = "programs/model/workspace_readonly.rs"
 crate-type = ["cdylib"]
 
 [[example]]

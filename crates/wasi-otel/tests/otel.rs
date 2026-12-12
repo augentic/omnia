@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::FutureExt as _;
-use omnia::{ExitStatus, FutureResult, LevelFilter, Provides, Telemetry, telemetry};
-use omnia_test::host::{Deployment, deliver};
+use omnia::{ExitStatus, FutureResult, LevelFilter, SourceSpec, Telemetry, telemetry};
+use omnia_test::host::{Backends, Deployment, deliver, precompiled};
 use omnia_wasi_messaging::WasiMessaging;
 use omnia_wasi_otel::{Error, OtelClient, OtelDefault, WasiOtel};
 use omnia_wasi_websocket::{Event, WasiWebSocket, WebSocketHandler};
@@ -51,15 +51,6 @@ use tonic::{Request, Response, Status};
 // Every guest program in `crates/test-programs` must have a matching test
 // here; a new program without one fails to compile.
 test_programs::foreach_otel!();
-
-#[derive(Clone, Debug)]
-struct Backends<C>(C);
-
-impl<C: OtelClient + Clone> Provides<WasiOtel> for Backends<C> {
-    fn borrow(&mut self) -> &dyn OtelClient {
-        &self.0
-    }
-}
 
 #[derive(Clone, Debug, Default)]
 struct Recording {
@@ -145,10 +136,30 @@ impl OtelClient for Recording {
     }
 }
 
-async fn run_guest(wasm: &str) -> Recording {
+async fn run_guest(wasm: impl Into<SourceSpec>) -> Recording {
     let recording = Recording::default();
     run(wasm, None, recording.clone()).await;
     recording
+}
+
+// every `raw_export` test boots it, so it is compiled once
+fn raw_export() -> SourceSpec {
+    precompiled(test_programs::OTEL_RAW_EXPORT).expect("the guest precompiles")
+}
+
+fn set_env(vars: &[(&str, Option<&str>)]) {
+    // SAFETY: these tests rely on nextest's per-test processes and current-thread
+    // runtimes. Call this before starting collectors, exporters or other threads
+    // that could read the environment.
+    #[expect(unsafe_code, reason = "the exporters and provider read the process environment")]
+    unsafe {
+        for (name, value) in vars {
+            match value {
+                Some(value) => std::env::set_var(name, value),
+                None => std::env::remove_var(name),
+            }
+        }
+    }
 }
 
 // guest spans join the runtime's own span for a run or a trigger at `info`,
@@ -158,7 +169,9 @@ fn install_telemetry() {
 }
 
 // the deadline turns a telemetry-flush deadlock into a failure, not a hung suite
-async fn run<C: OtelClient + Clone>(wasm: &str, level: Option<LevelFilter>, client: C) {
+async fn run<C: OtelClient + Clone>(
+    wasm: impl Into<SourceSpec>, level: Option<LevelFilter>, client: C,
+) {
     install_telemetry();
 
     let mut deployment = Deployment::new().guest("guest", wasm);
@@ -169,7 +182,7 @@ async fn run<C: OtelClient + Clone>(wasm: &str, level: Option<LevelFilter>, clie
     // linked by hand: `run_host` would add a second `WasiOtel` beside the one under test
     let status = tokio::time::timeout(
         Duration::from_secs(300),
-        deployment.run(Backends(client), |deployment| {
+        deployment.run(Backends::defaults().await.otel(client), |deployment| {
             deployment.host::<WasiOtel>()?;
             Ok(())
         }),
@@ -177,7 +190,7 @@ async fn run<C: OtelClient + Clone>(wasm: &str, level: Option<LevelFilter>, clie
     .await
     .expect("guest must not stall on the telemetry flush")
     .expect("guest runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "guest `{wasm}` failed");
+    assert_eq!(status, ExitStatus::SUCCESS, "the guest failed");
 }
 
 #[tokio::test]
@@ -201,7 +214,7 @@ async fn otel_axum_handler() {
 async fn otel_incoming_handlers() {
     install_telemetry();
     let recording = Recording::default();
-    let backends = omnia_test::host::Backends::defaults().await.otel(recording.clone());
+    let backends = Backends::defaults().await.otel(recording.clone());
     let runtime = Deployment::new()
         .guest("guest", test_programs::OTEL_INCOMING_HANDLERS)
         .boot(backends, |deployment| {
@@ -315,7 +328,7 @@ async fn otel_span_tree() {
 
 #[tokio::test]
 async fn otel_raw_export() {
-    let recording = run_guest(test_programs::OTEL_RAW_EXPORT).await;
+    let recording = run_guest(raw_export()).await;
 
     // the empty exports reached no backend, and the host's resource leads
     // each request
@@ -818,21 +831,15 @@ async fn flush_within(bound: Duration) {
 // The delta histogram goes into the totals, which only the flush sends.
 #[tokio::test]
 async fn collector_withheld() {
-    // SAFETY: nextest runs each test in a process of its own, so no other
-    // thread reads the environment while it is written.
-    #[expect(
-        unsafe_code,
-        reason = "the export's headers, timeout, and interval are the process environment's"
-    )]
-    unsafe {
-        std::env::set_var("OTEL_EXPORTER_OTLP_HEADERS", "x-omnia-suite=withheld");
-        std::env::set_var("OTEL_EXPORTER_OTLP_TIMEOUT", "600000");
-        std::env::set_var("OTEL_METRIC_EXPORT_INTERVAL", "600000");
-    }
+    set_env(&[
+        ("OTEL_EXPORTER_OTLP_HEADERS", Some("x-omnia-suite=withheld")),
+        ("OTEL_EXPORTER_OTLP_TIMEOUT", Some("600000")),
+        ("OTEL_METRIC_EXPORT_INTERVAL", Some("600000")),
+    ]);
     let (collector, address, open) = Collector::serve().await;
     collector_telemetry(address);
 
-    run(test_programs::OTEL_RAW_EXPORT, None, OtelDefault).await;
+    run(raw_export(), None, OtelDefault).await;
     open.send(true).expect("the collector holds the gate");
     flush_within(Duration::from_secs(60)).await;
 
@@ -906,31 +913,20 @@ async fn collector_withheld() {
 async fn collector_down() {
     const TIMEOUT: Duration = Duration::from_secs(1);
 
-    // SAFETY: nextest runs each test in a process of its own, so no other
-    // thread reads the environment while it is written.
-    #[expect(unsafe_code, reason = "the export's timeout is the process environment's")]
-    unsafe {
-        std::env::set_var("OTEL_EXPORTER_OTLP_TIMEOUT", TIMEOUT.as_millis().to_string());
-    }
+    set_env(&[("OTEL_EXPORTER_OTLP_TIMEOUT", Some(&TIMEOUT.as_millis().to_string()))]);
     let closed = std::net::TcpListener::bind("127.0.0.1:0")
         .and_then(|listener| listener.local_addr())
         .expect("a loopback port");
     collector_telemetry(closed);
 
-    run(test_programs::OTEL_RAW_EXPORT, None, OtelDefault).await;
+    run(raw_export(), None, OtelDefault).await;
     flush_within(5 * TIMEOUT).await;
 }
 
 // The interval outlasts the test, so only its two flushes send the totals.
 #[tokio::test]
 async fn otel_concurrent_counts() {
-    // SAFETY: nextest runs each test in a process of its own, so no other
-    // thread reads the environment while it is written.
-    #[expect(unsafe_code, reason = "the instance id and interval are the process environment's")]
-    unsafe {
-        std::env::remove_var("HOSTNAME");
-        std::env::set_var("OTEL_METRIC_EXPORT_INTERVAL", "600000");
-    }
+    set_env(&[("HOSTNAME", None), ("OTEL_METRIC_EXPORT_INTERVAL", Some("600000"))]);
     let collector = deliver_batches().await;
 
     let deliveries = sum_points(&collector, "deliveries", AggregationTemporality::Cumulative);
@@ -953,21 +949,17 @@ async fn otel_concurrent_counts() {
 
 #[tokio::test]
 async fn collector_delta() {
-    // SAFETY: nextest runs each test in a process of its own, so no other
-    // thread reads the environment while it is written.
-    #[expect(
-        unsafe_code,
-        reason = "the temporality, resource, and interval are the process environment's"
-    )]
-    unsafe {
-        std::env::set_var("OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE", "delta");
-        std::env::set_var(
+    set_env(&[
+        ("OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE", Some("delta")),
+        (
             "OTEL_RESOURCE_ATTRIBUTES",
-            "service.instance.id=suite,service.namespace=ops,service.version=9.9.9,service.name=ignored",
-        );
-        std::env::set_var("OTEL_SERVICE_NAME", "also-ignored");
-        std::env::set_var("OTEL_METRIC_EXPORT_INTERVAL", "600000");
-    }
+            Some(
+                "service.instance.id=suite,service.namespace=ops,service.version=9.9.9,service.name=ignored",
+            ),
+        ),
+        ("OTEL_SERVICE_NAME", Some("also-ignored")),
+        ("OTEL_METRIC_EXPORT_INTERVAL", Some("600000")),
+    ]);
     let collector = deliver_batches().await;
 
     let deliveries = sum_points(&collector, "deliveries", AggregationTemporality::Delta);
@@ -994,7 +986,7 @@ async fn deliver_batches() -> Collector {
     open.send(true).expect("the collector holds the gate");
     collector_telemetry(address);
 
-    let backends = omnia_test::host::Backends::defaults().await;
+    let backends = Backends::defaults().await;
     let runtime = Deployment::new()
         .guest("guest", test_programs::OTEL_CONCURRENT_COUNTS)
         .boot(backends, |deployment| {
@@ -1069,12 +1061,7 @@ fn received(collector: &Collector, name: &str) -> Vec<(Vec<common::KeyValue>, Me
 
 #[tokio::test]
 async fn otel_series_limit() {
-    // SAFETY: nextest runs each test in a process of its own, so no other
-    // thread reads the environment while it is written.
-    #[expect(unsafe_code, reason = "the interval is the process environment's")]
-    unsafe {
-        std::env::set_var("OTEL_METRIC_EXPORT_INTERVAL", "600000");
-    }
+    set_env(&[("OTEL_METRIC_EXPORT_INTERVAL", Some("600000"))]);
     let (collector, address, open) = Collector::serve().await;
     open.send(true).expect("the collector holds the gate");
     collector_telemetry(address);

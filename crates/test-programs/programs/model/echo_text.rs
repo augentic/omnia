@@ -1,4 +1,6 @@
-//! The echo default answers a text completion with the last user turn.
+//! A text completion of a system prompt and two user turns answers `second`,
+//! with no usage: the last user turn under the echo default, or a script
+//! answering `second`.
 
 #![cfg(target_arch = "wasm32")]
 
