@@ -1,0 +1,13 @@
+# rust-analyzer reads this file in any editor. It checks and formats the way
+# CI does.
+[cargo]
+features = "all"
+# keeps rust-analyzer off the build lock that terminal cargo holds
+targetDir = true
+
+[check]
+command = "clippy"
+
+# rustfmt.toml uses nightly-only options
+[rustfmt]
+extraArgs = ["+nightly"]
