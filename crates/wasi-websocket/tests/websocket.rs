@@ -21,10 +21,10 @@ use futures::future::{self, BoxFuture};
 use futures::{FutureExt as _, SinkExt as _, StreamExt as _};
 use omnia::{
     Connect as _, ExitStatus, FutureResult, Grants, GuestEntry, GuestId, Host, Provides,
-    RegistrySource, Runtime, RuntimeOptions,
+    RegistrySource, Runtime, RuntimeOptions, SourceSpec,
 };
-use omnia_test::host::{Deployment, Metrics};
-use omnia_wasi_otel::{OtelClient, OtelDefault, WasiOtel};
+use omnia_test::host::{Backends, Deployment, Metrics, precompiled};
+use omnia_wasi_otel::WasiOtel;
 use omnia_wasi_websocket::{
     ConnectOptions, Endpoint, Error, Event, Events, WasiWebSocket, WebSocketClient,
     WebSocketDefault, WebSocketHandler,
@@ -46,33 +46,35 @@ use tracing_subscriber::layer::{Context as LayerContext, Layer, SubscriberExt as
 // here; a new program without one fails to compile.
 test_programs::foreach_websocket!();
 
-// `omnia_test`'s bundle holds the default backend alone, and the error row
-// runs over a faulting one
-#[derive(Clone, Debug)]
-struct Backends<W> {
-    websocket: W,
-    otel: OtelDefault,
+async fn boot<B>(deployment: &Deployment, backends: B) -> Runtime<B>
+where
+    B: omnia::Backends,
+    WasiWebSocket: Host<B>,
+    WasiOtel: Host<B>,
+{
+    deployment
+        .boot(backends, |deployment| {
+            deployment.host::<WasiWebSocket>()?;
+            deployment.host::<WasiOtel>()?;
+            Ok(())
+        })
+        .await
+        .expect("runtime boots")
 }
 
-impl<W> Backends<W> {
-    const fn new(websocket: W) -> Self {
-        Self {
-            websocket,
-            otel: OtelDefault,
-        }
-    }
+fn handler<B: Provides<WasiWebSocket>>(runtime: &Runtime<B>) -> WebSocketHandler<B> {
+    WebSocketHandler::new(runtime)
+        .expect("websocket routes consistent")
+        .expect("a guest takes the websocket handler")
 }
 
-impl<W: WebSocketClient + Clone> Provides<WasiWebSocket> for Backends<W> {
-    fn borrow(&mut self) -> &dyn WebSocketClient {
-        &self.websocket
-    }
+// the guests booted by several tests here, each compiled once
+fn handler_echo() -> SourceSpec {
+    precompiled(test_programs::WEBSOCKET_HANDLER_ECHO).expect("the guest precompiles")
 }
 
-impl<W: WebSocketClient + Clone> Provides<WasiOtel> for Backends<W> {
-    fn borrow(&mut self) -> &dyn OtelClient {
-        &self.otel
-    }
+fn close() -> SourceSpec {
+    precompiled(test_programs::WEBSOCKET_CLOSE).expect("the guest precompiles")
 }
 
 type Peer = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -135,19 +137,13 @@ async fn websocket_handler_echo() {
     let (server, addr, mut events) = serve(ConnectOptions::default()).await;
     // The handler guest exports no `wasi:cli/run`: boot without driving it
     // and dispatch the backend's events through the trigger's in-process
-    // handler.
-    let runtime = Deployment::new()
-        .guest("guest", test_programs::WEBSOCKET_HANDLER_ECHO)
-        .boot(Backends::new(server), |deployment| {
-            deployment.host::<WasiWebSocket>()?;
-            deployment.host::<WasiOtel>()?;
-            Ok(())
-        })
-        .await
-        .expect("runtime boots");
-    let handler = WebSocketHandler::new(&runtime)
-        .expect("websocket routes consistent")
-        .expect("the guest exports the websocket handler");
+    // handler, under a gate of one.
+    let deployment = Deployment::new().guest("guest", handler_echo()).options(RuntimeOptions {
+        max_concurrent_invocations: Some(1),
+        ..RuntimeOptions::load_env().expect("runtime options")
+    });
+    let runtime = boot(&deployment, Backends::defaults().await.websocket(server)).await;
+    let handler = handler(&runtime);
 
     // an event that names no connection never reaches the guest
     let anonymous = handler.handle(Event::new(b"ping".to_vec())).await;
@@ -167,6 +163,23 @@ async fn websocket_handler_echo() {
     handler.handle(ping.clone()).await.expect("handled");
     assert_eq!(receive(&mut first).await, Message::text("ping"));
 
+    // with the only slot held, the event fails before a store is built
+    first.send(Message::text("held")).await.expect("first sends");
+    let held = next(&mut events).await;
+    let guest = runtime.guest(&GuestId::from("guest")).await.expect("the guest loads");
+    let lease = runtime.try_lease(guest, "test").expect("the gate is empty");
+    let built = runtime.stores_built();
+    let refused = handler.handle(held).await.expect_err("the gate is full");
+    assert!(format!("{refused:#}").contains("MAX_CONCURRENT_INVOCATIONS"), "{refused:#}");
+    assert_eq!(runtime.stores_built(), built);
+
+    // refusal releases the connection to read again, not the held slot
+    first.send(Message::text("next")).await.expect("first sends again");
+    let next_event = next(&mut events).await;
+    drop(lease);
+    handler.handle(next_event).await.expect("handled");
+    assert_eq!(receive(&mut first).await, Message::text("next"));
+
     // bytes reach their sender, and every other open connection, as bytes
     let mut second = connect(addr, "/").await;
     second.send(Message::binary(vec![1, 2])).await.expect("second sends");
@@ -179,58 +192,11 @@ async fn websocket_handler_echo() {
     quiet(&mut first).await;
     quiet(&mut second).await;
 
-    // every event counts, whether or not it was handled
-    assert_eq!(metrics.count("event_counter"), 4);
-    runtime.shutdown();
-}
-
-#[tokio::test]
-async fn full_gate() {
-    let metrics = Metrics::install();
-    let (server, addr, mut events) = serve(ConnectOptions::default()).await;
-    let runtime = Deployment::new()
-        .guest("guest", test_programs::WEBSOCKET_HANDLER_ECHO)
-        .options(RuntimeOptions {
-            max_concurrent_invocations: Some(1),
-            ..RuntimeOptions::default()
-        })
-        .boot(Backends::new(server), |deployment| {
-            deployment.host::<WasiWebSocket>()?;
-            deployment.host::<WasiOtel>()?;
-            Ok(())
-        })
-        .await
-        .expect("runtime boots");
-    let handler = WebSocketHandler::new(&runtime)
-        .expect("websocket routes consistent")
-        .expect("the guest exports the websocket handler");
-
-    let mut peer = connect(addr, "/").await;
-    peer.send(Message::text("ping")).await.expect("the peer sends");
-    let ping = next(&mut events).await;
-
-    // with the only slot held, the event fails before a store is built
-    let guest = runtime.guest(&GuestId::from("guest")).await.expect("the guest loads");
-    let lease = runtime.try_lease(guest, "test").expect("the gate is empty");
-    let built = runtime.stores_built();
-    let refused = handler.handle(ping).await.expect_err("the gate is full");
-    assert!(format!("{refused:#}").contains("MAX_CONCURRENT_INVOCATIONS"), "{refused:#}");
-    assert_eq!(runtime.stores_built(), built);
-
-    // refusal releases the connection to read again, not the held slot
-    peer.send(Message::text("next")).await.expect("the peer sends again");
-    let next_event = next(&mut events).await;
-    drop(lease);
-    handler.handle(next_event).await.expect("handled");
-    assert_eq!(receive(&mut peer).await, Message::text("next"));
-
     // the refusal counts as refused under its trigger, never as a failure, and
-    // both deliveries count
+    // every event counts, whether or not it was handled
     assert_eq!(metrics.count_with("invocations_refused", "trigger", "websocket"), 1);
-    assert_eq!(metrics.count("processing_errors"), 0);
-    assert_eq!(metrics.count("event_counter"), 2);
-
-    quiet(&mut peer).await;
+    assert_eq!(metrics.count("processing_errors"), 2);
+    assert_eq!(metrics.count("event_counter"), 6);
     runtime.shutdown();
 }
 
@@ -240,15 +206,8 @@ async fn full_gate() {
 #[tokio::test]
 async fn stop_in_flight() {
     let (server, addr, _) = serve(ConnectOptions::default()).await;
-    let runtime = Deployment::new()
-        .guest("guest", test_programs::WEBSOCKET_HANDLER_ECHO)
-        .boot(Backends::new(server), |deployment| {
-            deployment.host::<WasiWebSocket>()?;
-            deployment.host::<WasiOtel>()?;
-            Ok(())
-        })
-        .await
-        .expect("runtime boots");
+    let deployment = Deployment::new().guest("guest", handler_echo());
+    let runtime = boot(&deployment, Backends::defaults().await.websocket(server)).await;
     let built = runtime.stores_built();
     let mut peer = connect(addr, "/").await;
 
@@ -292,15 +251,8 @@ async fn port_taken() {
         ..ConnectOptions::default()
     };
     let server = WebSocketDefault::connect_with(options).await.expect("connecting binds nothing");
-    let runtime = Deployment::new()
-        .guest("guest", test_programs::WEBSOCKET_CLOSE)
-        .boot(Backends::new(server), |deployment| {
-            deployment.host::<WasiWebSocket>()?;
-            deployment.host::<WasiOtel>()?;
-            Ok(())
-        })
-        .await
-        .expect("runtime boots");
+    let deployment = Deployment::new().guest("guest", close());
+    let runtime = boot(&deployment, Backends::defaults().await.websocket(server)).await;
 
     let error = WasiWebSocket::run(&runtime).await.expect_err("a taken address fails the trigger");
     let detail = format!("{error:#}");
@@ -315,15 +267,8 @@ async fn port_taken() {
 async fn stop_inert() {
     let (server, addr, events) = serve(ConnectOptions::default()).await;
     drop(events);
-    let runtime = Deployment::new()
-        .guest("guest", test_programs::WEBSOCKET_CLOSE)
-        .boot(Backends::new(server), |deployment| {
-            deployment.host::<WasiWebSocket>()?;
-            deployment.host::<WasiOtel>()?;
-            Ok(())
-        })
-        .await
-        .expect("runtime boots");
+    let deployment = Deployment::new().guest("guest", close());
+    let runtime = boot(&deployment, Backends::defaults().await.websocket(server)).await;
     let (warnings, _guard) = Warnings::install();
     WasiWebSocket::run(&runtime).await.expect("an inert trigger returns Ok");
 
@@ -390,15 +335,8 @@ impl Endpoint for Ended {
 async fn events_end() {
     let (server, addr, _) = serve(ConnectOptions::default()).await;
     let (end, ended) = watch::channel(false);
-    let runtime = Deployment::new()
-        .guest("guest", test_programs::WEBSOCKET_HANDLER_ECHO)
-        .boot(Backends::new(Ended { inner: server, ended }), |deployment| {
-            deployment.host::<WasiWebSocket>()?;
-            deployment.host::<WasiOtel>()?;
-            Ok(())
-        })
-        .await
-        .expect("runtime boots");
+    let backends = Backends::defaults().await.websocket(Ended { inner: server, ended });
+    let runtime = boot(&Deployment::new().guest("guest", handler_echo()), backends).await;
     let built = runtime.stores_built();
     let mut peer = connect(addr, "/").await;
 
@@ -425,18 +363,9 @@ async fn events_end() {
 async fn wrapped_backend() {
     let (server, addr, mut events) = serve(ConnectOptions::default()).await;
     let (_end, ended) = watch::channel(false);
-    let runtime = Deployment::new()
-        .guest("guest", test_programs::WEBSOCKET_HANDLER_ECHO)
-        .boot(Backends::new(Ended { inner: server, ended }), |deployment| {
-            deployment.host::<WasiWebSocket>()?;
-            deployment.host::<WasiOtel>()?;
-            Ok(())
-        })
-        .await
-        .expect("runtime boots");
-    let handler = WebSocketHandler::new(&runtime)
-        .expect("websocket routes consistent")
-        .expect("the guest exports the websocket handler");
+    let backends = Backends::defaults().await.websocket(Ended { inner: server, ended });
+    let runtime = boot(&Deployment::new().guest("guest", handler_echo()), backends).await;
+    let handler = handler(&runtime);
 
     let mut peer = connect(addr, "/").await;
     for text in ["one", "two"] {
@@ -451,7 +380,7 @@ async fn wrapped_backend() {
     runtime.shutdown();
 }
 
-const DEADLINE_ECHO_PACKAGE: &str = "test:deadline-echo@1.0.0";
+const ROUTE_ECHO_PACKAGE: &str = "test:route-echo@1.0.0";
 
 // a registry that answers its one request when the scenario releases it
 struct SlowRegistry {
@@ -505,7 +434,7 @@ async fn busy_client() {
             max_concurrent_invocations: Some(2),
             ..RuntimeOptions::default()
         })
-        .boot(Backends::new(server), |deployment| {
+        .boot(Backends::defaults().await.websocket(server), |deployment| {
             deployment.registry_source(registry);
             deployment.host::<WasiWebSocket>()?;
             deployment.host::<WasiOtel>()?;
@@ -565,7 +494,7 @@ async fn cancelled_handle() {
     };
     let runtime = Deployment::new()
         .entry(GuestEntry::package(PACKAGE).route_websocket("busy"))
-        .boot(Backends::new(server), |deployment| {
+        .boot(Backends::defaults().await.websocket(server), |deployment| {
             deployment.registry_source(registry);
             deployment.host::<WasiWebSocket>()?;
             deployment.host::<WasiOtel>()?;
@@ -573,9 +502,7 @@ async fn cancelled_handle() {
         })
         .await
         .expect("runtime boots");
-    let handler = WebSocketHandler::new(&runtime)
-        .expect("websocket routes consistent")
-        .expect("a guest takes the websocket route");
+    let handler = handler(&runtime);
 
     let mut peer = connect(addr, "/busy").await;
     peer.send(Message::text("first")).await.expect("the peer sends");
@@ -594,18 +521,18 @@ async fn cancelled_handle() {
 // answer, so a deadline counted from the slot lies at least `LOAD` past the
 // event's arrival.
 #[tokio::test]
-async fn websocket_deadline_echo() {
+async fn slow_load() {
     const LOAD: Duration = Duration::from_millis(300);
     const GUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
     let (server, addr, mut events) = serve(ConnectOptions::default()).await;
-    let bytes = std::fs::read(test_programs::WEBSOCKET_DEADLINE_ECHO).expect("guest bytes");
+    let bytes = std::fs::read(test_programs::WEBSOCKET_ROUTE_ECHO).expect("guest bytes");
     let runtime = Deployment::new()
-        .entry(GuestEntry::package(DEADLINE_ECHO_PACKAGE).route_websocket("deadline"))
+        .entry(GuestEntry::package(ROUTE_ECHO_PACKAGE).route_websocket("deadline"))
         .guest_timeout(GUEST_TIMEOUT)
-        .boot(Backends::new(server), |deployment| {
+        .boot(Backends::defaults().await.websocket(server), |deployment| {
             deployment.registry_source(SlowRegistry {
-                package: DEADLINE_ECHO_PACKAGE,
+                package: ROUTE_ECHO_PACKAGE,
                 bytes,
                 wait: Mutex::new(Some(async { tokio::time::sleep(LOAD).await }.boxed())),
             });
@@ -615,9 +542,7 @@ async fn websocket_deadline_echo() {
         })
         .await
         .expect("runtime boots");
-    let handler = WebSocketHandler::new(&runtime)
-        .expect("websocket routes consistent")
-        .expect("a guest takes the websocket route");
+    let handler = handler(&runtime);
 
     let mut peer = connect(addr, "/deadline").await;
     peer.send(Message::text("deadline")).await.expect("the peer sends");
@@ -627,10 +552,8 @@ async fn websocket_deadline_echo() {
     handler.handle(event).await.expect("handled");
     let latest = epoch_millis(SystemTime::now() + GUEST_TIMEOUT);
 
-    let Message::Text(deadline) = receive(&mut peer).await else {
-        panic!("the deadline reaches the peer as text");
-    };
-    let deadline: u64 = deadline.as_str().parse().expect("milliseconds since the epoch");
+    let (route, deadline) = route_echoed(&mut peer).await;
+    assert_eq!(route, "deadline");
     assert!((earliest..=latest).contains(&deadline), "{deadline}");
 
     quiet(&mut peer).await;
@@ -680,47 +603,52 @@ impl<S: Subscriber> Layer<S> for Warnings {
     }
 }
 
+// the route and deadline a `route_echo` reply carries
+async fn route_echoed(peer: &mut Peer) -> (String, u64) {
+    let Message::Text(reply) = receive(peer).await else {
+        panic!("the reply reaches the peer as text");
+    };
+    let (route, deadline) = reply.as_str().rsplit_once(' ').expect("a route, then a deadline");
+    (route.to_owned(), deadline.parse().expect("milliseconds since the epoch"))
+}
+
+// Two guests, one on a wildcard route and one on an exact route, each take
+// their own events, and a miss runs neither.
 #[tokio::test]
 async fn websocket_route_echo() {
-    let rooms = std::fs::read(test_programs::WEBSOCKET_ROUTE_ECHO).expect("route echo bytes");
-    let clock = std::fs::read(test_programs::WEBSOCKET_DEADLINE_ECHO).expect("deadline echo bytes");
+    let guest = test_programs::WEBSOCKET_ROUTE_ECHO;
     let (server, addr, mut events) = serve(ConnectOptions::default()).await;
-    let runtime = Deployment::new()
-        .entry(GuestEntry::new("rooms", rooms).route_websocket("rooms.*"))
-        .entry(GuestEntry::new("clock", clock).route_websocket("clock"))
-        .boot(Backends::new(server), |deployment| {
-            deployment.host::<WasiWebSocket>()?;
-            deployment.host::<WasiOtel>()?;
-            Ok(())
-        })
-        .await
-        .expect("runtime boots");
-    let handler = WebSocketHandler::new(&runtime)
-        .expect("websocket routes consistent")
-        .expect("a guest takes a websocket route");
+    let deployment = Deployment::new()
+        .entry(
+            GuestEntry::new("rooms", std::fs::read(guest).expect("guest bytes"))
+                .route_websocket("rooms.*"),
+        )
+        .entry(GuestEntry::new("clock", guest).route_websocket("clock"));
+    let runtime = boot(&deployment, Backends::defaults().await.websocket(server)).await;
+    let handler = handler(&runtime);
 
     let mut general = connect(addr, "/rooms/general").await;
     general.send(Message::text("ping")).await.expect("the peer sends");
     let general_event = next(&mut events).await;
     assert_eq!(general_event.route.as_deref(), Some("rooms.general"));
     handler.handle(general_event).await.expect("handled");
-    assert_eq!(receive(&mut general).await, Message::text("rooms.general"));
+    assert_eq!(route_echoed(&mut general).await.0, "rooms.general");
 
     let mut lobby = connect(addr, "/rooms/lobby/?since=1").await;
     lobby.send(Message::text("ping")).await.expect("the peer sends");
     let lobby_event = next(&mut events).await;
     assert_eq!(lobby_event.route.as_deref(), Some("rooms.lobby"));
     handler.handle(lobby_event).await.expect("handled");
-    assert_eq!(receive(&mut lobby).await, Message::text("rooms.lobby"));
+    assert_eq!(route_echoed(&mut lobby).await.0, "rooms.lobby");
 
+    // both guests echo the event's route; only an event routed to clock loads it
+    let clock_id = GuestId::from("clock");
+    assert!(runtime.registry().get(&clock_id).is_none(), "neither room selected clock");
     let mut clock = connect(addr, "/clock").await;
     clock.send(Message::text("ping")).await.expect("the peer sends");
     handler.handle(next(&mut events).await).await.expect("handled");
-    let Message::Text(deadline) = receive(&mut clock).await else {
-        panic!("the deadline reaches the peer as text");
-    };
-    let deadline: u64 = deadline.parse().expect("milliseconds since the epoch");
-    assert!(deadline > 1_000_000_000_000, "{deadline}");
+    assert_eq!(route_echoed(&mut clock).await.0, "clock");
+    assert!(runtime.registry().get(&clock_id).is_some(), "the exact route selected clock");
 
     let mut elsewhere = connect(addr, "/elsewhere").await;
     elsewhere.send(Message::text("ping")).await.expect("the peer sends");
@@ -799,9 +727,9 @@ async fn websocket_close() {
     let two = event.socket_addr.expect("the event names its connection");
 
     let status = Deployment::new()
-        .guest("guest", test_programs::WEBSOCKET_CLOSE)
+        .guest("guest", close())
         .args([one, two])
-        .run_host::<WasiWebSocket, _>(Backends::new(server))
+        .run_host::<WasiWebSocket, _>(Backends::defaults().await.websocket(server))
         .await
         .expect("guest runs");
     assert_eq!(status, ExitStatus::SUCCESS, "guest failed");
@@ -816,28 +744,23 @@ async fn websocket_close() {
     quiet(&mut second).await;
 }
 
-// A connection that never handshakes holds the only place until its timeout,
-// so a client meanwhile is refused, and one after is served.
+// The default backend under all three of its limits. A connection that never
+// handshakes holds the only place until its timeout, so a client meanwhile is
+// refused, and one after is served. That client's message over the size
+// limit closes its connection and reaches no guest. Neither limit logs a
+// warning, since each is the client's doing.
 #[tokio::test]
 async fn silent_peer() {
     let options = ConnectOptions {
         max_connections: NonZeroUsize::MIN,
+        max_message_bytes: NonZeroUsize::new(1024).expect("non-zero"),
         handshake_timeout: Duration::from_millis(200),
         ..ConnectOptions::default()
     };
     let (server, addr, mut events) = serve(options).await;
-    let runtime = Deployment::new()
-        .guest("guest", test_programs::WEBSOCKET_HANDLER_ECHO)
-        .boot(Backends::new(server), |deployment| {
-            deployment.host::<WasiWebSocket>()?;
-            deployment.host::<WasiOtel>()?;
-            Ok(())
-        })
-        .await
-        .expect("runtime boots");
-    let handler = WebSocketHandler::new(&runtime)
-        .expect("websocket routes consistent")
-        .expect("the guest exports the websocket handler");
+    let deployment = Deployment::new().guest("guest", handler_echo());
+    let runtime = boot(&deployment, Backends::defaults().await.websocket(server)).await;
+    let handler = handler(&runtime);
     let (warnings, _guard) = Warnings::install();
 
     // the kernel queues both, and the server accepts the silent one first
@@ -853,37 +776,6 @@ async fn silent_peer() {
         .await
         .expect("the server closes the silent connection");
     assert!(matches!(closed, Ok(0) | Err(_)), "the silent peer read {closed:?}");
-
-    let mut peer = connect(addr, "/").await;
-    peer.send(Message::text("ping")).await.expect("the peer sends");
-    handler.handle(next(&mut events).await).await.expect("handled");
-    assert_eq!(receive(&mut peer).await, Message::text("ping"));
-    quiet(&mut peer).await;
-    assert_eq!(warnings.routes(), []);
-
-    runtime.shutdown();
-}
-
-#[tokio::test]
-async fn oversized_message() {
-    let options = ConnectOptions {
-        max_message_bytes: NonZeroUsize::new(1024).expect("non-zero"),
-        ..ConnectOptions::default()
-    };
-    let (server, addr, mut events) = serve(options).await;
-    let runtime = Deployment::new()
-        .guest("guest", test_programs::WEBSOCKET_HANDLER_ECHO)
-        .boot(Backends::new(server), |deployment| {
-            deployment.host::<WasiWebSocket>()?;
-            deployment.host::<WasiOtel>()?;
-            Ok(())
-        })
-        .await
-        .expect("runtime boots");
-    let handler = WebSocketHandler::new(&runtime)
-        .expect("websocket routes consistent")
-        .expect("the guest exports the websocket handler");
-    let (warnings, _guard) = Warnings::install();
 
     let mut peer = connect(addr, "/").await;
     let fits = "a".repeat(1024);
@@ -961,7 +853,7 @@ impl Endpoint for Faulting {
 
 #[tokio::test]
 async fn websocket_error_codes() {
-    let backends = Backends::new(Faulting::default());
+    let backends = Backends::defaults().await.websocket(Faulting::default());
 
     let status = Deployment::new()
         .guest("guest", test_programs::WEBSOCKET_ERROR_CODES)

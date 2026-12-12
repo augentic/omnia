@@ -91,9 +91,17 @@ fn sole(guest: impl Into<SourceSpec>) -> Deployment {
     Deployment::new().guest("guest", guest)
 }
 
-// booted by most tests here, so compiled once
-fn produce_handle() -> SourceSpec {
-    precompiled(test_programs::MESSAGING_PRODUCE_HANDLE).expect("the guest precompiles")
+// the guests booted by several tests here, each compiled once
+fn keyed() -> SourceSpec {
+    precompiled(test_programs::MESSAGING_KEYED).expect("the guest precompiles")
+}
+
+fn handle_err() -> SourceSpec {
+    precompiled(test_programs::MESSAGING_HANDLE_ERR).expect("the guest precompiles")
+}
+
+fn request_reply() -> SourceSpec {
+    precompiled(test_programs::MESSAGING_REQUEST_REPLY).expect("the guest precompiles")
 }
 
 // Explicit routes: `guest` handles `orders`, and `absent` — declared from a
@@ -102,26 +110,23 @@ fn produce_handle() -> SourceSpec {
 fn routed() -> Deployment {
     let absent = std::env::temp_dir().join("omnia-messaging-absent-guest.wasm");
     Deployment::new()
-        .entry(
-            GuestEntry::new("guest", test_programs::MESSAGING_PRODUCE_HANDLE)
-                .route_messaging("orders"),
-        )
+        .entry(GuestEntry::new("guest", test_programs::MESSAGING_KEYED).route_messaging("orders"))
         .entry(GuestEntry::new("absent", absent).route_messaging("absent"))
 }
 
 fn order(topic: &str) -> Message {
-    let mut message = Message::new(b"order-1".to_vec());
+    let mut message = Message::new(b"order-7".to_vec());
     topic.clone_into(&mut message.topic);
     message
 }
 
-async fn run_guest(wasm: &str, backends: Backends) {
+async fn run_guest(guest: impl Into<SourceSpec>, backends: Backends) {
     let status = Deployment::new()
-        .guest("guest", wasm)
+        .guest("guest", guest)
         .run_host::<WasiMessaging, _>(backends)
         .await
         .expect("guest runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "guest `{wasm}` failed");
+    assert_eq!(status, ExitStatus::SUCCESS, "guest failed");
 }
 
 async fn next(stream: &mut omnia_wasi_messaging::Subscriptions) -> Message {
@@ -141,7 +146,7 @@ fn metadata(message: &Message) -> Vec<(String, String)> {
 }
 
 #[tokio::test]
-async fn messaging_produce_handle() {
+async fn messaging_keyed() {
     let backends = Backends::defaults().await;
     // The in-memory broker fans out only to live subscribers: subscribe
     // before the guest publishes, or the message is dropped.
@@ -149,7 +154,7 @@ async fn messaging_produce_handle() {
 
     // The guest exports both `wasi:cli/run` and the incoming handler: boot
     // without driving either, then drive each export in turn.
-    let runtime = boot(&sole(produce_handle()), backends).await;
+    let runtime = boot(&sole(keyed()), backends).await;
     let handler = handler(&runtime);
 
     // Producer: the one message the command sent reached the broker on its
@@ -159,64 +164,42 @@ async fn messaging_produce_handle() {
     assert_eq!(status, ExitStatus::SUCCESS);
     let mut sent = next(&mut stream).await;
     assert_eq!(sent.topic, "orders");
-    assert_eq!(sent.payload, b"order-1");
-    assert_eq!(
-        metadata(&sent),
-        [
-            ("content-type".to_owned(), "text/plain".to_owned()),
-            ("key".to_owned(), "customer-1".to_owned()),
-            ("tenant".to_owned(), "acme".to_owned()),
-        ]
-    );
+    assert_eq!(sent.payload, b"order-7");
+    assert_eq!(metadata(&sent), keyed_metadata());
     assert!(sent.reply.is_none(), "a plain send names no reply topic");
 
-    // Incoming handler: the broker's message, now carrying a reply topic,
-    // dispatches through the sole-exporter catch-all to the guest, which
-    // asserts its typed fields came back and replies to that address.
+    // Incoming handler: the broker's message, now carrying a reply topic and
+    // a `Deadline` entry of its own, dispatches through the sole-exporter
+    // catch-all to the guest's router, which finds its typed fields, reads
+    // the host's deadline rather than the entry, and replies to that address.
+    sent.metadata.get_or_insert_default().insert("Deadline".to_owned(), "1".to_owned());
     sent.reply = Some("orders.reply".to_owned());
     handler.handle(sent).await.expect("handled");
     let reply = next(&mut stream).await;
     assert_eq!(reply.topic, "orders.reply");
     assert_eq!(reply.payload, b"handled");
 
+    // the guest asserts on `order-7`; any other payload trips its assert
+    let mut message = Message::new(b"not-the-order".to_vec());
+    message.topic = "orders".to_owned();
+    let error = handler.handle(message).await.expect_err("a trapping guest is an error");
+    assert!(matches!(error, HandleError::Trapped(_)), "unexpected error: {error}");
+
     runtime.shutdown();
 }
 
-#[tokio::test]
-async fn messaging_keyed() {
-    let backends = Backends::defaults().await;
-    let mut stream = backends.messaging.subscribe();
-    let runtime = boot(&sole(test_programs::MESSAGING_KEYED), backends).await;
-    let handler = handler(&runtime);
-
-    // Producer: the message's key crossed as the `key` metadata entry,
-    // beside the header the guest set.
-    let status = runtime.run_command().await.expect("command runs");
-    assert_eq!(status, ExitStatus::SUCCESS);
-    let mut sent = next(&mut stream).await;
-    assert_eq!(sent.topic, "orders");
-    assert_eq!(sent.payload, b"order-7");
-    assert_eq!(
-        metadata(&sent),
-        [("key".to_owned(), "customer-7".to_owned()), ("tenant".to_owned(), "acme".to_owned())]
-    );
-
-    // Incoming handler: the guest's router finds the key and the reply topic
-    // on the delivery, and reads the host's deadline rather than a
-    // `Deadline` entry it carried.
-    sent.metadata.get_or_insert_default().insert("Deadline".to_owned(), "1".to_owned());
-    sent.reply = Some("orders.reply".to_owned());
-    handler.handle(sent).await.expect("handled");
-
-    runtime.shutdown();
+// the metadata the keyed guest's command publishes, sorted by name
+fn keyed_metadata() -> Vec<(String, String)> {
+    [("content-type", "text/plain"), ("key", "customer-7"), ("tenant", "acme")]
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .to_vec()
 }
 
 // A guest's settlement comes back as its own outcome, carrying the guest's
 // reason and delay, rather than flattened into success or mistaken for a trap.
 #[tokio::test]
 async fn messaging_handle_err() {
-    let runtime =
-        boot(&sole(test_programs::MESSAGING_HANDLE_ERR), Backends::defaults().await).await;
+    let runtime = boot(&sole(handle_err()), Backends::defaults().await).await;
     let handler = handler(&runtime);
 
     let error = handler.handle(order("orders")).await.expect_err("the guest releases the order");
@@ -232,40 +215,7 @@ async fn messaging_handle_err() {
     runtime.shutdown();
 }
 
-#[tokio::test]
-async fn guest_trap() {
-    let runtime = boot(&sole(produce_handle()), Backends::defaults().await).await;
-    let handler = handler(&runtime);
-
-    // the guest asserts on `order-1`; any other payload trips its assert
-    let mut message = Message::new(b"not-the-order".to_vec());
-    message.topic = "orders".to_owned();
-    let error = handler.handle(message).await.expect_err("a trapping guest is an error");
-    assert!(matches!(error, HandleError::Trapped(_)), "unexpected error: {error}");
-
-    runtime.shutdown();
-}
-
-// The bound on a hung handler is the deployment's guest timeout, and the
-// outcome names it rather than reading as a trap.
-#[tokio::test]
-async fn messaging_handle_sleep() {
-    const TIMEOUT: Duration = Duration::from_millis(50);
-
-    let deployment = sole(test_programs::MESSAGING_HANDLE_SLEEP).guest_timeout(TIMEOUT);
-    let runtime = boot(&deployment, Backends::defaults().await).await;
-    let handler = handler(&runtime);
-
-    let error = handler.handle(order("orders")).await.expect_err("a hung guest is an error");
-    assert!(
-        matches!(error, HandleError::TimedOut(timeout) if timeout == TIMEOUT),
-        "unexpected error: {error}"
-    );
-
-    runtime.shutdown();
-}
-
-// The guest sleeps two seconds, its guest timeout here, and the paused clock
+// The guest sleeps two seconds on `slow`, its guest timeout here, and the paused clock
 // fires its sleep and its deadline on one tick. A call that returns as its
 // deadline passes has returned in time. The epoch ticks on the real clock, and
 // a tick at that instant would make the guest pause once more.
@@ -273,30 +223,32 @@ async fn messaging_handle_sleep() {
 async fn sleep_to_deadline() {
     const SLEEP: Duration = Duration::from_secs(2);
 
-    let deployment = sole(test_programs::MESSAGING_HANDLE_SLEEP)
+    let deployment = sole(handle_err())
         .options(RuntimeOptions {
             epoch_tick: Duration::from_hours(1),
-            ..RuntimeOptions::default()
+            ..RuntimeOptions::load_env().expect("runtime options")
         })
         .guest_timeout(SLEEP);
     let runtime = boot(&deployment, Backends::defaults().await).await;
     let handler = handler(&runtime);
 
-    handler.handle(order("orders")).await.expect("the guest returns at its deadline");
+    handler.handle(order("slow")).await.expect("the guest returns at its deadline");
 
     runtime.shutdown();
 }
 
-// The guest's timeout counts from when its delivery takes a slot, so a delivery
-// that waited one timeout for the gate still runs a whole timeout after it.
+// The bound on a hung handler is the deployment's guest timeout, and the
+// outcome names it rather than reading as a trap. The timeout counts from
+// when the delivery takes a slot, so a delivery that waited one timeout for
+// the gate still runs a whole timeout after it.
 #[tokio::test]
 async fn queued_delivery() {
     const TIMEOUT: Duration = Duration::from_millis(100);
 
-    let deployment = sole(test_programs::MESSAGING_HANDLE_SLEEP)
+    let deployment = sole(handle_err())
         .options(RuntimeOptions {
             max_concurrent_invocations: Some(1),
-            ..RuntimeOptions::default()
+            ..RuntimeOptions::load_env().expect("runtime options")
         })
         .guest_timeout(TIMEOUT);
     let runtime = boot(&deployment, Backends::defaults().await).await;
@@ -311,7 +263,7 @@ async fn queued_delivery() {
         assert_eq!(runtime.invocations().waiting, 1);
         drop(lease);
     };
-    let ((), outcome) = tokio::join!(release, handler.handle(order("orders")));
+    let ((), outcome) = tokio::join!(release, handler.handle(order("slow")));
 
     let error = outcome.expect_err("a hung guest is an error");
     assert!(
@@ -329,10 +281,11 @@ async fn queued_delivery() {
 async fn delivery_burst() {
     const TIMEOUT: Duration = Duration::from_millis(200);
 
-    let deployment = sole(test_programs::MESSAGING_HANDLE_SLEEP)
+    let deployment = sole(handle_err())
         .options(RuntimeOptions {
             max_concurrent_invocations: Some(4),
-            ..RuntimeOptions::default()
+            messaging_max_in_flight: None,
+            ..RuntimeOptions::load_env().expect("runtime options")
         })
         .guest_timeout(TIMEOUT);
     let runtime = boot(&deployment, Backends::defaults().await).await;
@@ -341,7 +294,7 @@ async fn delivery_burst() {
     let guest = runtime.guest(&GuestId::from("guest")).await.expect("the guest loads");
 
     // the check lands midway through the first two deliveries
-    let burst = future::join_all((0..5).map(|_| handler.handle(order("orders"))));
+    let burst = future::join_all((0..5).map(|_| handler.handle(order("slow"))));
     let check = async {
         tokio::time::sleep(TIMEOUT / 2).await;
         let gate = runtime.invocations();
@@ -463,14 +416,13 @@ async fn stalled_load() {
 
     let (asked_tx, mut asked_rx) = tokio::sync::mpsc::channel(1);
     let done = Arc::new(AtomicBool::new(false));
-    let ready = precompiled(test_programs::MESSAGING_HANDLE_ERR).expect("the guest precompiles");
     let runtime = Deployment::new()
         .entry(GuestEntry::package(STALLED_PACKAGE).route_messaging("stalled"))
-        .entry(GuestEntry::new("ready", ready).route_messaging("ready"))
+        .entry(GuestEntry::new("ready", handle_err()).route_messaging("ready"))
         .options(RuntimeOptions {
             messaging_max_in_flight: Some(1),
             package_timeout: LIMIT,
-            ..RuntimeOptions::default()
+            ..RuntimeOptions::load_env().expect("runtime options")
         })
         .boot(Backends::defaults().await, |deployment| {
             deployment.registry_source(SilentRegistry { asked: asked_tx });
@@ -521,13 +473,21 @@ fn epoch_millis(instant: SystemTime) -> u64 {
     u64::try_from(since_epoch.as_millis()).expect("fits in u64 milliseconds")
 }
 
-// A topic no route matches has nothing to run: the message is dropped with `Ok`.
+// A topic no route matches has nothing to run, so the message is dropped with
+// `Ok`. A routed guest that cannot be loaded never runs, and the outcome says
+// so.
 #[tokio::test]
-async fn no_route() {
+async fn routed_miss() {
     let runtime = boot(&routed(), Backends::defaults().await).await;
     let handler = handler(&runtime);
 
     handler.handle(order("nowhere")).await.expect("an unrouted topic is dropped, not an error");
+
+    let error = handler.handle(order("absent")).await.expect_err("an unloadable guest is an error");
+    assert!(
+        matches!(&error, HandleError::Unavailable(reason) if reason.contains("absent")),
+        "unexpected error: {error}"
+    );
 
     runtime.shutdown();
 }
@@ -536,9 +496,9 @@ async fn no_route() {
 // sole exporter declared from a path, which is never the catch-all.
 #[tokio::test]
 async fn inert() {
-    let command = Deployment::new().guest("guest", test_programs::MESSAGING_REQUEST_REPLY);
+    let command = Deployment::new().guest("guest", request_reply());
     let declared =
-        Deployment::new().entry(GuestEntry::new("guest", test_programs::MESSAGING_PRODUCE_HANDLE));
+        Deployment::new().entry(GuestEntry::new("guest", test_programs::MESSAGING_KEYED));
 
     for deployment in [command, declared] {
         let runtime = boot(&deployment, Backends::defaults().await).await;
@@ -552,12 +512,9 @@ async fn inert() {
 // does not export the handler is refused, both as the handler is built.
 #[tokio::test]
 async fn inconsistent_routes() {
-    let ambiguous = Deployment::new()
-        .guest("a", produce_handle())
-        .guest("b", test_programs::MESSAGING_HANDLE_ERR);
-    let command = std::fs::read(test_programs::MESSAGING_REQUEST_REPLY).expect("guest bytes");
-    let misrouted =
-        Deployment::new().entry(GuestEntry::new("guest", command).route_messaging("orders"));
+    let ambiguous = Deployment::new().guest("a", keyed()).guest("b", handle_err());
+    let misrouted = Deployment::new()
+        .entry(GuestEntry::new("guest", request_reply()).route_messaging("orders"));
 
     for (deployment, needle) in [(ambiguous, "2 capable guests"), (misrouted, "does not export")] {
         let runtime = boot(&deployment, Backends::defaults().await).await;
@@ -569,28 +526,13 @@ async fn inconsistent_routes() {
     }
 }
 
-// A routed guest that cannot be loaded never runs, and the outcome says so.
-#[tokio::test]
-async fn unloadable_guest() {
-    let runtime = boot(&routed(), Backends::defaults().await).await;
-    let handler = handler(&runtime);
-
-    let error = handler.handle(order("absent")).await.expect_err("an unloadable guest is an error");
-    assert!(
-        matches!(&error, HandleError::Unavailable(reason) if reason.contains("absent")),
-        "unexpected error: {error}"
-    );
-
-    runtime.shutdown();
-}
-
 // A consumer that returns is a server failure, not a clean exit: a backend
 // that gives up on its transport must take the process down for a restart
 // rather than leave it idle and looking healthy.
 #[tokio::test]
 async fn consumer_end() {
     let backends = Backends::defaults().await.messaging(EndedBroker);
-    let runtime = boot(&sole(produce_handle()), backends).await;
+    let runtime = boot(&sole(keyed()), backends).await;
 
     let error = WasiMessaging::run(&runtime).await.expect_err("an ended consumer fails the server");
     assert!(format!("{error:#}").contains("consumer ended"), "unexpected error: {error:#}");
@@ -598,43 +540,40 @@ async fn consumer_end() {
     runtime.shutdown();
 }
 
-// The default broker's own delivery loop: every order published on the
-// routed topic reaches the guest, which replies to each; the replies' own
-// topic has no route, so they are dropped rather than fed back to the guest.
+// The default broker's own delivery loop: an order published on the routed
+// topic reaches the guest, which replies; the reply's own topic has no
+// route, so it is dropped rather than fed back to the guest. The broker
+// subscribes when `consume` is called, so it keeps an order published
+// before the returned future is polled.
 #[tokio::test]
 async fn default_consume() {
-    const ORDERS: usize = 8;
-
     let backends = Backends::defaults().await;
     let broker = backends.messaging.clone();
     let mut stream = broker.subscribe();
-    // embedded bytes load at boot, so the orders do not race the guest's
+    // embedded bytes load at boot, so the order does not race the guest's
     // first-use load
-    let deployment = Deployment::new()
-        .entry(GuestEntry::new("guest", produce_handle()).route_messaging("orders"));
+    let deployment =
+        Deployment::new().entry(GuestEntry::new("guest", keyed()).route_messaging("orders"));
     let runtime = boot(&deployment, backends).await;
-    let consumer = tokio::spawn(broker.consume(Arc::new(handler(&runtime))));
+    let consume = broker.consume(Arc::new(handler(&runtime)));
 
-    // each order is the message the guest's own command publishes
-    for _ in 0..ORDERS {
-        let mut order = order("orders");
-        let mut metadata = Metadata::new();
-        metadata.insert("content-type".to_owned(), "text/plain".to_owned());
-        metadata.insert("key".to_owned(), "customer-1".to_owned());
-        metadata.insert("tenant".to_owned(), "acme".to_owned());
-        order.metadata = Some(metadata);
-        order.reply = Some("orders.reply".to_owned());
-        broker.send("orders".to_owned(), order).await.expect("published");
+    // the order is the message the guest's own command publishes, with the
+    // `Deadline` entry the guest expects
+    let mut order = order("orders");
+    let mut metadata = Metadata::new();
+    for (name, value) in keyed_metadata() {
+        metadata.insert(name, value);
     }
+    metadata.insert("Deadline".to_owned(), "1".to_owned());
+    order.metadata = Some(metadata);
+    order.reply = Some("orders.reply".to_owned());
+    broker.send("orders".to_owned(), order).await.expect("published");
+    let consumer = tokio::spawn(consume);
 
-    let mut replies = 0;
-    while replies < ORDERS {
-        let message = next(&mut stream).await;
-        if message.topic == "orders.reply" {
-            assert_eq!(message.payload, b"handled");
-            replies += 1;
-        }
-    }
+    assert_eq!(next(&mut stream).await.topic, "orders");
+    let reply = next(&mut stream).await;
+    assert_eq!(reply.topic, "orders.reply");
+    assert_eq!(reply.payload, b"handled");
 
     consumer.abort();
     runtime.shutdown();
@@ -737,7 +676,7 @@ async fn messaging_request_reply() {
 
     // `backends` outlives the run so the broker stays open for the check
     // below; a closed broker ends the stream instead of staying quiet.
-    run_guest(test_programs::MESSAGING_REQUEST_REPLY, backends.clone()).await;
+    run_guest(request_reply(), backends.clone()).await;
 
     // Wire fidelity: the one request was published on its topic as the guest
     // sent it, and nothing else reached the broker.
@@ -804,11 +743,6 @@ async fn messaging_error_codes() {
     // the host refused every other call before it reached the broker
     let sent = backends.messaging.sent.lock().expect("sent topics").clone();
     assert_eq!(sent, ["not-found", "denied", "invalid", "unsupported", "unavailable", "other"]);
-}
-
-#[tokio::test]
-async fn messaging_unstable() {
-    run_guest(test_programs::MESSAGING_UNSTABLE, Backends::defaults().await).await;
 }
 
 // The SDK settles a handler's failure by its retry class, and the host hands

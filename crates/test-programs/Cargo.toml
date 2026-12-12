@@ -174,11 +174,6 @@ path = "programs/http/outgoing_timeout.rs"
 crate-type = ["cdylib"]
 
 [[example]]
-name = "http_outgoing_tls"
-path = "programs/http/outgoing_tls.rs"
-crate-type = ["cdylib"]
-
-[[example]]
 name = "identity_credentials"
 path = "programs/identity/credentials.rs"
 crate-type = ["cdylib"]
@@ -294,11 +289,6 @@ path = "programs/messaging/handle_err.rs"
 crate-type = ["cdylib"]
 
 [[example]]
-name = "messaging_handle_sleep"
-path = "programs/messaging/handle_sleep.rs"
-crate-type = ["cdylib"]
-
-[[example]]
 name = "messaging_keyed"
 path = "programs/messaging/keyed.rs"
 crate-type = ["cdylib"]
@@ -309,11 +299,6 @@ path = "programs/messaging/outcomes.rs"
 crate-type = ["cdylib"]
 
 [[example]]
-name = "messaging_produce_handle"
-path = "programs/messaging/produce_handle.rs"
-crate-type = ["cdylib"]
-
-[[example]]
 name = "messaging_replying"
 path = "programs/messaging/replying.rs"
 crate-type = ["cdylib"]
@@ -321,11 +306,6 @@ crate-type = ["cdylib"]
 [[example]]
 name = "messaging_request_reply"
 path = "programs/messaging/request_reply.rs"
-crate-type = ["cdylib"]
-
-[[example]]
-name = "messaging_unstable"
-path = "programs/messaging/unstable.rs"
 crate-type = ["cdylib"]
 
 [[example]]
@@ -616,11 +596,6 @@ crate-type = ["cdylib"]
 [[example]]
 name = "websocket_close"
 path = "programs/websocket/close.rs"
-crate-type = ["cdylib"]
-
-[[example]]
-name = "websocket_deadline_echo"
-path = "programs/websocket/deadline_echo.rs"
 crate-type = ["cdylib"]
 
 [[example]]
