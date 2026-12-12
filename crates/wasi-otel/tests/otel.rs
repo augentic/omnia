@@ -945,6 +945,25 @@ async fn otel_concurrent_counts() {
         };
         assert!(!id.is_empty() && id != "unknown", "instance id `{id}`");
     }
+
+    // each send carries both totals, each metric under a resource entry of its own
+    let sends = collector.metrics_with("deliveries");
+    assert_eq!(sends.len(), 2);
+    for (_, send) in &sends {
+        let entries: Vec<Vec<&str>> = send
+            .resource_metrics
+            .iter()
+            .map(|resource| {
+                resource
+                    .scope_metrics
+                    .iter()
+                    .flat_map(|scope| &scope.metrics)
+                    .map(|metric| metric.name.as_str())
+                    .collect()
+            })
+            .collect();
+        assert_eq!(entries, [["deliveries"], ["delivery_seconds"]]);
+    }
 }
 
 #[tokio::test]

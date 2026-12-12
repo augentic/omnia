@@ -22,6 +22,7 @@ Unreleased
 - Removed: the contract checks `omnia_test::contract::state::conflict`, `omnia_test::contract::state::json_revision` and `omnia_test::contract::document::filter_limits`, which only repeated other checks. `state::revision` and `state::json` now cover what they checked, and `document::all` no longer opens a `filterlimits` collection ([#572](https://github.com/augentic/omnia/issues/572)).
 - **An outbound HTTP request with no timeout of its own no longer waits for ever.** A stalled reply head or body fails with `connection-read-timeout`. The SDK's `fetch` reports either as `unavailable` instead of returning a partial body as a success. Long polls, slow uploads and streams with long gaps can set their own timeouts, or an operator can raise the defaults ([#556](https://github.com/augentic/omnia/issues/556)).
 - `omnia_wasi_http::ConnectOptions` has the fields `first_byte_timeout` and `between_bytes_timeout`. A struct literal naming every field adds them or ends with `..ConnectOptions::default()`. `HttpDefault` refuses options with either set to zero when it connects ([#556](https://github.com/augentic/omnia/issues/556)).
+- Each send of the guest metric totals carries every metric under a resource entry of its own, rather than grouping metrics that share a resource and scope. The points and their order are unchanged ([#576](https://github.com/augentic/omnia/issues/576)).
 
 ### Fixed
 

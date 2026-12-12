@@ -13,6 +13,7 @@ use opentelemetry_proto::tonic::metrics::v1::{
     AggregationTemporality, Histogram, HistogramDataPoint, Metric, NumberDataPoint,
     ResourceMetrics, ScopeMetrics, Sum,
 };
+use opentelemetry_sdk::metrics::Temporality;
 use prost::Message;
 
 // The attribute sets one metric holds before the rest fold into its overflow
@@ -31,55 +32,38 @@ const METRIC_BYTES: usize = 256;
 // the encoding a nested message adds to its content: a tag and a length
 const NESTING_BYTES: usize = 16;
 
-// the temporality the totals are sent in, as the host's own metrics are
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Temporality {
-    Cumulative,
-    Delta,
-}
-
-impl From<opentelemetry_sdk::metrics::Temporality> for Temporality {
-    fn from(temporality: opentelemetry_sdk::metrics::Temporality) -> Self {
-        use opentelemetry_sdk::metrics::Temporality as Sdk;
-        match temporality {
-            Sdk::Delta | Sdk::LowMemory => Self::Delta,
-            _ => Self::Cumulative,
-        }
-    }
-}
-
 // Every series of guest counters and histograms, by the metric it belongs to.
 pub(super) struct Totals {
-    temporality: Temporality,
+    delta: bool,
     metrics: BTreeMap<MetricKey, Instrument>,
     held: usize,
     overflow: Vec<u8>,
 }
 
-// an export refused, since it would start a series past the budget
-#[derive(Debug)]
-pub(super) struct Full;
-
 impl Totals {
+    // sent in `temporality`, as the host's own metrics are; a variant the SDK
+    // adds later is sent cumulative
     pub(super) fn new(temporality: Temporality) -> Self {
         Self {
-            temporality,
+            delta: matches!(temporality, Temporality::Delta | Temporality::LowMemory),
             metrics: BTreeMap::new(),
             held: 0,
             overflow: attributes_key(&mut overflow_attributes()),
         }
     }
 
-    // All of `folds` or, when they would start a series past the budget, none.
-    pub(super) fn add(&mut self, folds: Folds) -> Result<(), Full> {
+    // Adds all of `folds`, or none and false when they would start a series
+    // past the budget.
+    #[must_use]
+    pub(super) fn add(&mut self, folds: Folds) -> bool {
         let cost = self.cost(&folds);
         if cost > 0 && self.held.saturating_add(cost) > TOTALS_BYTES {
-            return Err(Full);
+            return false;
         }
         for fold in folds.0 {
             self.fold(fold);
         }
-        Ok(())
+        true
     }
 
     // the bytes `folds` would add, deciding each new series as `fold` does
@@ -151,23 +135,45 @@ impl Totals {
     }
 
     // The totals as exports of at most `export_bytes` each, stamped `now`.
+    // Each run of one metric's points that fits an export goes under a
+    // resource entry of its own.
     //
     // A cumulative send carries every series. A delta send carries the series
     // that changed, and each starts again from zero at `now`.
     pub(super) fn snapshot(
         &mut self, now: u64, export_bytes: usize,
     ) -> Vec<ExportMetricsServiceRequest> {
-        let mut packer = Packer::new(export_bytes);
+        let mut exports = Vec::new();
+        let mut export = ExportMetricsServiceRequest::default();
+        let mut bytes = 0;
         for (key, metric) in &mut self.metrics {
-            let cumulative = self.temporality == Temporality::Cumulative
-                || key.kind == (Kind::Sum { monotonic: false });
-            for series in metric.series.values_mut() {
-                if let Some(point) = series.collect(now, cumulative) {
-                    packer.push(key, &metric.header, cumulative, point);
+            let cumulative = !self.delta || key.kind == (Kind::Sum { monotonic: false });
+            let entry_bytes = metric.header.entry_bytes(key);
+            let mut run: Option<Data> = None;
+            let points =
+                metric.series.values_mut().filter_map(|series| series.collect(now, cumulative));
+            for point in points {
+                let point_bytes = point.encoded_len() + NESTING_BYTES;
+                let opening = if run.is_some() { 0 } else { entry_bytes };
+                if bytes > 0 && bytes + opening + point_bytes > export_bytes {
+                    export
+                        .resource_metrics
+                        .extend(run.take().map(|data| metric.header.entry(key, data)));
+                    exports.push(mem::take(&mut export));
+                    bytes = 0;
                 }
+                if run.is_none() {
+                    bytes += entry_bytes;
+                }
+                bytes += point_bytes;
+                point.push_into(run.get_or_insert_with(|| key.kind.data(cumulative)));
             }
+            export.resource_metrics.extend(run.map(|data| metric.header.entry(key, data)));
         }
-        packer.exports
+        if !export.resource_metrics.is_empty() {
+            exports.push(export);
+        }
+        exports
     }
 }
 
@@ -229,6 +235,34 @@ impl Header {
         2 * (key.resource.len() + key.scope.len() + key.name.len() + key.unit.len())
             + self.description.len()
             + METRIC_BYTES
+    }
+
+    // what the metric's `entry` counts against an export's limit before its points
+    fn entry_bytes(&self, key: &MetricKey) -> usize {
+        self.resource.encoded_len()
+            + self.scope.encoded_len()
+            + key.name.len()
+            + key.unit.len()
+            + self.description.len()
+            + 4 * NESTING_BYTES
+    }
+
+    // the metric's resource and scope entries, holding `data` alone
+    fn entry(&self, key: &MetricKey, data: Data) -> ResourceMetrics {
+        let metric = Metric {
+            name: key.name.clone(),
+            description: self.description.clone(),
+            unit: key.unit.clone(),
+            data: Some(data),
+            ..Metric::default()
+        };
+        ResourceMetrics {
+            scope_metrics: vec![ScopeMetrics {
+                metrics: vec![metric],
+                ..self.scope.clone()
+            }],
+            ..self.resource.clone()
+        }
     }
 }
 
@@ -427,6 +461,16 @@ impl DataPoint {
             Self::Histogram(point) => point.encoded_len(),
         }
     }
+
+    fn push_into(self, data: &mut Data) {
+        match (data, self) {
+            (Data::Sum(sum), Self::Number(point)) => sum.data_points.push(point),
+            (Data::Histogram(histogram), Self::Histogram(point)) => {
+                histogram.data_points.push(point);
+            }
+            _ => unreachable!("a metric's kind decides its points"),
+        }
+    }
 }
 
 // The points of an export the totals add: those of its delta sums and of its
@@ -535,95 +579,6 @@ fn take_points(metric: &mut Metric) -> Option<(Kind, Points, bool)> {
     }
 }
 
-// Packs collected points into exports of at most `limit` encoded bytes,
-// opening a resource, scope, or metric only where the point before differs.
-struct Packer {
-    limit: usize,
-    exports: Vec<ExportMetricsServiceRequest>,
-    open: Option<MetricKey>,
-    bytes: usize,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Opens {
-    Nothing,
-    Metric,
-    Scope,
-    Resource,
-}
-
-impl Packer {
-    const fn new(limit: usize) -> Self {
-        Self {
-            limit,
-            exports: Vec::new(),
-            open: None,
-            bytes: 0,
-        }
-    }
-
-    fn push(&mut self, key: &MetricKey, header: &Header, cumulative: bool, point: DataPoint) {
-        let mut opens = match &self.open {
-            None => Opens::Resource,
-            Some(open) if open.resource != key.resource => Opens::Resource,
-            Some(open) if open.scope != key.scope => Opens::Scope,
-            Some(open) if open != key => Opens::Metric,
-            Some(_) => Opens::Nothing,
-        };
-        let point_bytes = point.encoded_len() + NESTING_BYTES;
-        if self.exports.is_empty()
-            || self.bytes + Self::opening(opens, key, header) + point_bytes > self.limit
-        {
-            self.exports.push(ExportMetricsServiceRequest::default());
-            self.bytes = 0;
-            opens = Opens::Resource;
-        }
-        self.bytes += Self::opening(opens, key, header) + point_bytes;
-        if opens != Opens::Nothing {
-            self.open = Some(key.clone());
-        }
-
-        let export = self.exports.last_mut().expect("an export is open");
-        if opens >= Opens::Resource {
-            export.resource_metrics.push(header.resource.clone());
-        }
-        let resource = export.resource_metrics.last_mut().expect("a resource is open");
-        if opens >= Opens::Scope {
-            resource.scope_metrics.push(header.scope.clone());
-        }
-        let scope = resource.scope_metrics.last_mut().expect("a scope is open");
-        if opens >= Opens::Metric {
-            scope.metrics.push(Metric {
-                name: key.name.clone(),
-                description: header.description.clone(),
-                unit: key.unit.clone(),
-                data: Some(key.kind.data(cumulative)),
-                ..Metric::default()
-            });
-        }
-        let metric = scope.metrics.last_mut().expect("a metric is open");
-        match (&mut metric.data, point) {
-            (Some(Data::Sum(sum)), DataPoint::Number(point)) => sum.data_points.push(point),
-            (Some(Data::Histogram(histogram)), DataPoint::Histogram(point)) => {
-                histogram.data_points.push(point);
-            }
-            _ => unreachable!("a metric's kind decides its points"),
-        }
-    }
-
-    fn opening(opens: Opens, key: &MetricKey, header: &Header) -> usize {
-        let resource = header.resource.encoded_len() + NESTING_BYTES;
-        let scope = header.scope.encoded_len() + NESTING_BYTES;
-        let metric = key.name.len() + key.unit.len() + header.description.len() + 2 * NESTING_BYTES;
-        match opens {
-            Opens::Nothing => 0,
-            Opens::Metric => metric,
-            Opens::Scope => scope + metric,
-            Opens::Resource => resource + scope + metric,
-        }
-    }
-}
-
 impl Kind {
     const fn data(self, cumulative: bool) -> Data {
         let temporality = if cumulative {
@@ -641,6 +596,106 @@ impl Kind {
                 data_points: Vec::new(),
                 aggregation_temporality: temporality,
             }),
+        }
+    }
+}
+
+// the split of the totals across exports, which no guest reaches in a test's
+// time: one export carries 4 MiB
+#[cfg(test)]
+mod tests {
+    mod snapshot {
+        use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest;
+        use opentelemetry_proto::tonic::common::v1::{AnyValue, KeyValue, any_value};
+        use opentelemetry_proto::tonic::metrics::v1::metric::Data;
+        use opentelemetry_proto::tonic::metrics::v1::number_data_point::Value as Number;
+        use opentelemetry_proto::tonic::metrics::v1::{
+            AggregationTemporality, Metric, NumberDataPoint, ResourceMetrics, ScopeMetrics, Sum,
+        };
+        use opentelemetry_sdk::metrics::Temporality;
+        use prost::Message;
+
+        use super::super::{Folds, Totals};
+
+        // `orders` outgrows one export, and `refunds` starts in the export `orders` ends in
+        #[test]
+        fn several_exports() {
+            const LIMIT: usize = 400;
+
+            let mut totals = Totals::new(Temporality::Cumulative);
+            let mut export = ExportMetricsServiceRequest {
+                resource_metrics: vec![ResourceMetrics {
+                    scope_metrics: vec![ScopeMetrics {
+                        metrics: vec![counter("orders", 42), counter("refunds", 1)],
+                        ..ScopeMetrics::default()
+                    }],
+                    ..ResourceMetrics::default()
+                }],
+            };
+            assert!(totals.add(Folds::take(&mut export)));
+
+            let exports = totals.snapshot(5, LIMIT);
+            assert!(exports.len() > 1, "one export");
+            assert!(exports.iter().all(|export| export.encoded_len() <= LIMIT));
+
+            let sent: Vec<(&str, i64)> = exports
+                .iter()
+                .flat_map(|export| &export.resource_metrics)
+                .flat_map(entry)
+                .collect();
+            let orders = (0..42).map(|series| ("orders", series));
+            assert_eq!(sent, orders.chain([("refunds", 0)]).collect::<Vec<_>>());
+
+            let last = exports.last().expect("an export");
+            let names: Vec<_> =
+                last.resource_metrics.iter().map(|resource| entry(resource)[0].0).collect();
+            assert_eq!(names, ["orders", "refunds"]);
+        }
+
+        // a delta counter of `points` series, each counting its own index
+        fn counter(name: &str, points: i64) -> Metric {
+            let point = |series: i64| NumberDataPoint {
+                attributes: vec![KeyValue {
+                    key: "series".to_owned(),
+                    value: Some(AnyValue {
+                        value: Some(any_value::Value::StringValue(format!("{series:04}"))),
+                    }),
+                    ..KeyValue::default()
+                }],
+                start_time_unix_nano: 1,
+                time_unix_nano: 2,
+                value: Some(Number::AsInt(series)),
+                ..NumberDataPoint::default()
+            };
+            Metric {
+                name: name.to_owned(),
+                data: Some(Data::Sum(Sum {
+                    data_points: (0..points).map(point).collect(),
+                    aggregation_temporality: AggregationTemporality::Delta as i32,
+                    is_monotonic: true,
+                })),
+                ..Metric::default()
+            }
+        }
+
+        // the name and value of each point of a resource entry's one metric
+        fn entry(resource: &ResourceMetrics) -> Vec<(&str, i64)> {
+            let [scope] = resource.scope_metrics.as_slice() else {
+                panic!("one scope, got {}", resource.scope_metrics.len());
+            };
+            let [metric] = scope.metrics.as_slice() else {
+                panic!("one metric, got {}", scope.metrics.len());
+            };
+            let Some(Data::Sum(sum)) = &metric.data else {
+                panic!("`{}` is a sum", metric.name);
+            };
+            sum.data_points
+                .iter()
+                .map(|point| match point.value {
+                    Some(Number::AsInt(value)) => (metric.name.as_str(), value),
+                    _ => panic!("`{}` counts in integers", metric.name),
+                })
+                .collect()
         }
     }
 }

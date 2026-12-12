@@ -1,33 +1,8 @@
 //! # Telemetry
 //!
-//! The host's observability stack: the `tracing` subscriber (`fmt` to
-//! stderr, with the OTLP span and metric exporters beside it) and the
-//! process-wide OpenTelemetry providers they publish. The run's filter is its
-//! [`directives`]. It governs the console and the span exporter, never a
-//! metric ([`filter`](Telemetry::filter)), and the console alone may refine
-//! the runtime's own targets beneath it
-//! ([`runtime_level`](Telemetry::runtime_level)). A signal exports only
-//! when an OTLP endpoint is configured for it, so a run with no collector
-//! exports nothing rather than retrying against one.
-//!
-//! Guest telemetry handed to [`forward_traces`] and [`forward_metrics`] goes
-//! to the host's collector for the signal, over the channel the host's own
-//! exporter uses, whichever subscriber the process runs. Guest counters and
-//! histograms are added into running totals first, one per series.
-//!
-//! Telemetry is process-global: the first [`Telemetry::build`] installs the
-//! subscriber and the providers, and later builds in the same process are
-//! no-ops that reuse the first initialization. Batch exporters and the guest
-//! queues hold telemetry, so call [`flush`] before a fast process exit; the
-//! runtime does this at the end of every drive.
-//!
-//! The runtime records its own metrics on OpenTelemetry instruments.
-//! [`record_pool`] samples the instance pool and [`record_invocations`] the
-//! concurrency gate. [`count_message`], [`count_event`], and [`count_error`]
-//! count what the triggers handle. They bind once, when [`Telemetry::build`]
-//! settles, to the global meter provider as it then stands. That is omnia's
-//! own when the build installs it, and the one the process published
-//! otherwise. A metric recorded before then is dropped.
+//! The host's observability stack: the `tracing` subscriber, the OTLP
+//! exporters and OpenTelemetry providers beneath it, the route guest
+//! telemetry takes to the collector, and the runtime's own metrics.
 
 mod collector;
 mod totals;
@@ -63,6 +38,10 @@ static SETTLED: Mutex<bool> = Mutex::new(false);
 static RESOURCE: OnceLock<Resource> = OnceLock::new();
 static PROVIDERS: OnceLock<Providers> = OnceLock::new();
 static METRICS: OnceLock<Metrics> = OnceLock::new();
+
+// `build` holds `SETTLED` throughout, returns early once it is true, and sets
+// each one-shot global only where nothing after can fail
+const UNSETTLED: &str = "`SETTLED` lets one `build` set each telemetry global";
 
 /// The runtime's own target prefixes, which the console may refine apart from
 /// the run — see [`Telemetry::runtime_level`].
@@ -114,11 +93,10 @@ impl Telemetry {
     /// `directives` is a `RUST_LOG` string (`info`, `omnia_core=debug`) —
     /// typically the run's [`directives`], composed from its verbosity flag
     /// and the process `RUST_LOG`. It governs every span and event on the
-    /// console and through the span exporter, and the `RUST_LOG` every guest
-    /// receives. Metrics record whatever it is, whether an instrument's or a
-    /// `tracing` event's with a `monotonic_counter.`, `counter.`,
-    /// `histogram.`, or `gauge.` field. The always-on noisy-dependency mutes
-    /// still apply.
+    /// console and through the span exporter. Metrics record whatever it is,
+    /// whether an instrument's or a `tracing` event's with a
+    /// `monotonic_counter.`, `counter.`, `histogram.`, or `gauge.` field. The
+    /// always-on noisy-dependency mutes still apply.
     #[must_use]
     pub fn filter(mut self, directives: impl Into<String>) -> Self {
         self.filter = Some(directives.into());
@@ -130,10 +108,10 @@ impl Telemetry {
     /// The console's filter is the run's with each of [`RUNTIME`] refined to
     /// `level`; a directive the run's filter already carries for one of them
     /// (`omnia_core=trace`, `omnia=debug`) stands as written. The refinement
-    /// is the console layer's: spans, exported events, and every guest follow
-    /// the run's filter, so the span a guest's root spans join stays live
-    /// whatever the console shows. `None` leaves the console at the run's
-    /// filter, as does not calling.
+    /// is the console layer's: spans and exported events follow the run's
+    /// filter, so the span a guest's root spans join stays live whatever the
+    /// console shows. `None` leaves the console at the run's filter, as does
+    /// not calling.
     #[must_use]
     pub fn runtime_level(mut self, level: impl Into<Option<LevelFilter>>) -> Self {
         self.runtime = level.into();
@@ -143,9 +121,17 @@ impl Telemetry {
     /// Installs the subscriber as the process's global `tracing` subscriber
     /// and publishes the OpenTelemetry providers process-wide.
     ///
+    /// Once a build succeeds, later builds in the process are no-ops. A
+    /// signal with no OTLP endpoint exports nothing.
+    ///
     /// The resource and the guests' route to the collector publish whether
     /// or not the subscriber installs, so [`forward_traces`] and
     /// [`forward_metrics`] export beside a subscriber of the process's own.
+    ///
+    /// The runtime's own instruments bind when the build ends, to the global
+    /// meter provider as it then stands: omnia's own when the subscriber
+    /// installs, the process's otherwise. A metric recorded before then is
+    /// dropped.
     ///
     /// # Errors
     ///
@@ -183,13 +169,13 @@ impl Telemetry {
         let subscriber = subscriber(run, console, tracer, providers.meter.clone());
 
         // guest telemetry forwards whichever subscriber the process runs
-        transport.publish()?;
-        RESOURCE.set(resource).map_err(|_resource| anyhow!("telemetry resource already set"))?;
+        transport.publish();
+        RESOURCE.set(resource).unwrap_or_else(|_| unreachable!("{UNSETTLED}"));
 
         // publish the providers only once the subscriber referencing them is installed
         match install(subscriber, level) {
             Ok(()) => {
-                providers.publish()?;
+                providers.publish();
                 if targets.traces.is_none() || targets.metrics.is_none() {
                     tracing::debug!(
                         traces = targets.traces.is_some(),
@@ -238,10 +224,10 @@ impl Providers {
         })
     }
 
-    fn publish(self) -> Result<()> {
+    fn publish(self) {
         global::set_meter_provider(self.meter.clone());
         global::set_tracer_provider(self.tracer.clone());
-        PROVIDERS.set(self).map_err(|_providers| anyhow!("telemetry providers already installed"))
+        PROVIDERS.set(self).unwrap_or_else(|_| unreachable!("{UNSETTLED}"));
     }
 }
 
@@ -479,12 +465,10 @@ pub fn bare(
     tokens(rust_log).bare(level, fallback)
 }
 
-/// Whether the host console colours its lines: stderr is a terminal and
-/// `NO_COLOR` is unset or empty.
-///
-/// Decided once, for the console layer and for every guest's environment.
-/// `with_ansi` overrides the `fmt` default that honours `NO_COLOR` on a
-/// terminal, so the console reads the variable itself.
+// Whether the host console colours its lines: stderr is a terminal and
+// `NO_COLOR` is unset or empty. Decided once, for the console layer and for
+// every guest's environment. `with_ansi` overrides the `fmt` default that
+// honours `NO_COLOR` on a terminal, so the console reads the variable itself.
 pub(crate) fn ansi() -> bool {
     colour(std::io::stderr().is_terminal(), env::var("NO_COLOR").ok().as_deref())
 }
@@ -496,20 +480,18 @@ fn colour(terminal: bool, no_color: Option<&str>) -> bool {
 
 /// Flush batched telemetry to the exporters, and wait for the guests'.
 ///
-/// Guest telemetry queued before the call is waited for at most the
-/// signal's export timeout. A no-op when telemetry was never installed.
+/// Call it before a fast process exit, as the runtime does at the end of
+/// every drive. Guest telemetry queued before the call is waited for at most
+/// the signal's export timeout. A no-op when telemetry was never installed.
 pub fn flush() {
     let guests = Flush::begin();
+
+    // force-flush rather than shut down, so export continues and repeated flushes are safe
     if let Some(providers) = PROVIDERS.get() {
-        flush_providers(&providers.tracer, &providers.meter);
+        settle("traces", providers.tracer.force_flush());
+        settle("metrics", providers.meter.force_flush());
     }
     guests.wait();
-}
-
-// force-flush rather than shut down, so export continues and repeated flushes are safe
-fn flush_providers(tracer: &SdkTracerProvider, meter: &SdkMeterProvider) {
-    settle("traces", tracer.force_flush());
-    settle("metrics", meter.force_flush());
 }
 
 // an already-shut-down provider has nothing left to flush
@@ -534,48 +516,50 @@ pub fn resource() -> Option<&'static Resource> {
 /// The gauges are `pool_core_instances`, `pool_component_instances`,
 /// `pool_memories`, `pool_tables`, and `pool_stacks`.
 pub fn record_pool(sample: &PoolingAllocatorMetrics) {
-    if let Some(metrics) = METRICS.get() {
-        metrics.pool(sample);
-    }
+    let Some(metrics) = METRICS.get() else { return };
+    metrics.pool_core_instances.record(sample.core_instances(), &[]);
+    metrics.pool_component_instances.record(sample.component_instances(), &[]);
+    metrics.pool_memories.record(sample.memories() as u64, &[]);
+    metrics.pool_tables.record(sample.tables() as u64, &[]);
+    metrics.pool_stacks.record(sample.stacks() as u64, &[]);
 }
 
 /// Records one sample of the concurrency gate on the `invocations_*` gauges.
 ///
 /// The gauges are `invocations_in_flight` and `invocations_waiting`.
 pub fn record_invocations(sample: &Invocations) {
-    if let Some(metrics) = METRICS.get() {
-        metrics.invocations(sample);
-    }
+    let Some(metrics) = METRICS.get() else { return };
+    metrics.invocations_in_flight.record(sample.in_flight as u64, &[]);
+    metrics.invocations_waiting.record(sample.waiting as u64, &[]);
 }
 
 // one invocation of `service` the gate turned away from `trigger`, on
 // `invocations_refused`
 pub(crate) fn count_refused(service: &str, trigger: &'static str) {
-    if let Some(metrics) = METRICS.get() {
-        metrics.refused(service, trigger);
-    }
+    let Some(metrics) = METRICS.get() else { return };
+    let attributes =
+        [KeyValue::new("service", service.to_owned()), KeyValue::new("trigger", trigger)];
+    metrics.invocations_refused.add(1, &attributes);
 }
 
 // how long one invocation of `service` waited for a slot, on
 // `invocations_wait_time`
 pub(crate) fn record_wait(service: &str, waited: Duration) {
-    if let Some(metrics) = METRICS.get() {
-        metrics.wait(service, waited);
-    }
+    let Some(metrics) = METRICS.get() else { return };
+    let service = KeyValue::new("service", service.to_owned());
+    metrics.invocations_wait_time.record(waited.as_secs_f64(), &[service]);
 }
 
 /// Counts one message delivered to `service` on `message_counter`.
 pub fn count_message(service: &str) {
-    if let Some(metrics) = METRICS.get() {
-        metrics.message(service);
-    }
+    let Some(metrics) = METRICS.get() else { return };
+    metrics.message_counter.add(1, &[KeyValue::new("service", service.to_owned())]);
 }
 
 /// Counts one websocket event delivered to `service` on `event_counter`.
 pub fn count_event(service: &str) {
-    if let Some(metrics) = METRICS.get() {
-        metrics.event(service);
-    }
+    let Some(metrics) = METRICS.get() else { return };
+    metrics.event_counter.add(1, &[KeyValue::new("service", service.to_owned())]);
 }
 
 /// Counts one request, message, or event `service` failed to handle on
@@ -586,9 +570,10 @@ pub fn count_event(service: &str) {
 /// [`Runtime::try_lease`](crate::Runtime::try_lease) counts it on
 /// `invocations_refused`.
 pub fn count_error(service: &str, topic: Option<&str>) {
-    if let Some(metrics) = METRICS.get() {
-        metrics.error(service, topic);
-    }
+    let Some(metrics) = METRICS.get() else { return };
+    let mut attributes = vec![KeyValue::new("service", service.to_owned())];
+    attributes.extend(topic.map(|topic| KeyValue::new("topic", topic.to_owned())));
+    metrics.processing_errors.add(1, &attributes);
 }
 
 struct Metrics {
@@ -612,8 +597,6 @@ const WAIT_BOUNDARIES: [f64; 13] =
     [0.0001, 0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0];
 
 impl Metrics {
-    // the global provider once a build settles: omnia's own when it
-    // installed, the process's otherwise
     fn bind() {
         let scope =
             InstrumentationScope::builder("omnia").with_version(env!("CARGO_PKG_VERSION")).build();
@@ -661,44 +644,6 @@ impl Metrics {
                 "Requests, messages, and events the runtime failed to handle",
             ),
         }
-    }
-
-    fn pool(&self, sample: &PoolingAllocatorMetrics) {
-        self.pool_core_instances.record(sample.core_instances(), &[]);
-        self.pool_component_instances.record(sample.component_instances(), &[]);
-        self.pool_memories.record(sample.memories() as u64, &[]);
-        self.pool_tables.record(sample.tables() as u64, &[]);
-        self.pool_stacks.record(sample.stacks() as u64, &[]);
-    }
-
-    fn invocations(&self, sample: &Invocations) {
-        self.invocations_in_flight.record(sample.in_flight as u64, &[]);
-        self.invocations_waiting.record(sample.waiting as u64, &[]);
-    }
-
-    fn refused(&self, service: &str, trigger: &'static str) {
-        let attributes =
-            [KeyValue::new("service", service.to_owned()), KeyValue::new("trigger", trigger)];
-        self.invocations_refused.add(1, &attributes);
-    }
-
-    fn wait(&self, service: &str, waited: Duration) {
-        let service = KeyValue::new("service", service.to_owned());
-        self.invocations_wait_time.record(waited.as_secs_f64(), &[service]);
-    }
-
-    fn message(&self, service: &str) {
-        self.message_counter.add(1, &[KeyValue::new("service", service.to_owned())]);
-    }
-
-    fn event(&self, service: &str) {
-        self.event_counter.add(1, &[KeyValue::new("service", service.to_owned())]);
-    }
-
-    fn error(&self, service: &str, topic: Option<&str>) {
-        let mut attributes = vec![KeyValue::new("service", service.to_owned())];
-        attributes.extend(topic.map(|topic| KeyValue::new("topic", topic.to_owned())));
-        self.processing_errors.add(1, &attributes);
     }
 }
 

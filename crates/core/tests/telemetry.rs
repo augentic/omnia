@@ -1,5 +1,6 @@
-//! The runtime's own metrics, and the resource guest telemetry carries, under
-//! a subscriber the process installed first.
+//! The resource the host's telemetry carries, the runtime's own metrics under
+//! a subscriber the process installed first, and the budget of the guest
+//! metric totals.
 
 use omnia_core::telemetry::Forwarded;
 use omnia_core::{Telemetry, telemetry};
