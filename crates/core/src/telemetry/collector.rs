@@ -8,7 +8,7 @@ use std::sync::mpsc::{self as std_mpsc, RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context as _, Result, anyhow, bail};
+use anyhow::{Context as _, Result, bail};
 use http::Uri;
 use http::uri::Scheme;
 use opentelemetry_otlp::{
@@ -26,7 +26,7 @@ use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
 use opentelemetry_proto::tonic::collector::trace::v1::trace_service_client::TraceServiceClient;
 use opentelemetry_sdk::metrics::exporter::PushMetricExporter;
 use opentelemetry_sdk::metrics::{
-    OTEL_METRIC_EXPORT_INTERVAL, OTEL_METRIC_EXPORT_INTERVAL_DEFAULT,
+    OTEL_METRIC_EXPORT_INTERVAL, OTEL_METRIC_EXPORT_INTERVAL_DEFAULT, Temporality,
 };
 use prost::Message;
 use tokio::runtime::{Builder, Runtime};
@@ -35,7 +35,7 @@ use tokio::time::MissedTickBehavior;
 use tonic::metadata::{MetadataKey, MetadataMap, MetadataValue};
 use tonic::transport::{Channel, Endpoint};
 
-use super::totals::{Folds, Temporality, Totals};
+use super::totals::{Folds, Totals};
 
 static TRANSPORT: OnceLock<Transport> = OnceLock::new();
 
@@ -291,11 +291,8 @@ impl Transport {
         self.metrics.as_ref().map(|metrics| metrics.route.link.metric_exporter()).transpose()
     }
 
-    pub(super) fn publish(self) -> Result<()> {
-        TRANSPORT.set(self).map_err(|transport| {
-            transport.shutdown();
-            anyhow!("telemetry transport already published")
-        })
+    pub(super) fn publish(self) {
+        TRANSPORT.set(self).unwrap_or_else(|_| unreachable!("{}", super::UNSETTLED));
     }
 
     // a runtime dropped inside another's context panics, so it is let go in the background
@@ -368,7 +365,7 @@ impl MetricRoute {
         let temporality = route
             .link
             .metric_exporter()
-            .map_or(Temporality::Cumulative, |exporter| exporter.temporality().into());
+            .map_or(Temporality::Cumulative, |exporter| exporter.temporality());
         let metrics = Arc::new(Self {
             route,
             totals: Mutex::new(Totals::new(temporality)),
@@ -391,7 +388,7 @@ impl MetricRoute {
         {
             return Forwarded::Full;
         }
-        if !folds.is_empty() && lock(&self.totals).add(folds).is_err() {
+        if !folds.is_empty() && !lock(&self.totals).add(folds) {
             if let Some(bytes) = rest {
                 self.route.queue.release(bytes);
             }
