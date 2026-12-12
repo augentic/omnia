@@ -24,10 +24,6 @@ wit-bindgen-rust.workspace = true
 wit-component = { workspace = true, features = ["semver-check"] }
 wit-parser.workspace = true
 
-# `tests/wit.rs` checks the bindings against a guest built from them, and a new
-# version against a local registry.
+# `tests/wit.rs` checks the bindings against a guest built from them.
 [dev-dependencies]
 test-programs.workspace = true
-wasm-pkg-client.workspace = true
-wit-component.workspace = true
-wit-parser.workspace = true

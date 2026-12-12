@@ -1,22 +1,11 @@
 //! The fetch of a release from the registry a load names, held to the
-//! loading guest's grants at every hop.
-//!
-//! The fetch makes each request itself, over a client built for it alone.
-//! Its requests are these:
-//!
-//! - the registry's metadata;
-//! - the manifest and layer, from the host the metadata names;
-//! - a token, from the realm a `401` names;
-//! - every redirect any of them answers with.
-//!
-//! The host of each is held to the grants before anything connects to it. The
-//! deployment's `[registry."<name>".oci]` settings are the only credentials a
-//! request carries.
+//! loading guest's grants at every hop over a client built for it alone.
 
 use std::error::Error as StdError;
 use std::fmt::{self, Display};
 use std::iter;
 
+use futures::{TryStreamExt as _, stream};
 use http_auth::ChallengeParser;
 use omnia_core::{Digest, Error, ErrorKind, Grants};
 use reqwest::header::{ACCEPT, WWW_AUTHENTICATE};
@@ -120,9 +109,7 @@ impl<'a> Named<'a> {
                 response.status()
             )));
         }
-        let body = read(response, &url, self.max_bytes).await.map_err(|error| {
-            refused(error, &url, self.max_bytes, &format!("resolving `{reference}`"))
-        })?;
+        let body = self.body(response, &url, &format!("resolving `{reference}`")).await?;
         let layer = serde_json::from_slice::<Manifest>(&body)
             .map_err(|error| error.to_string())
             .and_then(Manifest::layer)
@@ -140,9 +127,7 @@ impl<'a> Named<'a> {
         // then the layer, under the manifest's authorization
         let url = parse(&format!("{base}/blobs/{expected}"))?;
         let response = self.send(auth.apply(self.client.get(url.clone()))).await?;
-        let bytes = read(response, &url, self.max_bytes).await.map_err(|error| {
-            refused(error, &url, self.max_bytes, &format!("fetching `{reference}`"))
-        })?;
+        let bytes = self.body(response, &url, &format!("fetching `{reference}`")).await?;
         Ok((bytes, expected))
     }
 
@@ -156,22 +141,12 @@ impl<'a> Named<'a> {
             _ => "https",
         };
         let url = parse(&format!("{scheme}://{}{METADATA_PATH}", self.registry))?;
-        let metadata = match self.send(self.client.get(url.clone())).await {
-            Ok(response) if response.status().is_success() => {
-                match read(response, &url, self.max_bytes).await {
-                    Ok(body) => {
-                        serde_json::from_slice::<RegistryMetadata>(&body).ok().unwrap_or_default()
-                    }
-                    Err(ReadError::TooLarge) => {
-                        return Err(Error::invalid(super::over_limit(
-                            &format!("`{url}`"),
-                            self.max_bytes,
-                        )));
-                    }
-                    Err(ReadError::Failed(_)) => RegistryMetadata::default(),
-                }
-            }
-            Ok(_) => RegistryMetadata::default(),
+        let fetched = match self.send(self.client.get(url.clone())).await {
+            Ok(response) => self.body(response, &url, "reading the registry's metadata").await,
+            Err(error) => Err(error),
+        };
+        let metadata = match fetched {
+            Ok(body) => serde_json::from_slice::<RegistryMetadata>(&body).unwrap_or_default(),
             Err(error) if error.kind() == ErrorKind::Unavailable => RegistryMetadata::default(),
             Err(error) => return Err(error),
         };
@@ -257,14 +232,8 @@ impl<'a> Named<'a> {
             .extend_pairs(service.iter().map(|service| ("service", service)));
         let basic = self.credentials.as_ref().map_or(Auth::Anonymous, Auth::Basic);
         let response = self.send(basic.apply(self.client.get(url.clone()))).await?;
-        let body = read(response, &url, self.max_bytes).await.map_err(|error| {
-            refused(
-                error,
-                &url,
-                self.max_bytes,
-                &format!("authenticating to registry `{}`", self.registry),
-            )
-        })?;
+        let context = format!("authenticating to registry `{}`", self.registry);
+        let body = self.body(response, &url, &context).await?;
         serde_json::from_slice::<Token>(&body)
             .ok()
             .and_then(|token| token.token.or(token.access_token))
@@ -293,6 +262,25 @@ impl<'a> Named<'a> {
                 anyhow::Error::new(error.without_url())
             ))
         })
+    }
+
+    // The body of a `2xx` answer from `url`, under the size cap. Any other
+    // answer, or a read that fails, is `Unavailable` under `context`.
+    async fn body(&self, response: Response, url: &Url, context: &str) -> Result<Vec<u8>, Error> {
+        let status = response.status();
+        if !status.is_success() {
+            return Err(Error::unavailable(format!("{context}: `{url}` answered {status}")));
+        }
+        let chunks = stream::try_unfold(response, |mut response| async move {
+            Ok(response.chunk().await?.map(|chunk| (chunk, response)))
+        })
+        .map_err(|error: reqwest::Error| {
+            Error::unavailable(format!(
+                "{context}: reading `{url}`: {:#}",
+                anyhow::Error::new(error.without_url())
+            ))
+        });
+        super::capped(chunks, self.max_bytes, &format!("`{url}`")).await
     }
 
     fn leads_to(&self, host: &str) -> Error {
@@ -381,43 +369,6 @@ fn bearer(header: &str) -> Option<(String, Option<String>)> {
             .map(|(_, value)| value.to_unescaped())
     };
     Some((param("realm")?, param("service")))
-}
-
-enum ReadError {
-    Failed(String),
-    TooLarge,
-}
-
-// the body of a `2xx` answer from `url`, refused once it passes `max_bytes`
-async fn read(mut response: Response, url: &Url, max_bytes: usize) -> Result<Vec<u8>, ReadError> {
-    let status = response.status();
-    if !status.is_success() {
-        return Err(ReadError::Failed(format!("`{url}` answered {status}")));
-    }
-    let mut bytes = Vec::new();
-    loop {
-        let chunk = response.chunk().await.map_err(|error| {
-            ReadError::Failed(format!(
-                "reading `{url}`: {:#}",
-                anyhow::Error::new(error.without_url())
-            ))
-        })?;
-        let Some(chunk) = chunk else {
-            break;
-        };
-        if bytes.len().saturating_add(chunk.len()) > max_bytes {
-            return Err(ReadError::TooLarge);
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
-}
-
-fn refused(error: ReadError, url: &Url, max_bytes: usize, context: &str) -> Error {
-    match error {
-        ReadError::TooLarge => Error::invalid(super::over_limit(&format!("`{url}`"), max_bytes)),
-        ReadError::Failed(detail) => Error::unavailable(format!("{context}: {detail}")),
-    }
 }
 
 fn parse(url: &str) -> Result<Url, Error> {

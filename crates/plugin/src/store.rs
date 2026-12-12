@@ -1,11 +1,5 @@
 //! The package store behind [`RegistryClient`](crate::RegistryClient): every
 //! package the runtime acquires passes through it.
-//!
-//! The store is the authority for a release on this machine: a reference it
-//! holds is served from it with no network, and one it lacks is fetched from
-//! the registry and written once. A stored release is final until removed —
-//! the store never refreshes it — whoever wrote it: the fetcher, an
-//! operator's `cp`, or `wkg get <reference> -o <dir>/`.
 
 use std::fs::File;
 use std::io::Write as _;

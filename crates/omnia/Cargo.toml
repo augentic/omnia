@@ -51,7 +51,6 @@ serde.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "signal", "time"] }
 toml.workspace = true
 tracing.workspace = true
-wasmtime = { workspace = true, features = ["pooling-allocator", "runtime"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 test-programs.workspace = true

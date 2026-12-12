@@ -1,10 +1,4 @@
-//! # Compile-affecting settings
-//!
-//! The settings that shape a compiled artifact are one value,
-//! [`CompileOptions`], applied by one body, [`CompileOptions::configure`]:
-//! the ahead-of-time compiler takes it explicitly, and the runtime's engine
-//! applies the copy it loaded from the environment. That parity is what lets
-//! the loading engine accept a pre-compiled artifact.
+//! The compile-affecting settings.
 
 use wasmtime::Config;
 

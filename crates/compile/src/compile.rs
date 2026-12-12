@@ -3,11 +3,11 @@
 //! Ahead-of-time compilation of a component into the artifact the runtime
 //! deserializes instead of compiling at startup.
 
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Context as _, Result};
 use wasmtime::{Config, Engine};
 
 use crate::CompileOptions;
@@ -35,9 +35,7 @@ use crate::CompileOptions;
 pub fn compile(
     wasm: &Path, output: Option<PathBuf>, target: Option<&str>, options: &CompileOptions,
 ) -> Result<()> {
-    let Some(file_name) = wasm.file_name() else {
-        return Err(anyhow!("invalid file name"));
-    };
+    let file_name = wasm.file_name().context("invalid file name")?;
 
     // configure the compiler's engine
     let mut config = Config::new();
@@ -68,7 +66,7 @@ pub fn compile(
         {
             fs::create_dir_all(dir)?;
         }
-        File::create(&out_path)?.write_all(&serialized)?;
+        fs::write(&out_path, &serialized)?;
     } else {
         let mut stdout = io::stdout().lock();
         stdout.write_all(&serialized)?;

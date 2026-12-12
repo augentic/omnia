@@ -5,10 +5,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context as _, Result, bail, ensure};
+use omnia_core::wasmtime::component::types::{ComponentExtern, ComponentInstance, ComponentItem};
+use omnia_core::wasmtime::component::{Component, InstancePre, Linker, Type, Val, types};
+use omnia_core::wasmtime::{self, Engine};
 use omnia_core::{ChainCtx, Dispatcher, Grants, GuestId, StoreCtx};
-use wasmtime::Engine;
-use wasmtime::component::types::{ComponentExtern, ComponentInstance, ComponentItem};
-use wasmtime::component::{Component, InstancePre, Linker, Type, Val, types};
 
 use super::InProcessLinks;
 

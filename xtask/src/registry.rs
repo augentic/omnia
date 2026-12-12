@@ -17,7 +17,7 @@ use futures::future::try_join_all;
 use tokio::runtime::Runtime;
 use wasm_pkg_client::{Client, Config, Error, PackageRef, PublishOpts, Version, VersionInfo};
 use wit_component::WitPrinter;
-use wit_parser::{PackageName, Resolve, Span, WorldId};
+use wit_parser::{PackageName, Span};
 
 // a `wasm_pkg_client::Error` prints its source, so each folds into one message
 // rather than an anyhow chain that would print it twice
@@ -138,13 +138,13 @@ impl Registry {
 // `None` when a guest built against `earlier` loads against `later`.
 // `later` may import more and export less than `earlier`.
 fn guest_loads(earlier: &[u8], later: &[u8]) -> Result<Option<String>> {
-    let (earlier_resolve, earlier_worlds) = package_worlds(earlier)?;
-    let (later_resolve, later_worlds) = package_worlds(later)?;
+    let earlier = wit_component::decode(earlier).context("cannot decode the release")?;
+    let later = wit_component::decode(later).context("cannot decode the release")?;
+    let (earlier_resolve, later_resolve) = (earlier.resolve(), later.resolve());
+    let later_worlds = &later_resolve.packages[later.package()].worlds;
     let mut reasons = Vec::new();
-    for (name, earlier_world) in earlier_worlds {
-        let Some(later_world) =
-            later_worlds.iter().find_map(|(world, id)| (world == &name).then_some(*id))
-        else {
+    for (name, &earlier_world) in &earlier_resolve.packages[earlier.package()].worlds {
+        let Some(&later_world) = later_worlds.get(name) else {
             reasons.push(format!("world `{name}` was removed"));
             continue;
         };
@@ -158,36 +158,13 @@ fn guest_loads(earlier: &[u8], later: &[u8]) -> Result<Option<String>> {
     if reasons.is_empty() { Ok(None) } else { Ok(Some(reasons.join("\n"))) }
 }
 
-fn package_worlds(wasm: &[u8]) -> Result<(Resolve, Vec<(String, WorldId)>)> {
-    let decoded = wit_component::decode(wasm).context("cannot decode the release")?;
-    let package = decoded.package();
-    let resolve = decoded.resolve().clone();
-    let worlds =
-        resolve.packages[package].worlds.iter().map(|(name, id)| (name.clone(), *id)).collect();
-    Ok((resolve, worlds))
-}
-
 // the nearest published versions below and above `version` on its track:
 // `0.Y.*` below 1.0, `X.*` from 1.0, and `0.0.Z` only itself
 fn neighbors(version: &Version, versions: &[VersionInfo]) -> (Option<Version>, Option<Version>) {
-    let mut earlier: Option<Version> = None;
-    let mut later: Option<Version> = None;
-    for info in versions {
-        if !same_series(version, &info.version) || info.version == *version {
-            continue;
-        }
-        if info.version < *version {
-            earlier = Some(match &earlier {
-                Some(best) if *best > info.version => best.clone(),
-                _ => info.version.clone(),
-            });
-        } else {
-            later = Some(match &later {
-                Some(best) if *best < info.version => best.clone(),
-                _ => info.version.clone(),
-            });
-        }
-    }
+    let series =
+        || versions.iter().map(|info| &info.version).filter(|other| same_series(version, other));
+    let earlier = series().filter(|other| *other < version).max().cloned();
+    let later = series().filter(|other| *other > version).min().cloned();
     (earlier, later)
 }
 
