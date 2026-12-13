@@ -6,8 +6,6 @@
 //! - A tool's output, a tool's failure and a check's correction over the cap
 //!   each fail the completion as `invalid`.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::model::{Budget, Question, Request};
 use test_programs::{Verdict, fails_with, lookup, user};
 

@@ -1,6 +1,7 @@
 //! The guest grows its memory a page at a time until a growth is refused:
 //! argv names the limit its memory must then equal.
 
+// the memory intrinsics exist only on wasm32
 #![cfg(target_arch = "wasm32")]
 
 use core::arch::wasm32;

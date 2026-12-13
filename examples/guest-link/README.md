@@ -57,7 +57,7 @@ host::run(DeploymentBuilder::new().manifest(manifest))?;
 Build the guests first, then run the host:
 
 ```bash
-cargo build -p examples \
+cargo build -p example-guests \
   --example guest-link-responder-wasm \
   --example guest-link-router-wasm \
   --target wasm32-wasip3
@@ -74,7 +74,7 @@ Handing `GuestEntry::new` the *path* instead declares a guest that loads at its 
 [`extra.rs`](extra.rs) also exports `echo`, but it is not in the manifest. [`register.rs`](register.rs) starts the two-guest deployment (naming its guests by path, so each loads at its first use), then loads `extra` with `Runtime::register` and asks the router to call it — resolving the router through `Runtime::guest`, which is what loads it:
 
 ```bash
-cargo build -p examples \
+cargo build -p example-guests \
   --example guest-link-responder-wasm \
   --example guest-link-router-wasm \
   --example guest-link-extra-wasm \

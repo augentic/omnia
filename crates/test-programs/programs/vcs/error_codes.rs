@@ -2,8 +2,6 @@
 //! bindings, each `VcsClient` error variant arrives as its `omnia:vcs` case.
 //! The suite's backend fails `descends` by the ancestor's name.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::vcs::store;
 use omnia_sdk::vcs::types::{Error, Location};
 use wasip3::filesystem::preopens;

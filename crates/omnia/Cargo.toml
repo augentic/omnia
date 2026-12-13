@@ -39,7 +39,7 @@ link = []
 # at first use, is a pre-compiled `omnia compile` artifact.
 jit = ["omnia-compile/cranelift", "omnia-core/jit"]
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+[dependencies]
 anyhow.workspace = true
 clap.workspace = true
 futures.workspace = true
@@ -52,7 +52,7 @@ tokio = { workspace = true, features = ["macros", "rt", "signal", "time"] }
 toml.workspace = true
 tracing.workspace = true
 
-[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+[dev-dependencies]
 test-programs.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
 tracing-subscriber.workspace = true

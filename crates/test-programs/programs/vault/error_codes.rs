@@ -2,8 +2,6 @@
 //! `BadGateway` for `unavailable`, and a `ServerError` for the rest. The
 //! suite's faulting backend fails `get` by locker name.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::Result;
 use omnia_sdk::vault::store;
 use test_programs::expect_code;

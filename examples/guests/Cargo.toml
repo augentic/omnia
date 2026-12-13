@@ -1,0 +1,119 @@
+[package]
+name = "example-guests"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum = { workspace = true, features = ["query"] }
+bytes.workspace = true
+clap.workspace = true
+futures.workspace = true
+http.workspace = true
+jiff.workspace = true
+omnia-sdk = { workspace = true, features = ["http", "command"] }
+opentelemetry = { workspace = true, features = ["metrics", "trace"] }
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+wasip3.workspace = true
+wit-bindgen.workspace = true
+
+[lints]
+
+[[example]]
+name = "blobstore-wasm"
+path = "../blobstore/guest.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "cli-wasm"
+path = "../cli/guest.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "config-wasm"
+path = "../config/guest.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "guest-link-responder-wasm"
+path = "../guest-link/responder.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "guest-link-router-wasm"
+path = "../guest-link/router.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "guest-link-extra-wasm"
+path = "../guest-link/extra.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "http-wasm"
+path = "../http/guest.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "http-outbound-wasm"
+path = "../http-outbound/guest.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "http-routing-a-wasm"
+path = "../http-routing/guest_a.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "http-routing-b-wasm"
+path = "../http-routing/guest_b.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "identity-wasm"
+path = "../identity/guest.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "docstore-wasm"
+path = "../docstore/guest.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "keyvalue-wasm"
+path = "../keyvalue/guest.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "messaging-wasm"
+path = "../messaging/guest.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "model-wasm"
+path = "../model/guest.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "otel-wasm"
+path = "../otel/guest.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "sql-wasm"
+path = "../sql/guest.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "vault-wasm"
+path = "../vault/guest.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "websocket-wasm"
+path = "../websocket/guest.rs"
+crate-type = ["cdylib"]

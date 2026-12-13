@@ -5,8 +5,6 @@
 //! entry is unpinned and read while guests run; raw wasm loads, since the
 //! host compiles it itself.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::plugins::{self, Source};
 use test_programs::fails_with;
 

@@ -29,8 +29,9 @@ omnia-test = { version = "0.39", features = ["build"] }
 
 The target gate on the dev line keeps the runtime out of the component's
 build. The contract rows run inside a guest, so a backend's guest programs
-take `contract` on their `wasm32` dependency line instead. Without
-`contract`, the crate is empty on `wasm32`.
+take `contract` on their `wasm32` dependency line instead. On `wasm32` the
+crate leaves out the `host` harness, so an ungated line resolves on both
+targets.
 
 ## Reviewing the crate
 

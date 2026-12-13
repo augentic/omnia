@@ -1,5 +1,10 @@
+# The generic Rust tasks come from the toolkit, and the examples' tasks from
+# their own directory.
 [task_config]
-includes = ["git::https://github.com/augentic/toolkit.git//mise/rust.toml?ref=v0.7.0"]
+includes = [
+    "git::https://github.com/augentic/toolkit.git//mise/rust.toml?ref=v0.7.0",
+    "examples/tasks.toml",
+]
 
 # Knobs read by the included tasks. Keep `OUTDATED_IGNORE` in step with the
 # `outdated` input in `.github/workflows/audit.yaml`, and `WASM32_PACKAGES`
@@ -10,7 +15,7 @@ includes = ["git::https://github.com/augentic/toolkit.git//mise/rust.toml?ref=v0
 # member is host-only and never builds for wasm32-wasip3.
 [env]
 OUTDATED_IGNORE = "cap-fs-ext,cap-std,cap-primitives,thiserror"
-WASM32_PACKAGES = "omnia-sdk omnia-guest-macros omnia-test test-programs examples"
+WASM32_PACKAGES = "omnia-sdk omnia-guest-macros omnia-test test-programs example-guests"
 
 # -------------------------------------
 # WIT packages and guest bindings
@@ -35,33 +40,3 @@ run = "cargo xtask verify"
 [tasks.wit-publish]
 description = "Publish WIT packages"
 run = "cargo xtask publish"
-
-# -------------------------------------
-# Examples (project-specific; the generic Rust tasks live in the include)
-# -------------------------------------
-
-# No `usage` spec: usage would parse the guest's own flags, and the cli
-# example forwards those. `mise run` still claims `-h`/`--help` itself, so
-# guest flags go after `--`.
-[tasks.example]
-description = "Build one example guest, then run its host against it: mise run example <name> [-- guest args]"
-run = '''
-#!/usr/bin/env bash
-set -euo pipefail
-name="${1:?example name required: mise run example <name> [-- guest args]}"
-module="$(printf '%s' "$name" | tr '-' '_')"
-ws="$(cargo locate-project --workspace --message-format=plain)"
-ws="${ws%/Cargo.toml}"
-shift
-
-# incremental, so a current guest costs a fingerprint check
-cargo build -p examples --example "${name}-wasm" --target wasm32-wasip3
-
-# `-v` shows startup logs; a set `RUST_LOG` takes over, as `-v` would
-# displace its level.
-flags=""
-[ -n "${RUST_LOG:-}" ] || flags="-v"
-
-cargo run -p examples --example "$name" -- $flags \
-  run "${CARGO_TARGET_DIR:-$ws/target}/wasm32-wasip3/debug/examples/${module}_wasm.wasm" -- "$@"
-'''

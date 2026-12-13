@@ -15,8 +15,6 @@
 //! - A `u32` binds as a signed 64-bit integer, and an `i64::MAX` column reads
 //!   back as a `u64`.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::sql::database::Database;
 use omnia_sdk::sql::types::{Error, ResultSet, Row, Value};
 use omnia_sdk::sql::{self as sdk, DEFAULT, store, transactions};

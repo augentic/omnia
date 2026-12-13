@@ -12,8 +12,6 @@
 //! The arguments name a repository outside every mount, then a path beside
 //! it that does not exist, then a remote address that carries a token.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::vcs;
 use wasip3::filesystem::preopens;
 

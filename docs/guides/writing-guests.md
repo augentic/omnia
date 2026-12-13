@@ -18,7 +18,7 @@ A guest is a library crate with `crate-type = ["cdylib", "rlib"]`: `cdylib` prod
 
 Typical guest dependencies:
 
-- `omnia-sdk` — the guest SDK: the generated bindings for every `omnia:*` interface and the helpers over them, the one `Handlers`/`Router` pair over HTTP routes, messaging topics, and CLI subcommands, each transport's `export!` macro (`http::export!`, `messaging::export!`, `command::export!`), and error types
+- `omnia-sdk` — the guest SDK: the generated bindings for every `omnia:*` interface and the helpers over them, the one `Handlers`/`Router` pair over HTTP routes, messaging topics, a WebSocket handler, and CLI subcommands, each transport's `export!` macro (`http::export!`, `messaging::export!`, `websocket::export!`, `command::export!`), and error types
 - `axum`, `serde`, `serde_json` — routing and typed request/response serialization
 
 A minimal HTTP guest `Cargo.toml` looks like this:
@@ -39,7 +39,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ```
 
-`omnia-sdk` re-exports `wasip3` for the `export!` macros' expansion on `wasm32`, so you do not need to list `wasip3` or `wit-bindgen` in `Cargo.toml` or gate your crate with `#![cfg(target_arch = "wasm32")]`. A guest that writes a raw WASI export, as `examples/http` does, depends on `wasip3` itself and gates its wasm-only modules with `#![cfg(target_arch = "wasm32")]`. Its `wasip3` must be the version `omnia-sdk` pins (see [Troubleshooting](../troubleshooting.md#outbound-http-or-spawned-work-inside-a-handler-deadlocks)).
+`omnia-sdk` re-exports `wasip3` for the `export!` macros' expansion, so you do not need to list `wasip3` or `wit-bindgen` in `Cargo.toml` or gate your crate with `#![cfg(target_arch = "wasm32")]`. A guest that writes a raw WASI export, as `examples/http` does, lists `wasip3` itself and needs no gate either. Its `wasip3` must be the version `omnia-sdk` pins (see [Troubleshooting](../troubleshooting.md#outbound-http-or-spawned-work-inside-a-handler-deadlocks)).
 
 A raw export that may wait must be an `async func` in its WIT. On `wasm32-wasip3`, `std::thread::sleep` and every async-typed import suspend the task, and a sync-typed (`func`) export that suspends traps — see [Troubleshooting](../troubleshooting.md#cannot-block-a-synchronous-task-before-returning). The exports behind the `export!` macros are already async-typed.
 
@@ -48,7 +48,7 @@ Build a guest with:
 ```bash
 cargo build -p my-guest --target wasm32-wasip3
 # or for an in-repo example:
-cargo build --example <name>-wasm --target wasm32-wasip3
+cargo build -p example-guests --example <name>-wasm --target wasm32-wasip3
 # output: target/wasm32-wasip3/debug/examples/<name>_wasm.wasm  (underscores)
 ```
 
@@ -316,7 +316,7 @@ Annotate handlers with `#[omnia_sdk::otel::instrument]`, or `#[tracing::instrume
 pub(crate) async fn place(Path(id): Path<String>) -> omnia_sdk::Result<Json<Option<Place>>> { /* ... */ }
 ```
 
-`omnia_sdk::exports::messaging::export!` and `omnia_sdk::exports::websocket::export!` open that scope around the handler they bind. A guest that binds a WASI export through `wasip3` annotates the export's `handle` with `#[omnia_sdk::otel::instrument]`, which opens the scope itself. `omnia_sdk::http::serve` and `omnia_sdk::messaging::handle` already do:
+`omnia_sdk::exports::messaging::export!` and `omnia_sdk::exports::websocket::export!` open that scope around the handler they bind. A guest that binds a WASI export through `wasip3` annotates the export's `handle` with `#[omnia_sdk::otel::instrument]`, which opens the scope itself. `omnia_sdk::http::serve`, `omnia_sdk::messaging::handle`, and `omnia_sdk::websocket::handle` already do:
 
 ```rust
 #[omnia_sdk::otel::instrument(name = "guest_handle", level = Level::INFO)]

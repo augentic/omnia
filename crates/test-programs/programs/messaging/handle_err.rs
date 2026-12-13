@@ -4,8 +4,6 @@
 //! sleeps two seconds and succeeds, so the host side can pin the wall-clock
 //! bound on a hung handler and on one that returns as the bound expires.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::time::Duration;
 
 use omnia_sdk::exports::messaging::incoming_handler::Guest;

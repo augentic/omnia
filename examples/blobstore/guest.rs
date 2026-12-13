@@ -1,8 +1,6 @@
 //! Stores each POSTed body as an object in an `omnia:blobstore` container and
 //! answers with the object read back.
 
-#![cfg(target_arch = "wasm32")]
-
 use anyhow::{Context, anyhow};
 use axum::Json;
 use axum::routing::post;

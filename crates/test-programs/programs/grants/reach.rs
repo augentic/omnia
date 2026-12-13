@@ -2,8 +2,6 @@
 //! variable it sees, every other argument a mount it sees, and it sees no
 //! other variable or mount.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use wasip3::filesystem::preopens;

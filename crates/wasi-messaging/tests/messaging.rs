@@ -12,8 +12,6 @@
 //! a scripted [`Handler`] alone, since no guest sees a message the loop has
 //! not read.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};

@@ -1,8 +1,6 @@
 //! Two outbound GETs under a `hosts` grant of `prices.test` alone.
 //! `prices.test` answers, and `other.test` is `http-request-denied`.
 
-#![cfg(target_arch = "wasm32")]
-
 use http::{Method, Request, StatusCode};
 use wasip3::http::types::ErrorCode;
 

@@ -4,8 +4,6 @@
 //! routing, the registry a load names and every hop its fetch makes, and
 //! unrouted packages — all offline.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 mod support;
 
 use std::path::Path;

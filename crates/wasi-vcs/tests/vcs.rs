@@ -5,8 +5,6 @@
 //! calls the backend saw, in order, so a call the host refused itself is
 //! one the backend never saw.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -1,8 +1,6 @@
 //! The `omnia_test::contract::sql` rows over the `default` database, all at
 //! once, so the host's `omnia:sql` and its backend meet the contract.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::sql::{DEFAULT, store};
 use omnia_test::contract::sql;
 

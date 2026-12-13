@@ -4,11 +4,6 @@
 //! `Router::run` dispatches argv (decode → handler → encode) onto a
 //! `Response`, and `command::export!` binds `command_router` as the
 //! `wasi:cli/run` export.
-//!
-//! The module is `#[cfg(target_arch = "wasm32")]`-guarded because examples
-//! also compile for the host triple, where `wasip3` is unavailable.
-
-#![cfg(target_arch = "wasm32")]
 
 use std::collections::BTreeMap;
 use std::fmt;

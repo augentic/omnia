@@ -1,8 +1,6 @@
 //! The guest reads `marker` through its `data` mount: argv names the
 //! contents it must find there.
 
-#![cfg(target_arch = "wasm32")]
-
 omnia_sdk::command::export!(scenario);
 
 async fn scenario() {

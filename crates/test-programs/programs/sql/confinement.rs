@@ -9,8 +9,6 @@
 //! The suite passes a host directory as the first argument, and checks that
 //! it stays empty.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::Result;
 use omnia_sdk::sql::{self, Value};
 

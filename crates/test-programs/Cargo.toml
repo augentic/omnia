@@ -8,28 +8,30 @@ rust-version.workspace = true
 version.workspace = true
 autoexamples = false
 
-# The guest side: `build.rs` (through `omnia_test::build`) compiles every
+# `build.rs` (through `omnia_test::build`) compiles every
 # `programs/<capability>/<scenario>.rs` as an `[[example]]` cdylib for
-# `wasm32-wasip3`. The native side has no dependencies: it is the generated
-# artifact paths alone.
-[target.'cfg(target_arch = "wasm32")'.dependencies]
+# `wasm32-wasip3`. The lib holds the generated artifact paths and the
+# programs' shared helpers, so it depends only on what the helpers use.
+[dependencies]
+omnia-sdk.workspace = true
+schemars.workspace = true
+serde.workspace = true
+
+# The programs' other dependencies. As dev-dependencies they stay out of the
+# suites that depend on this crate for its artifacts.
+[dev-dependencies]
 axum = { workspace = true, features = ["query"] }
 bytes.workspace = true
 clap.workspace = true
 futures.workspace = true
 http.workspace = true
 omnia-sdk = { workspace = true, features = ["command", "http"] }
+omnia-test = { workspace = true, features = ["contract"] }
 opentelemetry = { workspace = true, features = ["metrics", "trace"] }
-schemars.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 wasip3.workspace = true
 wit-bindgen.workspace = true
-
-# The contract rows run in the programs alone, never in the lib.
-[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
-omnia-test = { workspace = true, features = ["contract"] }
 
 [build-dependencies]
 omnia-test = { workspace = true, features = ["build"] }
@@ -566,4 +568,9 @@ crate-type = ["cdylib"]
 [[example]]
 name = "websocket_route_echo"
 path = "programs/websocket/route_echo.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "websocket_router"
+path = "programs/websocket/router.rs"
 crate-type = ["cdylib"]

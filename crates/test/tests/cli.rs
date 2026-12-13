@@ -5,8 +5,6 @@
 //!   composed with the process `RUST_LOG`'s targeted directives;
 //! - every other variable is one the deployment names, read from the host.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use omnia::{ExitStatus, LevelFilter, telemetry};
 use omnia_test::host::{Backends, Deployment, precompiled};
 use omnia_wasi_otel::WasiOtel;

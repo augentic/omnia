@@ -19,8 +19,6 @@
 //!   alike.
 //! - `params!` binds each argument, and a tuple decodes its row by position.
 
-#![cfg(target_arch = "wasm32")]
-
 use axum::Json;
 use axum::handler::Handler;
 use omnia_sdk::sql::database::Database;

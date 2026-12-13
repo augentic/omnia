@@ -1,8 +1,6 @@
 //! The `omnia_test::contract::vault` rows over the `default` locker, all at
 //! once, so the host's `omnia:vault` and its backend meet the contract.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::vault::{DEFAULT, store};
 use omnia_test::contract::vault;
 

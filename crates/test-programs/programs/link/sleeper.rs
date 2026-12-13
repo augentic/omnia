@@ -2,8 +2,6 @@
 //! timeout when `ping-async` gets `sleep`, so the link suite can pin the
 //! wall-clock bound and confirm the target stays reachable after an abort.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::time::Duration;
 
 wit_bindgen::generate!({

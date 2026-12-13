@@ -6,27 +6,21 @@ Common failures and their fixes, grouped by when they bite. If your problem isn'
 
 ### `can't find the wasm file` / the guest built with the wrong name
 
-Guest binaries use **underscores**, even when the cargo target uses hyphens: `cargo build --example http-wasm` produces `http_wasm.wasm`, not `http-wasm.wasm`. Check `target/wasm32-wasip3/debug/examples/` for the actual name.
+Guest binaries use **underscores**, even when the cargo target uses hyphens: `cargo build -p example-guests --example http-wasm` produces `http_wasm.wasm`, not `http-wasm.wasm`. Check `target/wasm32-wasip3/debug/examples/` for the actual name.
 
 ### Building the whole workspace for `wasm32-wasip3` fails
 
 Expected. Native host crates (wasmtime, tokio, backends) don't compile for the wasm target. Build guest targets explicitly:
 
 ```bash
-cargo build --example <name>-wasm --target wasm32-wasip3
+cargo build -p example-guests --example <name>-wasm --target wasm32-wasip3
 ```
 
 never `cargo build --workspace --target wasm32-wasip3`.
 
 ### `error[E0463]: can't find crate for 'wasip3'` on a native build
 
-The `wasip3` crate exists only for the wasm target. Guest modules must be gated:
-
-```rust
-#![cfg(target_arch = "wasm32")]
-```
-
-and shared crates put wasm-only dependencies under `[target.'cfg(target_arch = "wasm32")'.dependencies]`.
+The crate lists `wasip3` under `[target.'cfg(target_arch = "wasm32")'.dependencies]`, so a native build doesn't have it. Guest code and its dependencies, `wasip3` included, compile for the host too. List them under `[dependencies]` and leave the guest ungated. Keep a host in its own package, as `examples` and `examples/guests` do, so neither needs a target gate.
 
 ### `cargo fmt` produces unexpected diffs or errors
 

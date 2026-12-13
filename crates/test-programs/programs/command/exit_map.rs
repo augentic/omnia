@@ -4,8 +4,6 @@
 //! `USAGE_EXIT`, and `--version` and `--help` answer with what the export
 //! stamped from the crate.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::{Error, Handlers, Router, bad_gateway, bad_request, command, conflict, not_found};
 
 async fn ok((): ()) -> Result<String, Error> {

@@ -2,8 +2,6 @@
 //! host too: `wait` spawns a one-millisecond `wait-for`, yields so the wait is
 //! in flight, blocks in `std::thread::sleep`, then joins the task.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::time::Duration;
 
 use omnia_sdk::{Error, Handlers, Router, command};

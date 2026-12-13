@@ -10,8 +10,6 @@
 //!   same tree in its own instrumentation scope, with its schema URL and a
 //!   link to a remote context with its `tracestate`.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::otel::traces;
 use opentelemetry::trace::{
     SpanContext, SpanId, TraceContextExt as _, TraceFlags, TraceId, TraceState, Tracer as _,

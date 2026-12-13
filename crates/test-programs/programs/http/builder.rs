@@ -7,8 +7,6 @@
 //! that is not JSON fails as a bad gateway. A stalled head or body is
 //! unavailable, but a slow body arrives intact under a longer request timeout.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::time::Duration;
 
 use ::http::header::ETAG;

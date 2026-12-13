@@ -6,8 +6,6 @@
 //!   so `invalid` rather than that failure shows the backend stopped reading
 //!   rows once they passed the limit.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::sql::store;
 use omnia_sdk::sql::types::{Error, ResultSet, Value};
 

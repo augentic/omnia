@@ -8,8 +8,6 @@
 //! `Deadline` entry the delivery arrived with, which reaches it as sent. The
 //! router then replies `handled` to that address.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::time::SystemTime;
 
 use omnia_sdk::messaging::types::{Client, Message};

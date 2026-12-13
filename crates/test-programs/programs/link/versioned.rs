@@ -2,8 +2,6 @@
 //! names wasmtime's semver-compatible lookup takes for one, so the link suite
 //! can pin that a call reaches an export by its exact name.
 
-#![cfg(target_arch = "wasm32")]
-
 wit_bindgen::generate!({
     world: "versioned",
     path: "wit-versioned",

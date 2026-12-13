@@ -10,8 +10,8 @@ This example deploys two guests from a manifest, so build and run stay manual:
 
 ```bash
 # build the guests
-cargo build --example http-routing-a-wasm --target wasm32-wasip3
-cargo build --example http-routing-b-wasm --target wasm32-wasip3
+cargo build -p example-guests --example http-routing-a-wasm --target wasm32-wasip3
+cargo build -p example-guests --example http-routing-b-wasm --target wasm32-wasip3
 
 # run the host — the manifest path is compiled in (runtime! `manifest:`),
 # so a bare `run` works from any directory

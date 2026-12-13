@@ -1,5 +1,5 @@
 //! The transport-neutral handlers a guest registers, and the router that
-//! serves them over HTTP, messaging, and the command line.
+//! serves them over HTTP, messaging, WebSocket, and the command line.
 
 use std::error::Error;
 use std::future::Future;
@@ -11,6 +11,7 @@ use serde::de::DeserializeOwned;
 #[cfg(feature = "command")]
 use crate::command::program::{Commands, Program};
 use crate::messaging::{Delivery, Message, Topics};
+use crate::websocket::{Event, Events};
 
 /// Transport-neutral invocation metadata.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -163,13 +164,14 @@ where
     }
 }
 
-/// HTTP routes, messaging topics, and subcommands awaiting their [`Router`].
+/// HTTP routes, messaging topics, a WebSocket handler, and subcommands
+/// awaiting their [`Router`].
 ///
 /// A module registers its paths, topics, and subcommands on one of these and
 /// the guest merges them (`Handlers::from([..])` or [`merge`](Self::merge)),
 /// closing the whole with [`into_router`](Self::into_router). Two handlers
-/// for one path and method, one topic, or one subcommand are refused when
-/// they meet.
+/// for one path and method, one topic, one subcommand, or WebSocket events
+/// are refused when they meet.
 ///
 /// # Examples
 ///
@@ -198,6 +200,7 @@ pub struct Handlers {
     #[cfg(feature = "http")]
     pub(crate) http: axum::Router,
     topics: Topics,
+    websocket: Events,
     #[cfg(feature = "command")]
     pub(crate) commands: Commands,
 }
@@ -287,29 +290,52 @@ impl Handlers {
         self
     }
 
-    /// Take every route, topic, and subcommand of `other`.
+    /// Register the handler for every WebSocket event the deployment routes to the guest.
+    ///
+    /// The handler takes the whole [`Event`], as `async fn(Event)` or
+    /// `async fn(Context, Event)`, and reads the event's route and connection
+    /// there. Its output is dropped: it answers a peer by sending through a
+    /// [`Client`](crate::websocket::Client). The [`Context`] reads its
+    /// metadata from the event's.
+    ///
+    /// # Panics
+    ///
+    /// Panics when a WebSocket handler is already registered.
+    pub fn websocket<F, M>(mut self, handler: F) -> Self
+    where
+        F: Handler<Event, M>,
+        M: 'static,
+    {
+        self.websocket = self.websocket.register(handler);
+        self
+    }
+
+    /// Take every route, topic, subcommand, and WebSocket handler of `other`.
     ///
     /// # Panics
     ///
     /// Panics when a path of `other` overlaps an existing route for the same
-    /// method, or a topic or subcommand of `other` is already registered.
+    /// method, or a topic, subcommand, or WebSocket handler of `other` is
+    /// already registered.
     pub fn merge(self, other: Self) -> Self {
         Self {
             #[cfg(feature = "http")]
             http: self.http.merge(other.http),
             topics: self.topics.merge(other.topics),
+            websocket: self.websocket.merge(other.websocket),
             #[cfg(feature = "command")]
             commands: self.commands.merge(other.commands),
         }
     }
 
     /// Close the handlers into the [`Router`] that serves HTTP requests,
-    /// dispatches messaging deliveries, and runs argv.
+    /// dispatches messaging deliveries and WebSocket events, and runs argv.
     pub fn into_router(self) -> Router {
         Router {
             #[cfg(feature = "http")]
             http: self.http,
             topics: self.topics,
+            websocket: self.websocket,
             #[cfg(feature = "command")]
             program: Program::new(self.commands),
         }
@@ -324,10 +350,11 @@ impl<const N: usize> From<[Self; N]> for Handlers {
 
 // links to `command`-only methods take an anchor, which resolves without the feature
 /// A finished router, ready to serve HTTP requests, dispatch messaging
-/// deliveries, and run argv.
+/// deliveries and WebSocket events, and run argv.
 ///
 /// [`Handlers::into_router`] is the one way to build it: every route, topic,
-/// and subcommand is registered on a [`Handlers`] first. With the `command`
+/// subcommand, and the WebSocket handler is registered on a [`Handlers`]
+/// first. With the `command`
 /// feature the router is also the program clap shows around its subcommands:
 /// [`name`](Self#method.name), [`version`](Self#method.version),
 /// [`about`](Self#method.about), and [`env_prefix`](Self#method.env_prefix)
@@ -339,6 +366,7 @@ pub struct Router {
     #[cfg(feature = "http")]
     pub(crate) http: axum::Router,
     topics: Topics,
+    pub(crate) websocket: Events,
     #[cfg(feature = "command")]
     pub(crate) program: Program,
 }

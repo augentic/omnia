@@ -6,8 +6,6 @@
 //! - Handle JSON request/response bodies
 //! - Integrate OpenTelemetry tracing
 
-#![cfg(target_arch = "wasm32")]
-
 use axum::routing::get;
 use axum::{Json, Router};
 use serde_json::{Value, json};

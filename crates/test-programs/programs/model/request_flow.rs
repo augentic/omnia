@@ -10,8 +10,6 @@
 //! - Over the raw bindings, a nested directory descriptor is not an
 //!   authorized mount root, and a lend of it is `denied`.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::model::{Effort, Generation, Request, Tool, WorkerGrant, types};
 use omnia_sdk::wit_stream;
 use test_programs::{lookup, raw_model, raw_request, user, verdict_format};

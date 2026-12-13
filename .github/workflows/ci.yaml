@@ -16,7 +16,7 @@ jobs:
     secrets: inherit
     with:
       targets: wasm32-wasip3
-      wasm-packages: omnia-sdk omnia-guest-macros omnia-test test-programs examples
+      wasm-packages: omnia-sdk omnia-guest-macros omnia-test test-programs example-guests
 
   # Mirrors `wit-verify` in mise.toml. A package starts private on ghcr.io, so
   # reading its releases takes a login.

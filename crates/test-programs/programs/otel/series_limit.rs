@@ -1,8 +1,6 @@
 //! One counter added to under 2,001 label values, one past the most
 //! attribute sets the host keeps for a metric.
 
-#![cfg(target_arch = "wasm32")]
-
 use opentelemetry::{KeyValue, global};
 
 omnia_sdk::command::export!(scenario);

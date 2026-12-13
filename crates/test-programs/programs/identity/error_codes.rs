@@ -3,8 +3,6 @@
 //! suite's faulting backend fails `get-token` by identity name, and an
 //! untyped failure keeps its message.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::Result;
 use omnia_sdk::identity::{self, AccessToken};
 use test_programs::{expect_code, fails_with};

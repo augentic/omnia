@@ -18,8 +18,6 @@
 //! - The unstable `uploads` and `presign` interfaces link, and the default
 //!   answers each call with `unsupported`.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::fmt::Debug;
 
 use omnia_sdk::blobstore::container::{ByteRange, Container, Content, Listing};

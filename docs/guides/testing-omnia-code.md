@@ -26,7 +26,7 @@ omnia-test = { version = "0.39", features = ["host"] }
 omnia-test = { version = "0.39", features = ["build"] }
 ```
 
-The target gate on the dev line keeps the runtime out of the component's build. Without `contract`, the crate is also empty on `wasm32`, so an ungated line resolves on both targets and contributes nothing to the component. The `build` line stays `std`-only by contract (omnia's CI guards its dependency tree), so it never pulls the runtime into a `build.rs`.
+The target gate on the dev line keeps the runtime out of the component's build. On `wasm32` the crate leaves out the `host` harness, so an ungated line resolves on both targets and contributes nothing to the component. The `build` line stays `std`-only by contract (omnia's CI guards its dependency tree), so it never pulls the runtime into a `build.rs`.
 
 ## Handler tests: the component over scripted backends
 

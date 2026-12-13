@@ -2,8 +2,6 @@
 //! names issue distinct tokens, and a token's expiry arrives as the instant
 //! it lapses.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::time::Duration;
 
 use omnia_sdk::Result;

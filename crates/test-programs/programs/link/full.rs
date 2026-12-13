@@ -1,8 +1,6 @@
 //! Imports both `omnia-test:link/ops` functions, so its dispatch wiring must
 //! extend whatever subset an earlier-assembled importer already wired.
 
-#![cfg(target_arch = "wasm32")]
-
 wit_bindgen::generate!({
     world: "full",
     path: "wit",

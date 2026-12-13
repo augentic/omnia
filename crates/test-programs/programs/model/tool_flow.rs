@@ -9,8 +9,6 @@
 //!   timeout.
 //! - A result with an unknown id is dropped, not fatal.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::model::{Request, ToolCall, completion, types};
 use omnia_sdk::wit_stream;
 use test_programs::{lookup, raw_model, raw_request, user};

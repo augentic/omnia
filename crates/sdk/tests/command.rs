@@ -2,7 +2,7 @@
 //! completions, the projector, the router's subcommands, and the exit
 //! boundary.
 
-#![cfg(all(not(target_arch = "wasm32"), feature = "command"))]
+#![cfg(feature = "command")]
 
 mod support;
 

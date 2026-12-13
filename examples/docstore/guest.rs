@@ -1,8 +1,6 @@
 //! CRUD on an `omnia:docstore` `stops` collection, plus one query endpoint
 //! with filters, sorting, a limit, and cursor pagination.
 
-#![cfg(target_arch = "wasm32")]
-
 use anyhow::{Context, Result};
 use axum::Json;
 use axum::extract::{Path, Query};

@@ -1,8 +1,6 @@
 //! Stores each POSTed body in an `omnia:keyvalue` bucket, then updates the
 //! entry only while it holds the revision it was read at.
 
-#![cfg(target_arch = "wasm32")]
-
 use anyhow::Context;
 use axum::Json;
 use axum::routing::post;

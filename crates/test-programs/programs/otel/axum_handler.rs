@@ -3,8 +3,6 @@
 //! `scope` and its export awaits; the guest build checks the bound, and the
 //! run exports the span through that same function.
 
-#![cfg(target_arch = "wasm32")]
-
 use axum::handler::Handler;
 use tracing::Level;
 

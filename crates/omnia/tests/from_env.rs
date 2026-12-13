@@ -2,8 +2,6 @@
 //! over a scripted lookup, and `load_env` over the variables cargo sets in
 //! every test process.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::cell::RefCell;
 use std::time::Duration;
 

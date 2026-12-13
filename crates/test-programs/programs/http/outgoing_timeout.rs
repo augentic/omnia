@@ -5,8 +5,6 @@
 //! timeout or a bare connection failure, and the short body's bytes arrive
 //! before the code does.
 
-#![cfg(target_arch = "wasm32")]
-
 use http::{Method, Request};
 use omnia_sdk::config;
 use wasip3::http::client;

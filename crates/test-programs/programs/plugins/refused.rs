@@ -7,8 +7,6 @@
 //! conflict is the case `conflict`, whose detail reads
 //! `found=<digest> current=<digest|none>`.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::plugins::types::Error;
 use omnia_sdk::plugins::{File, Release, Source, loader};
 

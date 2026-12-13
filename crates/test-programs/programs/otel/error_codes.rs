@@ -5,8 +5,6 @@
 //! - The suite's faulting backend fails the rest by the name of the first
 //!   span or metric.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::otel::metrics::{
     self, Exemplar, Gauge, Metric, MetricData, Number, NumberDataPoint, ScopeMetrics,
 };

@@ -4,8 +4,6 @@
 //! boundary (and traps on failure); the host side asserts wire fidelity and
 //! filesystem effects.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::fs;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

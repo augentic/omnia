@@ -6,8 +6,6 @@
 //! broker on that topic, which the suite's broker fails with that code, and
 //! passes the host's error up.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::messaging::{self, Delivery, Message};
 use omnia_sdk::{Context, Error, Handlers, Router};
 use serde_json::Value;

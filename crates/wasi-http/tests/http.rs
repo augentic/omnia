@@ -8,8 +8,6 @@
 //! what it observes across the boundary (and traps on failure); the host side
 //! asserts what reached the origin and what the handler answered.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;

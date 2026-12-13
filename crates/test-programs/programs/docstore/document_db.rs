@@ -2,8 +2,6 @@
 //! `omnia:docstore` and its backend meet the contract. Filters at the limits
 //! then pin the host's limits to the SDK's.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::iter;
 
 use omnia_sdk::docstore::collection::Collection;

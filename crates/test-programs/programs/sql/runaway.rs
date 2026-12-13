@@ -8,8 +8,6 @@
 //! - A running query in a transaction, dropped and then followed by the
 //!   transaction itself, is interrupted, and the transaction rolls back.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::pin::pin;
 
 use futures::future::{self, Either};

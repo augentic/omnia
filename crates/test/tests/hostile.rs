@@ -3,8 +3,6 @@
 //! grows its memory stops at `MAX_MEMORY_BYTES`, and the looping one traps
 //! once a `MAX_FUEL` budget runs out.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::thread;
 use std::time::Duration;
 

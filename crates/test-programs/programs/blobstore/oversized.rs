@@ -6,8 +6,6 @@
 //! - A declared size past the limit is `invalid` before anything is read.
 //! - A write of exactly the limit is stored.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::blobstore::container::Container;
 use omnia_sdk::blobstore::store;
 use omnia_sdk::blobstore::types::{Attributes, Conflict, Error, Stored};

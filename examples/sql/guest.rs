@@ -1,8 +1,6 @@
 //! CRUD over one `agency` table in the `default` `omnia:sql` database, with
 //! `$1`, `$2`, ... placeholders and rows decoded through `FromRow`.
 
-#![cfg(target_arch = "wasm32")]
-
 use anyhow::{Context, Result};
 use axum::Json;
 use axum::extract::Path;

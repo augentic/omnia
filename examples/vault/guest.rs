@@ -1,8 +1,6 @@
 //! Stores each POSTed body as a secret in the deployment's `default`
 //! `omnia:vault` locker and reads it back by name.
 
-#![cfg(target_arch = "wasm32")]
-
 use anyhow::{Context, anyhow};
 use axum::Json;
 use axum::routing::post;

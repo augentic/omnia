@@ -14,7 +14,7 @@ Everything here uses in-memory defaults — no databases, brokers, or credential
 A **guest** is your application logic, compiled to a WebAssembly component (a `.wasm` file). Build the HTTP example guest:
 
 ```bash
-cargo build --example http-wasm --target wasm32-wasip3
+cargo build -p example-guests --example http-wasm --target wasm32-wasip3
 ```
 
 This produces `target/wasm32-wasip3/debug/examples/http_wasm.wasm` (note: the file name uses underscores).
@@ -97,7 +97,7 @@ async fn handler(body: Bytes) -> omnia_sdk::Result<Json<Value>> {
 The in-memory backend serves only the buckets `KEYVALUE_BUCKETS` declares, `default` when it is unset. The example opens `omnia_bucket`, so build and run it the same way with that bucket declared:
 
 ```bash
-cargo build --example keyvalue-wasm --target wasm32-wasip3
+cargo build -p example-guests --example keyvalue-wasm --target wasm32-wasip3
 KEYVALUE_BUCKETS=omnia_bucket cargo run --example keyvalue -- run ./target/wasm32-wasip3/debug/examples/keyvalue_wasm.wasm
 curl -X POST http://localhost:8080 -d '"some data"'
 ```

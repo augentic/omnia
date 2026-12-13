@@ -5,8 +5,6 @@
 //! precondition as it moves one. It cannot check one under `unchecked/` and
 //! answers `unsupported`, which the rows accept.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_test::contract::vcs;
 
 omnia_sdk::command::export!(scenario);

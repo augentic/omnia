@@ -4,8 +4,6 @@
 //! `http-request-denied` however it is spelled, whether the guest names it
 //! or a redirect from `localhost` leads there.
 
-#![cfg(target_arch = "wasm32")]
-
 use http::{Method, Request, StatusCode};
 use omnia_sdk::config;
 use wasip3::http::types::ErrorCode;

@@ -11,8 +11,6 @@
 //! reach (deregistration) and racing loads, whose interleaving a host caller
 //! controls, drive [`PluginLoader`] host-side over the same runtime.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 mod support;
 
 use std::path::{Path, PathBuf};

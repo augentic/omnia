@@ -12,8 +12,6 @@
 //! - A dangling or missing subpath is `not-found` for `open`, and `init`
 //!   lays a missing one down.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::vcs::store;
 use omnia_sdk::vcs::types::{Error, Location};
 use wasip3::filesystem::preopens;

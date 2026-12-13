@@ -33,7 +33,8 @@ pub use crate::handler::{Context, Handler, Handlers, Metadata, Router};
 /// `export!` that binds a type to it.
 ///
 /// A guest that routes deliveries by topic binds its [`Router`] with
-/// [`messaging::export!`] instead.
+/// [`messaging::export!`] instead, and one that registers a WebSocket handler
+/// binds it with [`websocket::export!`].
 pub mod exports {
     /// `omnia:messaging/incoming-handler`, for a guest that settles every
     /// delivery itself.
@@ -120,7 +121,6 @@ pub mod exports {
 }
 
 // the path the transport `export!` macros reach the WASI exports through
-#[cfg(all(target_arch = "wasm32", target_os = "wasi"))]
 #[doc(hidden)]
 pub use wasip3;
 

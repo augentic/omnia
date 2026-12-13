@@ -9,8 +9,6 @@
 //! - `log_all` and `status_all` walk 1,001 entries, whole and in order.
 //! - A path no preopen answers is `denied` before the host is called.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::vcs::{self, ChangeKind};
 use test_programs::fails_with;
 use wasip3::filesystem::preopens;

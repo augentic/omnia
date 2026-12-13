@@ -6,8 +6,6 @@
 //! `IdentityDefault` runs against `Issuer`, a loopback token server the suite
 //! scripts.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

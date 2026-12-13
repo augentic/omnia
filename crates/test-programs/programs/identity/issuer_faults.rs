@@ -2,8 +2,6 @@
 //! reaches the guest as `unavailable` each time: a `BadGateway`, not the
 //! `ServerError` of an `other` failure.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::identity::{self, DEFAULT};
 
 omnia_sdk::command::export!(scenario);

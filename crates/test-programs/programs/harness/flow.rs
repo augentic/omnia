@@ -10,8 +10,6 @@
 //! - A delivery on `items.refresh` announces the item id it carries on
 //!   `items.refreshed`, keyed by that id, and an empty one is rejected.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::time::Duration;
 
 use axum::Router;

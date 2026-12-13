@@ -7,8 +7,6 @@
 //! records each key it is asked for. A malformed `CONFIG_KEYS` is refused
 //! before any guest runs.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::sync::{Arc, Mutex};
 
 use futures::FutureExt as _;

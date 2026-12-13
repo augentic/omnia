@@ -1,6 +1,6 @@
 # Examples
 
-Most of Omnia's capabilities have a runnable example here; `omnia:vcs` and `omnia:plugins` have none yet. Each example is a **guest** (a WASI component compiled to `.wasm`, holding the application logic) plus a **runtime** (a native binary that loads the guest and provides its capabilities).
+Most of Omnia's capabilities have a runnable example here; `omnia:vcs` and `omnia:plugins` have none yet. Each example is a **guest** (a WASI component compiled to `.wasm`, holding the application logic) plus a **runtime** (a native binary that loads the guest and provides its capabilities). The guests belong to the `example-guests` package ([`guests/Cargo.toml`](guests/Cargo.toml)) and the runtimes to the `examples` package ([`Cargo.toml`](Cargo.toml)), with both files of an example in its own directory.
 
 ## Quick start
 
@@ -13,7 +13,7 @@ make example http
 Or use Cargo directly, for debugging. These are the two steps behind `make example <name>`: build the `<name>-wasm` guest, then run the `<name>` host against it.
 
 ```bash
-cargo build --example http-wasm --target wasm32-wasip3
+cargo build -p example-guests --example http-wasm --target wasm32-wasip3
 cargo run --example http -- -v run ./target/wasm32-wasip3/debug/examples/http_wasm.wasm
 ```
 

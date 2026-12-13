@@ -1,8 +1,6 @@
 //! The `omnia_test::contract::identity` rows over the `default` identity, so
 //! the host's `omnia:identity` and its backend meet the contract.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::identity::{self, DEFAULT};
 use omnia_test::contract::identity as rows;
 

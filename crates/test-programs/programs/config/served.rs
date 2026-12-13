@@ -5,8 +5,6 @@
 //! served pairs alone. Each bare name is read twice, so the suite can count
 //! the host's warnings for it.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::config::{self, entries};
 
 omnia_sdk::command::export!(scenario);

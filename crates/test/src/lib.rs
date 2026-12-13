@@ -1,23 +1,16 @@
 #![doc = include_str!("../README.md")]
+
+#[cfg(feature = "build")]
+pub mod build;
 #[cfg(feature = "contract")]
 pub mod contract;
+// the runtime and the hosts it links do not build for wasm32
+#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+pub mod host;
+mod script;
 
-cfg_select! {
-    not(target_arch = "wasm32") => {
-        mod script;
-
-        #[cfg(feature = "build")]
-        pub mod build;
-        #[cfg(feature = "host")]
-        pub mod host;
-
-        pub use script::{Exchange, Seen, SeenFormat, SeenWorker};
-    }
-    _ => {
-        // Name `futures` so a wasm build of `host` alone does not report it
-        // unused. The native host is what enables it, and on wasm only the
-        // contract rows call it.
-        #[cfg(all(feature = "host", not(feature = "contract")))]
-        use futures as _;
-    }
-}
+// `host` enables `futures` on every target, and on wasm32 only the contract
+// rows use it
+#[cfg(all(target_arch = "wasm32", feature = "host", not(feature = "contract")))]
+use futures as _;
+pub use script::{Exchange, Seen, SeenFormat, SeenWorker};

@@ -1,37 +1,16 @@
-//! Broadcasts each POSTed message to every connected WebSocket client through
-//! `omnia:websocket`, and prints the events clients send.
+//! Relays each message a WebSocket client sends to every other connected
+//! client through `omnia:websocket`.
 
-#![cfg(target_arch = "wasm32")]
-
-use axum::Json;
-use axum::routing::post;
-use omnia_sdk::websocket::types::Error;
-use omnia_sdk::websocket::{self, Event, Message};
+use omnia_sdk::websocket::{self, Event};
 use omnia_sdk::{Handlers, Router};
-use serde_json::{Value, json};
 
-omnia_sdk::http::export!(router);
+omnia_sdk::websocket::export!(router);
 
 fn router() -> Router {
-    Handlers::new().route("/", post(send_message)).into_router()
+    Handlers::new().websocket(relay).into_router()
 }
 
-#[omnia_sdk::otel::instrument]
-async fn send_message(message: String) -> omnia_sdk::Result<Json<Value>> {
+async fn relay(event: Event) -> omnia_sdk::Result<()> {
     let client = websocket::default().await?;
-    client.broadcast(Message::Text(message), &[]).await?;
-
-    Ok(Json(json!({
-        "message": "event sent"
-    })))
-}
-
-struct WebSocket;
-omnia_sdk::exports::websocket::export!(WebSocket);
-
-impl omnia_sdk::exports::websocket::incoming_handler::Guest for WebSocket {
-    async fn handle(event: Event) -> Result<(), Error> {
-        tracing::info!("received event: {event:?}");
-        Ok(())
-    }
+    client.broadcast(event.message, &[&event.connection]).await
 }

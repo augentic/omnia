@@ -20,8 +20,6 @@
 //! - Helper queries list in id order, filter, sort with type rank, and
 //!   paginate, and a filter `Filter::check` refuses fails `find` as `invalid`.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::iter;
 
 use omnia_sdk::docstore::collection::{Collection, Condition, Filter, SortField, Test, Value};

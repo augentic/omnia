@@ -2,8 +2,6 @@
 //! with no usage: the last user turn under the echo default, or a script
 //! answering `second`.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::model::Request;
 use test_programs::user;
 

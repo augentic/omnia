@@ -7,11 +7,9 @@
 //! The router names its target with the leading argument (`"responder"`), which
 //! the host reads and forwards through.
 
-#![cfg(target_arch = "wasm32")]
-
 wit_bindgen::generate!({
     world: "router",
-    path: "guest-link/wit",
+    path: "../guest-link/wit",
 });
 
 struct Router;

@@ -4,8 +4,6 @@
 //! boundary (and traps on failure); the host side seeds a container and
 //! asserts what persisted after the run.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::ops::Range;
 use std::sync::Arc;
 

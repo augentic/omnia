@@ -3,8 +3,6 @@
 //! computes: the guest timeout, which only the epoch can enforce, and an
 //! instruction budget.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::hint::black_box;
 
 use omnia_sdk::exports::messaging::incoming_handler::Guest;

@@ -7,11 +7,9 @@
 //! The host instantiates this guest fresh for every dispatched call
 //! (instance-per-call) and discards it afterwards.
 
-#![cfg(target_arch = "wasm32")]
-
 wit_bindgen::generate!({
     world: "responder",
-    path: "guest-link/wit",
+    path: "../guest-link/wit",
 });
 
 struct Responder;

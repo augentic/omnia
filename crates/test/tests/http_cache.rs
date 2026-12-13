@@ -5,8 +5,6 @@
 //! portable. The guest asserts the responses and refusals it sees; this side
 //! asserts what reached the origin and what the bucket kept.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::sync::Arc;
 use std::time::Duration;
 

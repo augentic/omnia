@@ -18,8 +18,6 @@
 //! the handshake, and the guest sees `tls-certificate-error` rather than a
 //! bare connection failure.
 
-#![cfg(target_arch = "wasm32")]
-
 use http::{Method, Request, StatusCode};
 use omnia_sdk::config;
 use wasip3::http::types::ErrorCode;

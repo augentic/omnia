@@ -10,8 +10,6 @@
 //! - A `matches` write takes any lifetime. A delete with a revision removes
 //!   only the entry it names, and otherwise conflicts with the entry found.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::keyvalue::bucket::Bucket;
 use omnia_sdk::keyvalue::types::{Conflict, Error, Lifetime, Precondition, Revision};
 use omnia_sdk::keyvalue::{keys, store};

@@ -2,8 +2,6 @@
 //! statement binding, row decoding, tokens, and JSON codecs. Every helper
 //! that calls the host is a `test-programs` guest instead.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 

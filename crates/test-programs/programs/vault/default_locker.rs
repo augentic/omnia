@@ -6,8 +6,6 @@
 //!   order.
 //! - `kept` is left for the host to read back.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::vault;
 
 omnia_sdk::command::export!(scenario);

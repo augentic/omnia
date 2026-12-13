@@ -4,33 +4,13 @@
 //! It uses the `omnia-sdk` helpers: a tool-less schema completion, lending the
 //! `.` mount through `grants.workspace` when the host preopened one.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::model::{Exhausted, Format, Message, Reply, Request, Schema};
-use wasip3::exports::cli::run::Guest;
 use wasip3::filesystem::preopens;
 
-struct CliGuest;
-
-wasip3::cli::command::export!(CliGuest);
-
-impl Guest for CliGuest {
-    async fn run() -> Result<(), ()> {
-        println!("{}", default_completion().await);
-        Ok(())
-    }
-}
-
-fn render(outcome: omnia_sdk::Result<Result<Reply, Exhausted>>) -> String {
-    match outcome {
-        Ok(Ok(reply)) => reply.answer,
-        Ok(Err(exhausted)) => format!("no answer: {exhausted}"),
-        Err(error) => format!("error: {error:?}"),
-    }
-}
+omnia_sdk::command::export!(run);
 
 // a tool-less schema completion, lending the `.` mount when the host preopened one
-async fn default_completion() -> String {
+async fn run() {
     let workspace =
         preopens::get_directories().iter().any(|(_, name)| name == ".").then(|| ".".to_owned());
 
@@ -46,5 +26,13 @@ async fn default_completion() -> String {
         .maybe_workspace(workspace)
         .build();
 
-    render(request.complete().await)
+    println!("{}", render(request.complete().await));
+}
+
+fn render(outcome: omnia_sdk::Result<Result<Reply, Exhausted>>) -> String {
+    match outcome {
+        Ok(Ok(reply)) => reply.answer,
+        Ok(Err(exhausted)) => format!("no answer: {exhausted}"),
+        Err(error) => format!("error: {error:?}"),
+    }
 }

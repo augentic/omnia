@@ -3,8 +3,6 @@
 //! observes. A guest that blocks on the host also runs in a pool of one
 //! instance.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::time::Duration;
 
 use omnia::{ExitStatus, GuestId, RuntimeOptions, SourceSpec};

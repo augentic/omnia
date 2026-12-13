@@ -14,8 +14,6 @@
 //! - Every candidate is rejected: the backend's round budget ends the
 //!   completion as `exhausted`, the outcome the question answers with.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::future::ready;
 
 use omnia_sdk::model::{Budget, Candidate, Question, Request, ToolCall, Tools};

@@ -111,29 +111,25 @@ Semantics to keep in mind when moving from the default to a broker: the in-memor
 
 ## WebSockets
 
-The `omnia:websocket` interface is the same trigger shape pointed at WebSocket connections. The host (`WasiWebSocket`, default backend `WebSocketDefault`, a tungstenite server on `WEBSOCKET_ADDR`) accepts connections, names each with an opaque id, and delivers every message a peer sends to the guest's exported `incoming-handler`. Each message's route is the path its client connected on: the path's segments joined by dots, leaving out the query string and any empty segment, with each segment as the client sent it. A client at `/` sends a message with no route. A message is text or binary, and travels in a frame of that type. A guest connects a `Client` with `websocket::connect`, sends to the connections it names with `Client::send`, and reaches every open one with `Client::broadcast`. The handler fails with the wire `types::Error`, so inside it the generated `connections` and `broadcast` calls, which fail with that same type, do the sending:
+The `omnia:websocket` interface is the same trigger shape pointed at WebSocket connections. The host (`WasiWebSocket`, default backend `WebSocketDefault`, a tungstenite server on `WEBSOCKET_ADDR`) accepts connections, names each with an opaque id, and delivers every message a peer sends to the guest's exported `incoming-handler`. Each message's route is the path its client connected on: the path's segments joined by dots, leaving out the query string and any empty segment, with each segment as the client sent it. A client at `/` sends a message with no route. A message is text or binary, and travels in a frame of that type. A guest connects a `Client` with `websocket::connect`, sends to the connections it names with `Client::send`, and reaches every open one with `Client::broadcast`. It receives through its `Router`: `Handlers::websocket` registers one handler for every event the deployment routes to the guest, and `omnia_sdk::websocket::export!` binds the router fn:
 
 ```rust,noplayground
-use omnia_sdk::websocket::types::{Client, Error};
-use omnia_sdk::websocket::{self, Event, Message, connections};
+use omnia_sdk::websocket::{self, Event, Message};
+use omnia_sdk::{Handlers, Router};
 
-// Push text to every connected client
-let ws = websocket::default().await?;
-ws.broadcast(Message::Text(payload), &[]).await?;
+omnia_sdk::websocket::export!(router);
 
-// Receive inbound messages
-struct WebSocket;
-omnia_sdk::exports::websocket::export!(WebSocket);
+fn router() -> Router {
+    Handlers::new().websocket(echo).into_router()
+}
 
-impl omnia_sdk::exports::websocket::incoming_handler::Guest for WebSocket {
-    async fn handle(event: Event) -> Result<(), Error> {
-        // react, or echo back to the sender
-        let ws = Client::connect(websocket::DEFAULT.to_owned()).await?;
-        connections::send(&ws, vec![event.connection], event.message).await
-    }
+// echo each message back to its sender
+async fn echo(event: Event) -> omnia_sdk::Result<()> {
+    let ws = websocket::default().await?;
+    ws.send(&[&event.connection], event.message).await
 }
 ```
 
-`omnia_sdk::exports::websocket::export!` runs each event inside the guest telemetry scope. The host sets each event's `deadline` to when it stops waiting for `handle`.
+The handler takes the whole `Event`, so it reads the sender's `connection` and the event's `route` there, and takes a `Context` first when it reads the event's metadata or `deadline`. The host sets each event's `deadline` to when it stops waiting. Each event runs inside the guest telemetry scope. A handler's error leaves the connection open, and the host logs it under its class: `websocket::handle` documents how an `omnia_sdk::Error` maps to one. A guest that handles every event itself implements `omnia_sdk::exports::websocket::incoming_handler::Guest` and binds it with `omnia_sdk::exports::websocket::export!`, which runs each event inside the same scope.
 
-The [`websocket`](../../examples/websocket/) example pairs an HTTP control endpoint (POST a message) with a WebSocket broadcast to all connected clients. In manifests, `routes.websocket` entries use the same pattern syntax as messaging routes. A client at `/` reaches only a deployment without routes.
+The [`websocket`](../../examples/websocket/) example relays each message a client sends to every other connected client with `Client::broadcast`. In manifests, `routes.websocket` entries use the same pattern syntax as messaging routes. A client at `/` reaches only a deployment without routes.

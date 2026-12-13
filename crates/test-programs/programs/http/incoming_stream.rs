@@ -10,8 +10,6 @@
 //!   first.
 //! - `/stream/trap` writes one chunk, then traps.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::convert::Infallible;
 use std::task::Poll;
 use std::thread;

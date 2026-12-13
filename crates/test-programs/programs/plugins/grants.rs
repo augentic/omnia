@@ -5,8 +5,6 @@
 //! package outside the grants it would run under is denied, naming the
 //! package.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::plugins::types::Error;
 use omnia_sdk::plugins::{File, Source, loader};
 
