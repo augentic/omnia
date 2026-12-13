@@ -106,7 +106,7 @@ The default backend answers every completion with its own prompt: the last messa
 For tests, CI, and local development of model guests, define an inline `ModelClient` impl that returns a fixed answer — no network, no credentials, fully deterministic, and (unlike an echo) able to satisfy `format::schema` (see the recipe in [Testing Policy](testing-policy.md#scenario-backends)). The [`model` example](../../examples/model/) serves its fixed schema answer that way:
 
 ```bash
-cargo build --example model-wasm --target wasm32-wasip3
+cargo build -p example-guests --example model-wasm --target wasm32-wasip3
 cargo run --example model
 ```
 

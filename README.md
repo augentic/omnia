@@ -21,7 +21,7 @@ Requires **Rust 1.100+** (`rust-toolchain.toml` installs `wasm32-wasip3` automat
 ```bash
 rustup update stable
 git clone https://github.com/augentic/omnia && cd omnia
-cargo build --example http-wasm --target wasm32-wasip3
+cargo build -p example-guests --example http-wasm --target wasm32-wasip3
 cargo run --example http -- -v run ./target/wasm32-wasip3/debug/examples/http_wasm.wasm
 
 # in another terminal, once "omnia ready" is logged

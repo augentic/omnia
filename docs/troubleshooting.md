@@ -6,14 +6,14 @@ Common failures and their fixes, grouped by when they bite. If your problem isn'
 
 ### `can't find the wasm file` / the guest built with the wrong name
 
-Guest binaries use **underscores**, even when the cargo target uses hyphens: `cargo build --example http-wasm` produces `http_wasm.wasm`, not `http-wasm.wasm`. Check `target/wasm32-wasip3/debug/examples/` for the actual name.
+Guest binaries use **underscores**, even when the cargo target uses hyphens: `cargo build -p example-guests --example http-wasm` produces `http_wasm.wasm`, not `http-wasm.wasm`. Check `target/wasm32-wasip3/debug/examples/` for the actual name.
 
 ### Building the whole workspace for `wasm32-wasip3` fails
 
 Expected. Native host crates (wasmtime, tokio, backends) don't compile for the wasm target. Build guest targets explicitly:
 
 ```bash
-cargo build --example <name>-wasm --target wasm32-wasip3
+cargo build -p example-guests --example <name>-wasm --target wasm32-wasip3
 ```
 
 never `cargo build --workspace --target wasm32-wasip3`.

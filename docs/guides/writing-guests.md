@@ -48,7 +48,7 @@ Build a guest with:
 ```bash
 cargo build -p my-guest --target wasm32-wasip3
 # or for an in-repo example:
-cargo build --example <name>-wasm --target wasm32-wasip3
+cargo build -p example-guests --example <name>-wasm --target wasm32-wasip3
 # output: target/wasm32-wasip3/debug/examples/<name>_wasm.wasm  (underscores)
 ```
 

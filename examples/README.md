@@ -13,7 +13,7 @@ make example http
 Or use Cargo directly, for debugging. These are the two steps behind `make example <name>`: build the `<name>-wasm` guest, then run the `<name>` host against it.
 
 ```bash
-cargo build --example http-wasm --target wasm32-wasip3
+cargo build -p example-guests --example http-wasm --target wasm32-wasip3
 cargo run --example http -- -v run ./target/wasm32-wasip3/debug/examples/http_wasm.wasm
 ```
 
