@@ -71,6 +71,7 @@ The same arguments fail the same way on every provider. Each failure is the shar
 - A document query whose filter `Filter::check` refuses fails with the code `invalid`.
 - A call on an object in a blob container that was never created fails with the code `not-found`.
 - A blob write past its declared size or its backend's limit fails with the code `invalid`, and stores nothing.
+- A blob read of more bytes than its backend's limit, or a copy or rename of an object larger than it, fails with the code `invalid`, and changes nothing.
 - A SQL query whose result passes its backend's limit fails with the code `invalid`, and returns no rows.
 - A request the provider does not serve fails with the code `unsupported`, and is never partly served. The [portable SQL dialect](sql.md#the-portable-dialect) and the [document query contract](docstore.md#query-contract) list what every provider serves.
 
@@ -84,6 +85,7 @@ Omnia enforces each rule in the layer this table names, so a backend owes only t
 | A filter past its limits is `invalid` | The SDK, before the query reaches the host. The host traps a guest that passes the raw `filter` constructors past the same limits. |
 | An uncreated container is `not-found` | Each blob backend. |
 | A blob write past its size or limit is `invalid` | The `omnia:blobstore` host, for every backend. |
+| A blob read of more bytes than its limit, or a copy or rename of a larger object, is `invalid` | The `omnia:blobstore` host, for every backend. |
 | A SQL result past its limit is `invalid` | The `omnia:sql` host, for every backend. |
 | An unserved request is `unsupported` | Each backend. |
 

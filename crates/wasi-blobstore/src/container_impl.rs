@@ -1,3 +1,4 @@
+use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -58,10 +59,20 @@ impl ContainerHandle {
 
     async fn duplicate(
         &self, name: String, dest: &Self, dest_name: String, when: Option<Precondition>,
+        limits: Limits,
     ) -> Result<std::result::Result<Stored, Conflict>> {
-        let Some(data) = self.inner.get_data(name.clone(), 0..u64::MAX).await? else {
+        let Some(object) = self.inner.object_info(name.clone()).await? else {
             return Err(self.missing(&name));
         };
+        within(format_args!("`{name}` is"), object.size, limits)?;
+
+        // one byte past the limit tells an object that grew since its size was
+        // read, without copying it cut short
+        let cap = limits.max_bytes.saturating_add(1);
+        let Some(data) = self.inner.get_data(name.clone(), 0..cap).await? else {
+            return Err(self.missing(&name));
+        };
+        within(format_args!("`{name}` grew to at least"), data.len() as u64, limits)?;
         dest.write(dest_name, data, when).await
     }
 
@@ -151,10 +162,13 @@ impl<T> HostContainerWithStore<T> for WasiBlobStore {
         range: Option<ByteRange>,
     ) -> Result<Option<Content>> {
         let container = ContainerHandle::lookup(accessor, &self_)?.inner;
+        let limits = accessor.with(|mut store| store.get().client.limits());
         let Some(object) = container.object_info(name.clone()).await? else {
             return Ok(None);
         };
-        let Some(bytes) = container.get_data(name, bounds(range, object.size)).await? else {
+        let range = bounds(range, object.size);
+        within(format_args!("reading `{name}` selects"), range.end - range.start, limits)?;
+        let Some(bytes) = container.get_data(name, range).await? else {
             return Ok(None);
         };
         let metadata = types::ObjectMetadata::from(object);
@@ -187,7 +201,9 @@ impl<T> HostContainerWithStore<T> for WasiBlobStore {
         let container = host.get().table.get(&self_)?.clone();
 
         // refuse what the backend cannot store
-        let refused = no_attributes(&attributes).and_then(|()| within(&name, size, limits));
+        let refused = no_attributes(&attributes).and_then(|()| {
+            size.map_or(Ok(()), |size| within(format_args!("`{name}` was put as"), size, limits))
+        });
         if let Err(refusal) = refused {
             data.close(&mut host)?;
             finished.close(&mut host)?;
@@ -254,7 +270,8 @@ impl<T> HostContainerWithStore<T> for WasiBlobStore {
     ) -> Result<std::result::Result<Stored, Conflict>> {
         let source = ContainerHandle::lookup(accessor, &self_)?;
         let dest = ContainerHandle::lookup(accessor, &dest)?;
-        source.duplicate(name, &dest, dest_name, when.map(Precondition::from)).await
+        let limits = accessor.with(|mut store| store.get().client.limits());
+        source.duplicate(name, &dest, dest_name, when.map(Precondition::from), limits).await
     }
 
     async fn rename(
@@ -278,7 +295,8 @@ impl<T> HostContainerWithStore<T> for WasiBlobStore {
             return Ok(Ok(Stored::from(object.etag)));
         }
 
-        let stored = source.duplicate(name.clone(), &dest, dest_name, when).await?;
+        let limits = accessor.with(|mut store| store.get().client.limits());
+        let stored = source.duplicate(name.clone(), &dest, dest_name, when, limits).await?;
         if stored.is_ok() {
             source.inner.remove(name).await?;
         }
@@ -291,14 +309,17 @@ impl<T> HostContainerWithStore<T> for WasiBlobStore {
     }
 }
 
-// the half-open range `range` selects in an object of `size` bytes
+// The half-open range `range` selects in an object of `size` bytes, clamped
+// to the object, so the host asks a backend for no byte past the size it
+// checked. A range past the end, or one that ends before it starts, is empty.
 const fn bounds(range: Option<ByteRange>, size: u64) -> Range<u64> {
-    match range {
-        None => 0..u64::MAX,
-        Some(ByteRange::Span((start, end))) => start..end,
-        Some(ByteRange::Offset(start)) => start..u64::MAX,
-        Some(ByteRange::Suffix(len)) => size.saturating_sub(len)..u64::MAX,
-    }
+    let (start, end) = match range {
+        None => (0, size),
+        Some(ByteRange::Span((start, end))) => (start, if end < size { end } else { size }),
+        Some(ByteRange::Offset(start)) => (start, size),
+        Some(ByteRange::Suffix(len)) => (size.saturating_sub(len), size),
+    };
+    (if start < end { start } else { end })..end
 }
 
 fn no_attributes(attributes: &Attributes) -> Result<()> {
@@ -318,14 +339,16 @@ fn no_attributes(attributes: &Attributes) -> Result<()> {
     Err(Error::Unsupported("this backend stores no object attributes".to_owned()))
 }
 
-fn within(name: &str, size: Option<u64>, limits: Limits) -> Result<()> {
-    match size {
-        Some(size) if size > limits.max_bytes => Err(Error::Invalid(format!(
-            "`{name}` was put as {size} bytes, past its backend's limit of {} bytes",
-            limits.max_bytes
-        ))),
-        _ => Ok(()),
+// Refuses a call that would make the host hold `bytes` past its backend's
+// limit. `what` leads the refusal, as in "`doc` is".
+fn within(what: fmt::Arguments<'_>, bytes: u64, limits: Limits) -> Result<()> {
+    if bytes <= limits.max_bytes {
+        return Ok(());
     }
+    Err(Error::Invalid(format!(
+        "{what} {bytes} bytes, past its backend's limit of {} bytes",
+        limits.max_bytes
+    )))
 }
 
 // a `Container` reports seconds, and the WIT carries milliseconds

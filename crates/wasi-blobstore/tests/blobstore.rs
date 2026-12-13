@@ -6,6 +6,7 @@
 
 use std::ops::Range;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use omnia::{ExitStatus, Provides};
 use omnia_test::host::{Backends, Deployment};
@@ -44,8 +45,8 @@ async fn blobstore_blob_store() {
 #[tokio::test]
 async fn blobstore_container() {
     let defaults = Backends::defaults().await;
-    let inner = defaults.blobstore.clone();
-    let backends = defaults.blobstore(Deferred(inner));
+    let probe = Probe::new(defaults.blobstore.clone(), Limits::default());
+    let backends = defaults.blobstore(probe);
     backends.blobstore.create_container("objects".to_owned()).await.expect("objects");
 
     run_guest(test_programs::BLOBSTORE_CONTAINER, backends.clone()).await;
@@ -71,89 +72,117 @@ async fn blobstore_container() {
 #[tokio::test]
 async fn blobstore_oversized() {
     let defaults = Backends::defaults().await;
-    let inner = defaults.blobstore.clone();
-    let backends = defaults.blobstore(Limited(inner));
-    backends.blobstore.create_container("objects".to_owned()).await.expect("objects");
+    let limits = Limits {
+        max_bytes: LIMIT as u64,
+    };
+    let probe = Probe::new(defaults.blobstore.clone(), limits);
+    let backends = defaults.blobstore(probe.clone());
+    let objects = backends.blobstore.create_container("objects".to_owned()).await.expect("objects");
+
+    // the pattern the guest's `pattern` rebuilds to check the bytes it reads
+    let big: Vec<u8> = (0..251).cycle().take(MIB).collect();
+    objects
+        .write_data("big".to_owned(), big.clone().into(), None)
+        .await
+        .expect("seed `big`")
+        .expect("no precondition");
 
     run_guest(test_programs::BLOBSTORE_OVERSIZED, backends.clone()).await;
 
+    assert_eq!(probe.max_read(), LIMIT, "a read past the limit reached the backend");
+    assert_eq!(backends.object("objects", "big").await, Some(big));
+
     // only the write within its size and the limit stored anything
-    for name in ["declared-ten", "undeclared", "declared-mib"] {
+    for name in ["declared-ten", "undeclared", "declared-mib", "copied", "renamed"] {
         assert_eq!(backends.object("objects", name).await, None, "`{name}` was stored");
     }
     assert_eq!(backends.object("objects", "exact").await, Some(vec![0; LIMIT]));
 }
 
 const LIMIT: usize = 64 * 1024;
+const MIB: usize = 1024 * 1024;
 
+// The in-memory default behind the limits a scenario states. Its containers
+// record the most bytes one read returned, and yield once in `write_data` so
+// every `put` is still pending after its first poll.
 #[derive(Clone, Debug)]
-struct Limited(BlobStoreDefault);
+struct Probe {
+    inner: BlobStoreDefault,
+    limits: Limits,
+    max_read: Arc<AtomicUsize>,
+}
 
-impl BlobStoreClient for Limited {
-    fn create_container(&self, name: String) -> FutureResult<Arc<dyn Container>> {
-        self.0.create_container(name)
-    }
-
-    fn get_container(&self, name: String) -> FutureResult<Arc<dyn Container>> {
-        self.0.get_container(name)
-    }
-
-    fn delete_container(&self, name: String) -> FutureResult<()> {
-        self.0.delete_container(name)
-    }
-
-    fn container_exists(&self, name: String) -> FutureResult<bool> {
-        self.0.container_exists(name)
-    }
-
-    fn limits(&self) -> Limits {
-        Limits {
-            max_bytes: LIMIT as u64,
+impl Probe {
+    fn new(inner: BlobStoreDefault, limits: Limits) -> Self {
+        Self {
+            inner,
+            limits,
+            max_read: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    fn max_read(&self) -> usize {
+        self.max_read.load(Ordering::Relaxed)
+    }
+
+    fn wrap(&self, opened: FutureResult<Arc<dyn Container>>) -> FutureResult<Arc<dyn Container>> {
+        let max_read = Arc::clone(&self.max_read);
+        Box::pin(async move {
+            let inner = opened.await?;
+            Ok(Arc::new(ProbeContainer { inner, max_read }) as Arc<dyn Container>)
+        })
     }
 }
 
-// yields once in `write_data` so every `put` is still pending after its first
-// poll
-#[derive(Clone, Debug)]
-struct Deferred(BlobStoreDefault);
-
-impl BlobStoreClient for Deferred {
+impl BlobStoreClient for Probe {
     fn create_container(&self, name: String) -> FutureResult<Arc<dyn Container>> {
-        let inner = self.0.create_container(name);
-        Box::pin(async move { Ok(Arc::new(DeferredContainer(inner.await?)) as Arc<dyn Container>) })
+        self.wrap(self.inner.create_container(name))
     }
 
     fn get_container(&self, name: String) -> FutureResult<Arc<dyn Container>> {
-        let inner = self.0.get_container(name);
-        Box::pin(async move { Ok(Arc::new(DeferredContainer(inner.await?)) as Arc<dyn Container>) })
+        self.wrap(self.inner.get_container(name))
     }
 
     fn delete_container(&self, name: String) -> FutureResult<()> {
-        self.0.delete_container(name)
+        self.inner.delete_container(name)
     }
 
     fn container_exists(&self, name: String) -> FutureResult<bool> {
-        self.0.container_exists(name)
+        self.inner.container_exists(name)
+    }
+
+    fn limits(&self) -> Limits {
+        self.limits
     }
 }
 
 #[derive(Debug)]
-struct DeferredContainer(Arc<dyn Container>);
+struct ProbeContainer {
+    inner: Arc<dyn Container>,
+    max_read: Arc<AtomicUsize>,
+}
 
-impl Container for DeferredContainer {
+impl Container for ProbeContainer {
     fn info(&self) -> anyhow::Result<ContainerMetadata> {
-        self.0.info()
+        self.inner.info()
     }
 
     fn get_data(&self, name: String, range: Range<u64>) -> FutureResult<Option<Bytes>> {
-        self.0.get_data(name, range)
+        let get = self.inner.get_data(name, range);
+        let max_read = Arc::clone(&self.max_read);
+        Box::pin(async move {
+            let data = get.await?;
+            if let Some(bytes) = &data {
+                max_read.fetch_max(bytes.len(), Ordering::Relaxed);
+            }
+            Ok(data)
+        })
     }
 
     fn write_data(
         &self, name: String, data: Bytes, when: Option<Precondition>,
     ) -> FutureResult<Result<Etag, Option<Etag>>> {
-        let inner = Arc::clone(&self.0);
+        let inner = Arc::clone(&self.inner);
         Box::pin(async move {
             tokio::task::yield_now().await;
             inner.write_data(name, data, when).await
@@ -161,20 +190,20 @@ impl Container for DeferredContainer {
     }
 
     fn list_objects(&self, prefix: String, after: Option<String>) -> FutureResult<Page> {
-        self.0.list_objects(prefix, after)
+        self.inner.list_objects(prefix, after)
     }
 
     fn delete_object(
         &self, name: String, when: Option<Etag>,
     ) -> FutureResult<Result<(), Option<Etag>>> {
-        self.0.delete_object(name, when)
+        self.inner.delete_object(name, when)
     }
 
     fn has_object(&self, name: String) -> FutureResult<bool> {
-        self.0.has_object(name)
+        self.inner.has_object(name)
     }
 
     fn object_info(&self, name: String) -> FutureResult<Option<ObjectMetadata>> {
-        self.0.object_info(name)
+        self.inner.object_info(name)
     }
 }
