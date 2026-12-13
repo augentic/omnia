@@ -63,7 +63,7 @@ impl<T> HostDatabaseWithStore<T> for WasiSql {
         let statement = statement(sql, params)?;
         let limits = accessor.with(|mut store| store.get().client.limits());
         let connection = DatabaseHandle::connection(accessor, &self_).await?;
-        let selected = connection.select_within(statement.sql, statement.params, limits).await?;
+        let selected = connection.query(statement.sql, statement.params, limits).await?;
         Selected::new(selected, limits)?.into_result_set(accessor)
     }
 

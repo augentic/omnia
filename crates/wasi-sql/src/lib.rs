@@ -78,7 +78,7 @@ pub trait SqlClient: Debug + Send + Sync + 'static {
     ///
     /// A result whose rows' [`Row::byte_size`] add up past
     /// [`Limits::max_bytes`] fails as [`Error::Invalid`]. The host passes the
-    /// limits to [`Connection::select_within`]. A backend with no limit of
+    /// limits to [`Connection::query`]. A backend with no limit of
     /// its own keeps [`Limits::default`]. A client that wraps another returns
     /// the wrapped client's.
     fn limits(&self) -> Limits {

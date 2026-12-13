@@ -35,7 +35,7 @@ pub use trigger::{deliver, send};
 /// The host-side `omnia:sql` values a [`ScriptedTables`] rule matches and
 /// answers with.
 pub mod sql {
-    pub use omnia_wasi_sql::{Error, Field, Row, Value};
+    pub use omnia_wasi_sql::{Error, Field, ResultSet, Row, Value};
 }
 
 // a panicking assertion elsewhere must not hide what the run recorded

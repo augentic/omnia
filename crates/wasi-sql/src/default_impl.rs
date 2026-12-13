@@ -383,9 +383,11 @@ impl SqliteConn {
 }
 
 impl Connection for SqliteConn {
-    fn query(&self, sql: String, params: Vec<Value>) -> FutureResult<Vec<Row>> {
-        let selected = self.select(sql, params);
-        async move { Ok(selected.await?.rows) }.boxed()
+    fn query(&self, sql: String, params: Vec<Value>, limits: Limits) -> FutureResult<ResultSet> {
+        tracing::trace!("executing query: {sql}");
+        self.blocking(move |handle, session, turn| {
+            handle.run(session, turn, |conn| select(conn, &sql, &params, limits))
+        })
     }
 
     fn execute(&self, sql: String, params: Vec<Value>) -> FutureResult<u64> {
@@ -410,19 +412,6 @@ impl Connection for SqliteConn {
                 tx.commit().map_err(|err| failure(err, "failed to commit batch"))?;
                 Ok(counts)
             })
-        })
-    }
-
-    fn select(&self, sql: String, params: Vec<Value>) -> FutureResult<ResultSet> {
-        self.select_within(sql, params, Limits { max_bytes: u64::MAX })
-    }
-
-    fn select_within(
-        &self, sql: String, params: Vec<Value>, limits: Limits,
-    ) -> FutureResult<ResultSet> {
-        tracing::trace!("executing query: {sql}");
-        self.blocking(move |handle, session, turn| {
-            handle.run(session, turn, |conn| select(conn, &sql, &params, limits))
         })
     }
 

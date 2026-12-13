@@ -25,8 +25,16 @@ use omnia_wasi_types::Limits;
 /// - A backend that keeps no session between calls answers
 ///   [`Error::Unsupported`](crate::Error::Unsupported) from `begin`.
 pub trait Connection: Debug + Send + Sync + 'static {
-    /// Run `sql` with `params` bound and return the rows it selects.
-    fn query(&self, sql: String, params: Vec<Value>) -> FutureResult<Vec<Row>>;
+    /// Run `sql` with `params` bound and return its columns and rows within `limits`.
+    ///
+    /// Column names are in select order, even when no rows match. Stop reading
+    /// rows when their total [`Row::byte_size`] would exceed [`Limits::max_bytes`].
+    ///
+    /// # Errors
+    ///
+    /// Return [`Error::Invalid`](crate::Error::Invalid) when the result exceeds
+    /// `limits`. Other failures use the appropriate [`Error`](crate::Error) class.
+    fn query(&self, sql: String, params: Vec<Value>, limits: Limits) -> FutureResult<ResultSet>;
 
     /// Run `sql` with `params` bound and return the number of rows it changed.
     fn execute(&self, sql: String, params: Vec<Value>) -> FutureResult<u64>;
@@ -37,42 +45,6 @@ pub trait Connection: Debug + Send + Sync + 'static {
     /// A failing statement rolls back the whole batch, and the call fails
     /// with that statement's error.
     fn batch(&self, statements: Vec<Statement>) -> FutureResult<Vec<u64>>;
-
-    /// Run `sql` with `params` bound and return its columns and the rows it
-    /// selects.
-    ///
-    /// The default body runs [`query`](Self::query) and takes the column
-    /// names from the first row, so it names no columns when no row is
-    /// selected.
-    fn select(&self, sql: String, params: Vec<Value>) -> FutureResult<ResultSet> {
-        let rows = self.query(sql, params);
-        Box::pin(async move {
-            let rows = rows.await?;
-            let columns = rows
-                .first()
-                .map_or_default(|row| row.fields.iter().map(|field| field.name.clone()).collect());
-            Ok(ResultSet { columns, rows })
-        })
-    }
-
-    /// Run `sql` with `params` bound and return its columns and the rows it
-    /// selects, within `limits`.
-    ///
-    /// The host runs every guest query through this method, with the limits
-    /// [`SqlClient::limits`](crate::SqlClient::limits) states. A backend that
-    /// overrides it stops reading rows once their [`Row::byte_size`] adds up
-    /// past [`Limits::max_bytes`], and fails with
-    /// [`Error::Invalid`](crate::Error::Invalid).
-    ///
-    /// The default body runs [`select`](Self::select), which reads every row.
-    /// The host checks the limits again, so the guest never receives more,
-    /// but the host holds the whole result first.
-    fn select_within(
-        &self, sql: String, params: Vec<Value>, limits: Limits,
-    ) -> FutureResult<ResultSet> {
-        let _ = limits;
-        self.select(sql, params)
-    }
 
     /// Begin a transaction on this connection.
     fn begin(&self) -> FutureResult<()> {
