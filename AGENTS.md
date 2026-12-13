@@ -13,7 +13,7 @@ When the maintainer invokes [`/merge`](.agents/skills/merge/SKILL.md) or **Merge
 
 ## Issues
 
-Read [`/draft`](.agents/skills/draft/SKILL.md) before creating, editing or rewriting an issue. Write for the maintainer first and the implementer second. Use the [Omnia glossary](https://github.com/augentic/omnia/blob/main/docs/glossary.md); the code-comment rules do not apply to issue text.
+Read [`/define`](.agents/skills/define/SKILL.md) before creating, editing or rewriting an issue. Write for the maintainer first and the implementer second. Use the [Omnia glossary](https://github.com/augentic/omnia/blob/main/docs/glossary.md); the code-comment rules do not apply to issue text.
 
 - An issue labelled `breaking`, `cross-repo` or `security`, or spanning more than one area, is planned locally with the maintainer, never resolved by a cloud agent alone.
 - Until 1.0, file vulnerabilities as public issues labelled `security` and fix them as ordinary bugs. Use a private advisory only when the maintainer chooses to embargo the finding.
