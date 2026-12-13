@@ -88,6 +88,7 @@ fn exported() -> Router {
 
 omnia_sdk::http::export!(exported);
 omnia_sdk::messaging::export!(exported);
+omnia_sdk::websocket::export!(exported);
 omnia_sdk::command::export!(exported);
 
 async fn respond(router: impl Into<axum::Router>, request: Request<Body>) -> Response<Bytes> {

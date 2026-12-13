@@ -2,8 +2,6 @@
 //! where every importer expects `string`, so the link suite can pin the
 //! publish-time signature check.
 
-#![cfg(target_arch = "wasm32")]
-
 wit_bindgen::generate!({
     world: "skewed",
     path: "wit-skew",

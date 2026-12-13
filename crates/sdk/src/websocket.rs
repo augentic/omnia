@@ -2,11 +2,18 @@
 //!
 //! A guest [`connect`]s a [`Client`] to a service, or to the [`DEFAULT`]
 //! service with [`default`], and sends a [`Message`] through it to the
-//! connections it names or to every open one. It receives an [`Event`]
-//! through the handler [`exports::websocket::export!`] binds.
+//! connections it names or to every open one.
 //!
-//! [`exports::websocket::export!`]: crate::exports::websocket::export!
+//! A guest receives through its [`Router`](crate::Router). [`export!`] binds
+//! the router fn as the guest's `omnia:websocket` handler, and each [`Event`]
+//! reaches the handler [`Handlers::websocket`](crate::Handlers::websocket)
+//! registered. A guest that handles every event itself implements
+//! [`exports::websocket`](crate::exports::websocket) instead.
 
+mod router;
+
+pub(crate) use self::router::Events;
+pub use self::router::handle;
 use crate::Result;
 pub use crate::bindings::imports::omnia::websocket::*;
 pub use crate::websocket::types::{Client, CloseFrame, ConnectionId, Event, Message};
@@ -84,3 +91,15 @@ impl Client {
 fn owned(connections: &[&str]) -> Vec<ConnectionId> {
     connections.iter().map(|&connection| connection.to_owned()).collect()
 }
+
+/// Bind a router fn as the guest's `omnia:websocket` export.
+///
+/// Calls the router fn on each event and dispatches the event through the
+/// [`Router`](crate::Router) it returns, as [`handle`] does. On a native
+/// target it binds nothing, and a private router fn still counts as used.
+///
+/// ```rust,ignore
+/// omnia_sdk::websocket::export!(router);
+/// ```
+#[doc(inline)]
+pub use crate::__export_websocket as export;

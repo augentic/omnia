@@ -5,8 +5,6 @@
 //! Argv names the guest and the digest boot recorded for it, which loading
 //! its own name attests.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::plugins::{self, Source};
 
 omnia_sdk::command::export!(scenario);

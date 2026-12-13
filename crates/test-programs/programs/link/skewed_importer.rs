@@ -2,8 +2,6 @@
 //! `u32` where `full` expects `string`, so the link suite can pin that two
 //! importers of one function must agree on its signature.
 
-#![cfg(target_arch = "wasm32")]
-
 wit_bindgen::generate!({
     world: "skewed-importer",
     path: "wit-skew",

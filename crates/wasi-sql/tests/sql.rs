@@ -15,8 +15,6 @@
 //! - `sql_runaway` runs on a runtime of its own, so a statement nothing
 //!   interrupts fails the run rather than hanging it.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

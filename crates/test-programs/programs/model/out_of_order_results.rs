@@ -1,8 +1,6 @@
 //! Raw session bindings: two parallel calls answered in reverse order still
 //! correlate by id, not arrival order.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::model::{completion, types};
 use omnia_sdk::wit_stream;
 use test_programs::{lookup, raw_model, raw_request};

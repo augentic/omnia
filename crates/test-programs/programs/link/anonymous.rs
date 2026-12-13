@@ -2,8 +2,6 @@
 //! rather than a guest identity, so the link suite can pin the relay's
 //! refusal of a call that names no target.
 
-#![cfg(target_arch = "wasm32")]
-
 wit_bindgen::generate!({
     world: "anonymous",
     path: "wit",

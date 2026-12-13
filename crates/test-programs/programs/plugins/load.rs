@@ -7,8 +7,6 @@
 //! takes a pin. The loader import arrives through the SDK's own bindings;
 //! this world only imports `ops`.
 
-#![cfg(target_arch = "wasm32")]
-
 wit_bindgen::generate!({
     world: "caller",
     path: "wit",

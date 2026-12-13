@@ -4,8 +4,6 @@
 //! gets the origin's response on every call, so the suite counts one request
 //! per call.
 
-#![cfg(target_arch = "wasm32")]
-
 use bytes::Bytes;
 use http::header::{CACHE_CONTROL, ETAG, IF_NONE_MATCH};
 use http::{HeaderValue, Request, StatusCode};

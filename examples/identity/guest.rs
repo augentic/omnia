@@ -1,8 +1,6 @@
 //! Requests an access token for one scope from the deployment's `default`
 //! identity through `omnia:identity`.
 
-#![cfg(target_arch = "wasm32")]
-
 use anyhow::Context;
 use axum::Json;
 use axum::routing::get;

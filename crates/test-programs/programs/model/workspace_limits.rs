@@ -1,8 +1,6 @@
 //! The host-injected workspace tools hold a read, a write, and a listing to
 //! their caps, failing the completion past each.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::model::Request;
 use test_programs::{fails_with, user};
 use wasip3::filesystem::preopens;

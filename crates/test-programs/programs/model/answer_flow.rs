@@ -4,8 +4,6 @@
 //!   backend produced it: the schema steers the provider, nothing gates.
 //! - A backend-reported usage record is projected onto the guest reply.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::model::Request;
 use test_programs::{VERDICT_SCHEMA, user, verdict_format};
 

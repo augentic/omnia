@@ -2,8 +2,6 @@
 //! an optional record, so the link suite can pin the refusal of a signature
 //! no plain value crosses.
 
-#![cfg(target_arch = "wasm32")]
-
 wit_bindgen::generate!({
     world: "handle",
     path: "wit",

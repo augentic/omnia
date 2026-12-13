@@ -5,8 +5,6 @@
 //! boundary without stalling the export task. The `collector_*` rows run the
 //! default backend instead, against an OTLP collector on a loopback port.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

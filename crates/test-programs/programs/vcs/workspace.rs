@@ -15,8 +15,6 @@
 //!   where a bookmark the repository has not seen is `none`. A push the
 //!   remote moved past is `diverged`, with the commit last seen there.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::vcs::types::{Error, Location};
 use omnia_sdk::vcs::workspace::{ChangeKind, LogEntry, Rule, Strategy, Unmerged};
 use omnia_sdk::vcs::{self, remotes, store, workspaces};

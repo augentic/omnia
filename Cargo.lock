@@ -1055,7 +1055,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "examples"
+name = "example-guests"
 version = "0.40.0"
 dependencies = [
  "anyhow",
@@ -1065,8 +1065,21 @@ dependencies = [
  "futures",
  "http",
  "jiff",
- "omnia",
  "omnia-sdk",
+ "opentelemetry",
+ "serde",
+ "serde_json",
+ "tracing",
+ "wasip3",
+ "wit-bindgen 0.64.0",
+]
+
+[[package]]
+name = "examples"
+version = "0.40.0"
+dependencies = [
+ "anyhow",
+ "omnia",
  "omnia-test",
  "omnia-wasi-blobstore",
  "omnia-wasi-config",
@@ -1080,13 +1093,7 @@ dependencies = [
  "omnia-wasi-sql",
  "omnia-wasi-vault",
  "omnia-wasi-websocket",
- "opentelemetry",
- "serde",
- "serde_json",
  "tokio",
- "tracing",
- "wasip3",
- "wit-bindgen 0.64.0",
 ]
 
 [[package]]

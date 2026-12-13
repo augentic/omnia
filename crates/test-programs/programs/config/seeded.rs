@@ -10,8 +10,6 @@
 //!   `None` when its key is unset. An unset key fails with the code
 //!   `not-found`, and a value that does not parse with `invalid`.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::fmt::Debug;
 
 use omnia_sdk::config::{self, entries};

@@ -1,7 +1,5 @@
 //! `omnia::runtime!` wiring and manifest lowering.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::future::{Future, ready};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;

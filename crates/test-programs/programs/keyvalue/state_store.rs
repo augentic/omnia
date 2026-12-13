@@ -2,8 +2,6 @@
 //! once, so the host's `omnia:keyvalue` and its backend meet the contract.
 //! Three keys of the program's own are left for the host to read back.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::time::Duration;
 
 use omnia_sdk::keyvalue::bucket::Bucket;

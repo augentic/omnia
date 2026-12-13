@@ -10,8 +10,6 @@
 //! - an empty model name is `invalid` before it reaches the backend;
 //! - a session answered with the wrong kind of result is `invalid`.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::model::{self, Budget, Question, Request, completion, types};
 use omnia_sdk::wit_stream;
 use test_programs::{Verdict, fails_with, lookup, raw_model, raw_request, user};

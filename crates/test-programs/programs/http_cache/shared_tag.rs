@@ -7,8 +7,6 @@
 //! bucket. The guest asserts each body it receives, and the suite asserts
 //! which requests reached the origin.
 
-#![cfg(target_arch = "wasm32")]
-
 use bytes::Bytes;
 use http::header::{ACCEPT_LANGUAGE, AUTHORIZATION, CACHE_CONTROL, ETAG, IF_NONE_MATCH};
 use http::{HeaderName, HeaderValue, Method, Request, StatusCode};

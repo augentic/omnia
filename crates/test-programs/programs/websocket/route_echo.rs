@@ -2,8 +2,6 @@
 //! and deadline back to its sender, as text: the route, a space, and the
 //! deadline's milliseconds since the Unix epoch.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::exports::websocket::incoming_handler::Guest;
 use omnia_sdk::websocket::connections;
 use omnia_sdk::websocket::types::{Client, Error, Event, Message};

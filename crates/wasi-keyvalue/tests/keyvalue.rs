@@ -4,8 +4,6 @@
 //! boundary (and traps on failure); the host side seeds the bucket and
 //! asserts what persisted after the run.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 

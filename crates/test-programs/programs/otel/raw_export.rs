@@ -9,8 +9,6 @@
 //!   no start time, a cumulative sum, a histogram with no sum, and an
 //!   exponential histogram with a negative scale.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::otel::metrics::{
     self, AggregationTemporality, Buckets, Exemplar, ExponentialHistogram,
     ExponentialHistogramDataPoint, Gauge, Histogram, HistogramDataPoint, Metric, MetricData,

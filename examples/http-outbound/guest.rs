@@ -2,8 +2,6 @@
 //! the origin's response as it comes or caching it in the `default`
 //! `omnia:keyvalue` bucket through `HttpCache`.
 
-#![cfg(target_arch = "wasm32")]
-
 use axum::body::Body;
 use axum::response::IntoResponse;
 use axum::routing::get;

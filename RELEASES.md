@@ -16,6 +16,7 @@ Unreleased
 - `omnia_wasi_types::{page_size, MAX_PAGE, distinct}`, the listing and batch rules the store hosts share, and `omnia_wasi_types::{Revision, Precondition}`, the conditional-write types key-value and blob storage share ([#570](https://github.com/augentic/omnia/issues/570)).
 - `omnia_wasi_messaging::Endpoint::request` has a default that fails with `Error::Unsupported` and sends nothing, so a backend that serves no request-reply need not implement it. `MessagingDefault` uses it ([#583](https://github.com/augentic/omnia/issues/583)).
 - `HTTP_FIRST_BYTE_TIMEOUT_MS` (default 10 seconds) and `HTTP_BETWEEN_BYTES_TIMEOUT_MS` (default 60 seconds) limit how long `HttpDefault` waits for an outbound reply's first byte and between its body bytes, when a request sets no timeout of its own. `0` is refused ([#556](https://github.com/augentic/omnia/issues/556)).
+- A guest's router takes a WebSocket handler: `Handlers::websocket` registers one handler, as `async fn(Event)` or `async fn(Context, Event)`, for every event the deployment routes to the guest, and `omnia_sdk::websocket::export!` binds the router fn as the guest's `omnia:websocket` export. `omnia_sdk::websocket::handle` dispatches one event through a router for a hand-written export. A handler's error reaches the host under the host's error class, and leaves the connection open ([#673](https://github.com/augentic/omnia/issues/673)).
 
 ### Changed
 
@@ -26,6 +27,7 @@ Unreleased
 - **An outbound HTTP request with no timeout of its own no longer waits for ever.** A stalled reply head or body fails with `connection-read-timeout`. The SDK's `fetch` reports either as `unavailable` instead of returning a partial body as a success. Long polls, slow uploads and streams with long gaps can set their own timeouts, or an operator can raise the defaults ([#556](https://github.com/augentic/omnia/issues/556)).
 - `omnia_wasi_http::ConnectOptions` has the fields `first_byte_timeout` and `between_bytes_timeout`. A struct literal naming every field adds them or ends with `..ConnectOptions::default()`. `HttpDefault` refuses options with either set to zero when it connects ([#556](https://github.com/augentic/omnia/issues/556)).
 - Each send of the guest metric totals carries every metric under a resource entry of its own, rather than grouping metrics that share a resource and scope. The points and their order are unchanged ([#576](https://github.com/augentic/omnia/issues/576)).
+- On `wasm32`, `omnia-test` builds the `build` module and the `Seen` types, and leaves out only the `host` harness, so an ungated dependency line still resolves on both targets ([#673](https://github.com/augentic/omnia/issues/673)).
 
 ### Fixed
 

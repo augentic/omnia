@@ -6,8 +6,6 @@
 //! interfaces link, and the host answers each of their calls with
 //! `unsupported` before the broker sees it.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::fmt::Debug;
 
 use omnia_sdk::messaging::types::{Client, Error, Message};

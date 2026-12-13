@@ -70,9 +70,9 @@ The unstable `blobstore::uploads` and `presign`, `messaging::consumer`, `log`, a
 
 ## Transports
 
-HTTP routes, messaging topics, and subcommands all register on a `Handlers`. A module registers its own on one, and the guest merges them with `Handlers::from([..])` or `merge` before `into_router` closes the whole into one `Router`. Two handlers for one path and method, one topic, or one subcommand are refused when they meet. `Context`, `Handlers`, `Router`, `Error`, and `ErrorKind` sit at the crate root.
+HTTP routes, messaging topics, a WebSocket handler, and subcommands all register on a `Handlers`. A module registers its own on one, and the guest merges them with `Handlers::from([..])` or `merge` before `into_router` closes the whole into one `Router`. Two handlers for one path and method, one topic, one subcommand, or WebSocket events are refused when they meet. `Context`, `Handlers`, `Router`, `Error`, and `ErrorKind` sit at the crate root.
 
-Each transport's `export!` binds the router fn to one WASI export: `http::export!`, `messaging::export!`, or `command::export!`. On native targets it binds nothing, and a test or a native host serves the router itself.
+Each transport's `export!` binds the router fn to one WASI export: `http::export!`, `messaging::export!`, `websocket::export!`, or `command::export!`. On native targets it binds nothing, and a test or a native host serves the router itself.
 
 ### HTTP
 
@@ -141,6 +141,31 @@ fn router() -> Router {
 }
 
 messaging::export!(router);
+```
+
+### WebSocket
+
+A WebSocket handler takes the whole `Event`, as `async fn(Event)` or `async fn(Context, Event)`, since it needs the sender's `connection` to answer. The `websocket` module documents the rest.
+
+- `Handlers::websocket(handler)` registers the one handler for every event the deployment routes to the guest. It reads the event's `route` itself.
+- The handler answers a peer through a `websocket::Client`, and its output is dropped.
+- `websocket::export!` binds the `omnia:websocket` handler.
+- A guest that handles every event itself implements `exports::websocket` in place of a router.
+
+```rust,ignore
+use omnia_sdk::websocket::{self, Event};
+use omnia_sdk::{Handlers, Router};
+
+async fn echo(event: Event) -> omnia_sdk::Result<()> {
+    let client = websocket::default().await?;
+    client.send(&[&event.connection], event.message).await
+}
+
+fn router() -> Router {
+    Handlers::new().websocket(echo).into_router()
+}
+
+websocket::export!(router);
 ```
 
 ### Command

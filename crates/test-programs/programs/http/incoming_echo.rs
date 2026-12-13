@@ -6,8 +6,6 @@
 //! request normalisation reached it: scheme and authority filled from `Host`.
 //! Every answer sets a session cookie.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::time::UNIX_EPOCH;
 
 use axum::Router;

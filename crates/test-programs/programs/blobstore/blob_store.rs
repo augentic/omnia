@@ -3,8 +3,6 @@
 //! object the host seeded before the run, and leaves one of its own for the
 //! host to read back.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::blobstore::{admin, store};
 use omnia_test::contract::blob;
 

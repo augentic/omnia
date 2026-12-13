@@ -3,8 +3,6 @@
 //! host rejects a body that is not a JSON object itself, and the suite's
 //! faulting backend fails the rest by collection name.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::docstore::store;
 use omnia_sdk::docstore::types::Document;
 use omnia_sdk::{Error, Result};

@@ -2,8 +2,6 @@
 //! hop from the message (a decimal hop count) and dispatches onward through
 //! the host, so a single inbound call produces a chain of arbitrary depth.
 
-#![cfg(target_arch = "wasm32")]
-
 wit_bindgen::generate!({
     world: "relay",
     path: "wit",

@@ -1,5 +1,4 @@
 #![doc = include_str!("../README.md")]
-#![cfg(not(target_arch = "wasm32"))]
 
 // The `runtime!` macro emits `omnia::…` paths, so every name it references
 // must stay reachable from here. `#[doc(inline)]` keeps the documented

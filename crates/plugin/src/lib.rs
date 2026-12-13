@@ -1,8 +1,6 @@
 //! The `omnia:plugins` capability: the guest loader, which acquires a
 //! guest's bytes inside the deployment's grant and admits them.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 mod admission;
 mod host;
 mod loader;

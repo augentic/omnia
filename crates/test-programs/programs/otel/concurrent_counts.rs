@@ -2,8 +2,6 @@
 //! records one value on a histogram for each delivery. Each delivery runs in
 //! a fresh instance, so each reports its own delta for the host to add up.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::messaging::types::{Delivery, Settle};
 use opentelemetry::global;
 

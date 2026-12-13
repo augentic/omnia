@@ -30,7 +30,7 @@ jobs:
     with:
       targets: wasm32-wasip3
       # Mirrors `WASM32_PACKAGES` in mise.toml.
-      wasm-packages: omnia-sdk omnia-guest-macros omnia-test test-programs examples
+      wasm-packages: omnia-sdk omnia-guest-macros omnia-test test-programs example-guests
 
   # `cargo xtask verify` before the tag, so a refused version publishes no crates.
   # A package starts private on ghcr.io, so reading its releases takes a login.

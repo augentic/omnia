@@ -1,8 +1,6 @@
 //! One `omnia:messaging/request-reply` call from a command guest. The default
 //! backend serves no request-reply, so the request fails with `unsupported`.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::messaging::request_reply;
 use omnia_sdk::messaging::types::{Client, Error, Message};
 

@@ -1,8 +1,6 @@
 //! Imports and exports `omnia-test:native/stamp`, a package outside `wasi:` and
 //! `omnia:` that a linked host declares and serves.
 
-#![cfg(target_arch = "wasm32")]
-
 wit_bindgen::generate!({
     world: "native",
     path: "wit-native",

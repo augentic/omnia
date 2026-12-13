@@ -24,6 +24,6 @@ default = ["cranelift"]
 # here.
 cranelift = ["wasmtime/cranelift"]
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+[dependencies]
 anyhow.workspace = true
 wasmtime = { workspace = true, features = ["component-model-async"] }

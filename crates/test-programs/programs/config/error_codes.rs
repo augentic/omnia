@@ -5,8 +5,6 @@
 //! - It lists nothing, so a listing answers `unsupported`.
 //! - The host refuses a zero `limit` as `invalid` before the backend is asked.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::config::{self, entries, types};
 use test_programs::expect_code;
 

@@ -6,8 +6,6 @@
 //!   before the backend runs.
 //! - Lending a subdirectory of the mount (not the root) reopens beneath it.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::model::{Model, Request, types};
 use omnia_sdk::wit_stream;
 use test_programs::{raw_model, raw_request, user};

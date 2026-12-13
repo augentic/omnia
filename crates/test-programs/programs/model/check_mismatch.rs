@@ -1,8 +1,6 @@
 //! The candidate never deserializes as `T`: the schema and the type
 //! disagree, which the guest sees as `invalid`, not more rounds.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::model::Question;
 use test_programs::{Verdict, fails_with};
 

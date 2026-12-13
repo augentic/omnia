@@ -1,7 +1,5 @@
 //! Lists the configuration variables `omnia:config` serves.
 
-#![cfg(target_arch = "wasm32")]
-
 use axum::Json;
 use axum::routing::get;
 use omnia_sdk::config::entries;

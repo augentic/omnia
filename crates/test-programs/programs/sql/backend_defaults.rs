@@ -14,8 +14,6 @@
 //! - Every spelling of transaction control the host refuses is `invalid`, and
 //!   reaches no backend.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::sql::database::{Database, Statement};
 use omnia_sdk::sql::types::{Error, ResultSet, Row, Value};
 use omnia_sdk::sql::{store, transactions};

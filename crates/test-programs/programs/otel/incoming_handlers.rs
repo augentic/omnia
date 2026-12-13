@@ -2,8 +2,6 @@
 //! opening one span named for its export. Neither handler opens a telemetry
 //! scope, so a span reaches the host only through its binding's.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::messaging::types::{Delivery, Settle};
 use omnia_sdk::websocket::types::{Error, Event};
 

@@ -3,8 +3,6 @@
 //! remote the backend locates beneath a mount the grants leave out is
 //! `denied`.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::vcs;
 
 omnia_sdk::command::export!(scenario);

@@ -2,8 +2,6 @@
 //! mount opened at startup, and no mount may lie at or beneath a writable
 //! one.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::fs;
 use std::path::Path;
 

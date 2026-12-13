@@ -5,8 +5,6 @@
 //! - The suite's faulting backend fails the rest by database name, and serves
 //!   `untransacted` with no transactions.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::Result;
 use omnia_sdk::sql::transactions::{self, Transaction};
 use omnia_sdk::sql::{DEFAULT, Row, Value, store};

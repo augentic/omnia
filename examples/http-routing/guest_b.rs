@@ -3,8 +3,6 @@
 //! The deployment manifest (`omnia.toml`) routes the `/b` path prefix to this
 //! guest.
 
-#![cfg(target_arch = "wasm32")]
-
 omnia_sdk::http::export!(router);
 
 fn router() -> axum::Router {

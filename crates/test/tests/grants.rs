@@ -2,8 +2,6 @@
 //! mounts its grants list, and one importing code from a package outside its
 //! `interfaces` is refused at admission.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use omnia::{ExitStatus, Grants, GuestEntry};
 use omnia_test::host::{Backends, Deployment, scratch};
 use omnia_wasi_otel::WasiOtel;

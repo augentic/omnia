@@ -3,8 +3,6 @@
 //! guest sees, and it sees no other. A variable the runtime sets is compared
 //! only when an argument names it.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::collections::BTreeMap;
 
 omnia_sdk::command::export!(scenario);

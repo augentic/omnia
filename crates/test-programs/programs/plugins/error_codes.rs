@@ -7,8 +7,6 @@
 //! - It never answers `fault:hang@1.0.0`, which the host cuts off as `unavailable`.
 //! - It serves the echoer as `test:echoer@1.0.0`, which the pin here misses.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::plugins::{self, Release, Source};
 use test_programs::fails_with;
 

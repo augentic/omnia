@@ -15,8 +15,7 @@ version.workspace = true
 [lints]
 workspace = true
 
-# host dependencies
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+[dependencies]
 anyhow.workspace = true
 cap-std.workspace = true
 futures.workspace = true
@@ -32,7 +31,7 @@ tracing.workspace = true
 wasm-pkg-client.workspace = true
 wasmtime = { workspace = true, features = ["runtime"] }
 
-[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+[dev-dependencies]
 # The loopback registry the suites fetch from.
 bytes.workspace = true
 http-body-util.workspace = true

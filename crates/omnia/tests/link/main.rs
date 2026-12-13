@@ -1,7 +1,5 @@
 //! Deployment assembly with and without guest-to-guest linking.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 #[cfg(feature = "link")]
 mod enabled;
 

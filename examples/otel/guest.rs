@@ -1,8 +1,6 @@
 //! Records metrics and spans through both the `tracing` API and the native
 //! OpenTelemetry API, which `omnia:otel` exports with the host's own.
 
-#![cfg(target_arch = "wasm32")]
-
 use axum::Json;
 use axum::routing::post;
 use omnia_sdk::{Handlers, Router};

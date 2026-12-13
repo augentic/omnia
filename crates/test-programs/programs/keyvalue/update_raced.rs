@@ -2,8 +2,6 @@
 //! its store: the closure runs again over the value that write stored, and
 //! the update lands on top of it.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::keyvalue;
 
 omnia_sdk::command::export!(scenario);

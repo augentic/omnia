@@ -6,8 +6,6 @@
 //! response-body writer) can only finish after the instrumented function
 //! returns, so the guest deadlocked.
 
-#![cfg(target_arch = "wasm32")]
-
 use futures::channel::oneshot;
 use tracing::Level;
 

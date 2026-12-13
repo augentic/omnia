@@ -7,8 +7,6 @@
 //! - What the echo cannot honour, `format::schema` and a generation control,
 //!   is each `unsupported`.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::future::ready;
 
 use omnia_sdk::model::{Candidate, Format, Generation, Request, ToolCall};

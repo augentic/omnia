@@ -5,8 +5,6 @@
 //!   relative link that climbs out of the mount to `escape`.
 //! - The backend answers once the swap is done.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::model::{Request, Tool};
 use test_programs::user;
 use wasip3::filesystem::preopens;

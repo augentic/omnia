@@ -8,11 +8,9 @@
 //! Its replies are tagged `from extra` so callers can distinguish it from the
 //! responder — e.g. after a deregister + re-register upgrade swap.
 
-#![cfg(target_arch = "wasm32")]
-
 wit_bindgen::generate!({
     world: "responder",
-    path: "guest-link/wit",
+    path: "../guest-link/wit",
 });
 
 struct Extra;

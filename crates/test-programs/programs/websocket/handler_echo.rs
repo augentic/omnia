@@ -3,8 +3,6 @@
 //! The `busy` route echoes only to the sender. Text marked `slow` pauses
 //! before the echo.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 

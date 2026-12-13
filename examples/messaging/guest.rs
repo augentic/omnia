@@ -2,8 +2,6 @@
 //! that serves both the HTTP routes that start each pattern and the topics
 //! that handle them.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::time::Instant;
 
 use anyhow::Context as _;

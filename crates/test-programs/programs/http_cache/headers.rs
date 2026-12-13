@@ -5,8 +5,6 @@
 //! fetches its own path and sends its own etag, so the suite counts the
 //! requests each one sent and reads back what each one stored.
 
-#![cfg(target_arch = "wasm32")]
-
 use bytes::Bytes;
 use http::header::{
     AUTHORIZATION, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, ETAG, IF_NONE_MATCH,

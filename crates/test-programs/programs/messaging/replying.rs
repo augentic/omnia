@@ -5,8 +5,6 @@
 //! in milliseconds since the Unix epoch. The SDK sends each reply to the
 //! delivery's reply address through the default broker.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::thread;
 use std::time::{Duration, UNIX_EPOCH};
 

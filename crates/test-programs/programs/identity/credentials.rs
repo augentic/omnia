@@ -2,8 +2,6 @@
 //! known name opens and issues a scoped token whose expiry arrives as an
 //! instant on the guest's clock.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use omnia_sdk::identity::credentials;

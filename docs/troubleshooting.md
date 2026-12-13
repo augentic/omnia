@@ -20,13 +20,7 @@ never `cargo build --workspace --target wasm32-wasip3`.
 
 ### `error[E0463]: can't find crate for 'wasip3'` on a native build
 
-The `wasip3` crate exists only for the wasm target. Guest modules must be gated:
-
-```rust
-#![cfg(target_arch = "wasm32")]
-```
-
-and shared crates put wasm-only dependencies under `[target.'cfg(target_arch = "wasm32")'.dependencies]`.
+The crate lists `wasip3` under `[target.'cfg(target_arch = "wasm32")'.dependencies]`, so a native build doesn't have it. Guest code and its dependencies, `wasip3` included, compile for the host too. List them under `[dependencies]` and leave the guest ungated. Keep a host in its own package, as `examples` and `examples/guests` do, so neither needs a target gate.
 
 ### `cargo fmt` produces unexpected diffs or errors
 

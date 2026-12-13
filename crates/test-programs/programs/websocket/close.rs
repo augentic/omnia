@@ -2,8 +2,6 @@
 //! call, then closes the first with a status its peer receives. No
 //! `connections` call fails for a connection that is not open.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::websocket::connections;
 use omnia_sdk::websocket::types::{Client, CloseFrame, Message};
 

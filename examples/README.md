@@ -1,6 +1,6 @@
 # Examples
 
-Most of Omnia's capabilities have a runnable example here; `omnia:vcs` and `omnia:plugins` have none yet. Each example is a **guest** (a WASI component compiled to `.wasm`, holding the application logic) plus a **runtime** (a native binary that loads the guest and provides its capabilities).
+Most of Omnia's capabilities have a runnable example here; `omnia:vcs` and `omnia:plugins` have none yet. Each example is a **guest** (a WASI component compiled to `.wasm`, holding the application logic) plus a **runtime** (a native binary that loads the guest and provides its capabilities). The guests belong to the `example-guests` package ([`guests/Cargo.toml`](guests/Cargo.toml)) and the runtimes to the `examples` package ([`Cargo.toml`](Cargo.toml)), with both files of an example in its own directory.
 
 ## Quick start
 

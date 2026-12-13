@@ -10,8 +10,6 @@
 //! saturates, values land in their explicit buckets (default and custom), and
 //! an instrument built with invalid boundaries records nothing.
 
-#![cfg(target_arch = "wasm32")]
-
 use opentelemetry::{KeyValue, global};
 
 omnia_sdk::command::export!(scenario);

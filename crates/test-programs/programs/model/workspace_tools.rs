@@ -6,8 +6,6 @@
 //! - Lending the read-only `ro` mount lets the backend read, but its write
 //!   is refused.
 
-#![cfg(target_arch = "wasm32")]
-
 use omnia_sdk::model::Request;
 use test_programs::{fails_with, user};
 

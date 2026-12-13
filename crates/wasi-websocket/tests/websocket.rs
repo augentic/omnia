@@ -9,8 +9,6 @@
 //! boundary (and traps on failure); the host side asserts what each peer
 //! receives, and what reached a faulting backend.
 
-#![cfg(not(target_arch = "wasm32"))]
-
 use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
@@ -679,6 +677,29 @@ async fn websocket_route_echo() {
     quiet(&mut clock).await;
     quiet(&mut elsewhere).await;
     quiet(&mut root).await;
+    runtime.shutdown();
+}
+
+// A router's handler takes the whole event, and its error reaches the host
+// under the host's class, leaving the connection open.
+#[tokio::test]
+async fn websocket_router() {
+    let (server, addr, mut events) = serve(ConnectOptions::default()).await;
+    let deployment = Deployment::new().guest("guest", test_programs::WEBSOCKET_ROUTER);
+    let runtime = boot(&deployment, Backends::defaults().await.websocket(server)).await;
+    let handler = handler(&runtime);
+
+    let mut peer = connect(addr, "/chat").await;
+    peer.send(Message::text("fail")).await.expect("the peer sends");
+    let refused = handler.handle(next(&mut events).await).await.expect_err("refused");
+    let refused = format!("{refused:#}");
+    assert!(refused.contains("Invalid") && refused.contains("refused `fail`"), "{refused}");
+
+    peer.send(Message::text("hello")).await.expect("the peer sends again");
+    handler.handle(next(&mut events).await).await.expect("handled");
+    assert_eq!(receive(&mut peer).await, Message::text("chat hello"));
+
+    quiet(&mut peer).await;
     runtime.shutdown();
 }
 

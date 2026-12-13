@@ -6,8 +6,6 @@
 //! `unsupported` for every call the backend does not serve, so none of them
 //! reaches the backend.
 
-#![cfg(target_arch = "wasm32")]
-
 use std::fmt::Debug;
 
 use omnia_sdk::websocket::types::{Client, CloseFrame, Error, Message};
