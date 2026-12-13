@@ -670,6 +670,8 @@ async fn stalled_handler() {
     consumer.abort();
 }
 
+// The default broker serves no request-reply, so it refuses the guest's
+// request and publishes nothing.
 #[tokio::test]
 async fn messaging_request_reply() {
     let backends = Backends::defaults().await;
@@ -679,15 +681,9 @@ async fn messaging_request_reply() {
     // below; a closed broker ends the stream instead of staying quiet.
     run_guest(request_reply(), backends.clone()).await;
 
-    // Wire fidelity: the one request was published on its topic as the guest
-    // sent it, and nothing else reached the broker.
-    let request = next(&mut stream).await;
-    assert_eq!(request.topic, "ping");
-    assert_eq!(request.payload, b"ping");
-    assert!(request.metadata.is_none(), "the request carried no metadata");
     assert!(
         tokio::time::timeout(Duration::from_millis(200), stream.next()).await.is_err(),
-        "nothing else reached the broker"
+        "the refused request reached the broker"
     );
 }
 

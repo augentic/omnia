@@ -6,7 +6,6 @@
 //! messages (the lag error is filtered out of the subscription stream).
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::Result;
 use futures::FutureExt;
@@ -20,6 +19,9 @@ use crate::MessagingClient;
 use crate::resource::{Endpoint, FutureResult, Handler, Message, Subscriptions, dispatch};
 
 /// Default implementation for `omnia:messaging`.
+///
+/// It serves no request-reply: [`Endpoint::request`] fails with
+/// [`Error::Unsupported`](crate::Error::Unsupported) and publishes nothing.
 #[derive(Clone, Debug)]
 pub struct MessagingDefault {
     sender: Sender<Message>,
@@ -73,26 +75,6 @@ impl Endpoint for MessagingDefault {
             // a broadcast send fails only without subscribers, a valid no-op
             let _ = sender.send(message);
             Ok(())
-        }
-        .boxed()
-    }
-
-    fn request(
-        &self, topic: String, mut message: Message, _timeout: Option<Duration>,
-    ) -> FutureResult<Message> {
-        tracing::trace!("sending request to topic: {}", topic);
-        let sender = self.sender.clone();
-
-        async move {
-            // a canned reply: publish, then acknowledge without waiting
-            message.topic = topic;
-            let _ = sender.send(message);
-
-            Ok(Message {
-                topic: "response".to_string(),
-                payload: b"ACK".to_vec(),
-                ..Message::default()
-            })
         }
         .boxed()
     }

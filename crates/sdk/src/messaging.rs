@@ -70,6 +70,7 @@ impl Client {
     /// The host's failure, under its code:
     ///
     /// - `unavailable` when nothing answers in time;
+    /// - `unsupported` when the backend serves no request-reply;
     /// - `invalid` for a zero `timeout`.
     pub async fn request(
         &self, topic: &str, message: Message, timeout: Option<Duration>,

@@ -8,11 +8,13 @@ Unreleased
 - Refuse a misspelt `[[mount]]` key at startup, naming the key ([#580](https://github.com/augentic/omnia/issues/580)).
 - An operator's `service.namespace` and `service.version` in `OTEL_RESOURCE_ATTRIBUTES` now win over omnia's defaults, including empty values ([#579](https://github.com/augentic/omnia/issues/579)).
 - A delimited blob listing no longer returns the same page and cursor forever when a name under a folded prefix continues past U+10FFFF, as the in-memory default allows ([#637](https://github.com/augentic/omnia/issues/637)).
+- A request on the in-memory messaging default fails with `unsupported` and publishes nothing, as `omnia-kafka` does. `MessagingDefault` published the request and answered at once with a canned `ACK` that nothing sent, so a request to a topic nothing serves passed locally. Request-reply now needs a backend that serves it, such as `omnia-nats` ([#583](https://github.com/augentic/omnia/issues/583)).
 
 ### Added
 
 - `omnia_wasi_websocket::Endpoint::handled` acknowledges an incoming event after processing. The default releases events from the built-in server, so a backend that wraps it need not override the method, and does nothing for other backends ([#557](https://github.com/augentic/omnia/issues/557)).
 - `omnia_wasi_types::{page_size, MAX_PAGE, distinct}`, the listing and batch rules the store hosts share, and `omnia_wasi_types::{Revision, Precondition}`, the conditional-write types key-value and blob storage share ([#570](https://github.com/augentic/omnia/issues/570)).
+- `omnia_wasi_messaging::Endpoint::request` has a default that fails with `Error::Unsupported` and sends nothing, so a backend that serves no request-reply need not implement it. `MessagingDefault` uses it ([#583](https://github.com/augentic/omnia/issues/583)).
 - `HTTP_FIRST_BYTE_TIMEOUT_MS` (default 10 seconds) and `HTTP_BETWEEN_BYTES_TIMEOUT_MS` (default 60 seconds) limit how long `HttpDefault` waits for an outbound reply's first byte and between its body bytes, when a request sets no timeout of its own. `0` is refused ([#556](https://github.com/augentic/omnia/issues/556)).
 
 ### Changed
