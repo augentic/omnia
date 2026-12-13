@@ -9,11 +9,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context as _;
-use futures::future::BoxFuture;
-use futures::{Stream, StreamExt as _};
+use futures::future::{self, BoxFuture};
+use futures::{FutureExt as _, Stream, StreamExt as _};
 pub use omnia_core::FutureResult;
 use tokio::task::{JoinError, JoinSet};
 
+use crate::Error;
 use crate::generated::omnia::messaging::types;
 
 /// Stream of messages.
@@ -53,9 +54,19 @@ pub trait Endpoint: Debug + Send + Sync + 'static {
     ///
     /// The backend waits `timeout` for the reply, or its own bound when it is
     /// `None`. The host never sends a zero `timeout`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Unavailable`] if nothing answers in time. A backend
+    /// that does not override it fails with [`Error::Unsupported`] and sends
+    /// nothing.
     fn request(
         &self, topic: String, message: Message, timeout: Option<Duration>,
-    ) -> FutureResult<Message>;
+    ) -> FutureResult<Message> {
+        let _ = (topic, message, timeout);
+        let error = Error::Unsupported("this backend serves no request-reply".to_owned());
+        future::ready(Err(error.into())).boxed()
+    }
 }
 
 // the host's side of a guest's `client` handle

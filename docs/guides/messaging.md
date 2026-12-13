@@ -1,6 +1,6 @@
 # Messaging
 
-The `omnia:messaging` interface gives guests topic-based publish/subscribe, request-reply, and an inbound message trigger. The in-memory default (`MessagingDefault`, a broadcast channel) makes all three patterns runnable with zero infrastructure; Kafka (`omnia-kafka`) and NATS (`omnia-nats`) are drop-in production backends. The interface also declares `consumer`, `log`, and `admin` for batched consumption, ordered logs, and topic administration. All three are unstable. The SDK re-exports them raw as `messaging::consumer`, `log`, and `admin`, with no helpers, and every host answers `unsupported` for all three today.
+The `omnia:messaging` interface gives guests topic-based publish/subscribe, request-reply, and an inbound message trigger. The in-memory default (`MessagingDefault`, a broadcast channel) runs publish/subscribe and the trigger with zero infrastructure. Request-reply needs a broker that serves it, and the default does not (see [Request-reply](#request-reply)). Kafka (`omnia-kafka`) and NATS (`omnia-nats`) are drop-in production backends. The interface also declares `consumer`, `log`, and `admin` for batched consumption, ordered logs, and topic administration. All three are unstable. The SDK re-exports them raw as `messaging::consumer`, `log`, and `admin`, with no helpers, and every host answers `unsupported` for all three today.
 
 The [`messaging`](../../examples/messaging/) example builds pub-sub, fan-out, and request-reply on one router, the patterns below.
 
@@ -70,6 +70,14 @@ Handlers::new().request("quotes", quote)
 ```
 
 The final `request` argument is an optional `Duration`; `None` defers to the backend's bound, and a zero timeout is `invalid`. A delivery's `reply_to` is `None` when the sender awaits no reply, and the handler then runs with nothing sent.
+
+Request-reply is optional, and each backend answers a request in its own way:
+
+- `MessagingDefault` fails it with `unsupported` and publishes nothing.
+- `omnia-kafka` fails it with `unsupported` too.
+- `omnia-nats` serves it. The request returns the first reply, or fails with `unavailable` when nothing answers in time.
+
+To run request-reply, bind a backend that serves it (see [Production Backends](production-backends.md)).
 
 `request_with(topic, handler, decode)` takes a decoder as `topic_with` does, and its handler returns the reply `Message`, for a reply with its own content type or key. A reply that does not encode is a `ServerError` with the code `invalid`. It fails in the guest, not at the host, so it is transient and releases the delivery.
 
