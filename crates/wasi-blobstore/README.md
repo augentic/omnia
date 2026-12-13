@@ -13,11 +13,15 @@ one `BlobStoreClient` per backend.
 - Every backend stores the portable container and object names the SDK's
   `blobstore` module defines. A backend may reject any other name with `invalid`.
 - `get` streams an object, or the `byte-range` of it a guest selects,
-  clamped to the object's length.
+  clamped to the object's length. A read of more bytes than its backend's
+  limit fails `invalid` before any bytes are read, and a guest can read a
+  larger object in ranges within the limit.
 - `put` streams an object in, and stores it only once the writer resolves
   `finished` with `ok`. A write past its declared size or its backend's
   limit, 256 `MiB` unless `BlobStoreClient::limits` states another, fails
   `invalid` and stores nothing.
+- `copy` and `rename` fail `invalid` and change nothing when the source
+  object is larger than its backend's limit.
 - `list` answers one page of the names under a prefix, flat or folded at
   the next `/`, with the cursor that resumes it.
 - `admin`, `uploads`, and `presign` are optional. `uploads` and `presign`

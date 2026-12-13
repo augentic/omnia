@@ -93,12 +93,16 @@ pub trait BlobStoreClient: Debug + Send + Sync + 'static {
     /// Check if a container exists.
     fn container_exists(&self, name: String) -> FutureResult<bool>;
 
-    /// The limits the host holds each write to this backend to.
+    /// The limits the host holds each call on this backend to.
     ///
-    /// A write past its declared size or [`Limits::max_bytes`] fails as
-    /// [`Error::Invalid`] and stores nothing. A backend with no limit of its
-    /// own keeps [`Limits::default`]. A client that wraps another returns the
-    /// wrapped client's.
+    /// Calls past [`Limits::max_bytes`] fail as [`Error::Invalid`]:
+    ///
+    /// - a write past its declared size or the limit stores nothing;
+    /// - a read selecting more bytes than the limit reads nothing;
+    /// - a copy or rename of an object larger than the limit changes nothing.
+    ///
+    /// A backend with no limit of its own keeps [`Limits::default`]. A client
+    /// that wraps another returns the wrapped client's.
     fn limits(&self) -> Limits {
         Limits::default()
     }

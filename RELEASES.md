@@ -30,6 +30,7 @@ Unreleased
 - `omnia_wasi_http::ConnectOptions` has the fields `first_byte_timeout` and `between_bytes_timeout`. A struct literal naming every field adds them or ends with `..ConnectOptions::default()`. `HttpDefault` refuses options with either set to zero when it connects ([#556](https://github.com/augentic/omnia/issues/556)).
 - Each send of the guest metric totals carries every metric under a resource entry of its own, rather than grouping metrics that share a resource and scope. The points and their order are unchanged ([#576](https://github.com/augentic/omnia/issues/576)).
 - On `wasm32`, `omnia-test` builds the `build` module and the `Seen` types, and leaves out only the `host` harness, so an ungated dependency line still resolves on both targets ([#673](https://github.com/augentic/omnia/issues/673)).
+- **A blob read of more bytes than its backend's limit, and a copy or rename of an object larger than it, now fail as `invalid` before reading any bytes.** Guests can still read a larger externally written object in ranges within the limit (`256 MiB` by default unless `BlobStoreClient::limits` states another) ([#551](https://github.com/augentic/omnia/issues/551)).
 
 ### Fixed
 
