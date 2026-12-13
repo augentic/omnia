@@ -69,6 +69,12 @@ async fn scenario() {
     invalid(copied, "copy `big`");
     let renamed = objects.rename("big".to_owned(), &objects, "renamed".to_owned(), None).await;
     invalid(renamed, "rename `big`");
+
+    // an object that grows between `object_info` and `get_data` is neither cut
+    // short nor allowed past the limit
+    let grown = objects.read("grown").await.expect("read `grown`").expect("`grown` exists");
+    assert_eq!(grown.as_ref(), &[b'x'; 100][..], "`grown` was cut short");
+    invalid(objects.read("grown-over").await, "read `grown-over`");
 }
 
 // The bytes `range` selects in `big`, through the raw `get`.

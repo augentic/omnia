@@ -142,6 +142,10 @@ fn common_prefix<'a>(prefix: &str, name: &'a str) -> Option<&'a str> {
     Some(&name[..=prefix.len() + at])
 }
 
+// Retries when a write changes an object's size between `object_info` and
+// `get_data`.
+const MAX_GET_ATTEMPTS: usize = 4;
+
 impl<T> HostContainerWithStore<T> for WasiBlobStore {
     fn name(
         mut host: Access<'_, T, Self>, self_: Resource<ContainerHandle>,
@@ -163,13 +167,31 @@ impl<T> HostContainerWithStore<T> for WasiBlobStore {
     ) -> Result<Option<Content>> {
         let container = ContainerHandle::lookup(accessor, &self_)?.inner;
         let limits = accessor.with(|mut store| store.get().client.limits());
-        let Some(object) = container.object_info(name.clone()).await? else {
-            return Ok(None);
-        };
-        let range = bounds(range, object.size);
-        within(format_args!("reading `{name}` selects"), range.end - range.start, limits)?;
-        let Some(bytes) = container.get_data(name, range).await? else {
-            return Ok(None);
+
+        let mut fetched = None;
+        for _ in 0..MAX_GET_ATTEMPTS {
+            let Some(object) = container.object_info(name.clone()).await? else {
+                return Ok(None);
+            };
+            let selected = bounds(range, object.size);
+            let len = selected.end - selected.start;
+            within(format_args!("reading `{name}` selects"), len, limits)?;
+
+            // probe one byte past `object.size` when the selection reaches it,
+            // so an object that grew in between is never cut short
+            let end = selected.end.saturating_add(u64::from(reaches_end(range, object.size)));
+            let Some(bytes) = container.get_data(name.clone(), selected.start..end).await? else {
+                return Ok(None);
+            };
+            if bytes.len() as u64 == len {
+                fetched = Some((object, bytes));
+                break;
+            }
+        }
+        let Some((object, bytes)) = fetched else {
+            return Err(Error::Unavailable(format!(
+                "`{name}` kept changing size while it was read"
+            )));
         };
         let metadata = types::ObjectMetadata::from(object);
 
@@ -320,6 +342,16 @@ const fn bounds(range: Option<ByteRange>, size: u64) -> Range<u64> {
         Some(ByteRange::Suffix(len)) => (size.saturating_sub(len), size),
     };
     (if start < end { start } else { end })..end
+}
+
+// Whether `range` reaches or passes the end of an object of `size` bytes, so
+// growing the object can add bytes to what `range` selects.
+const fn reaches_end(range: Option<ByteRange>, size: u64) -> bool {
+    match range {
+        None | Some(ByteRange::Offset(_)) => true,
+        Some(ByteRange::Suffix(len)) => len > 0,
+        Some(ByteRange::Span((start, end))) => start < end && end > size,
+    }
 }
 
 fn no_attributes(attributes: &Attributes) -> Result<()> {

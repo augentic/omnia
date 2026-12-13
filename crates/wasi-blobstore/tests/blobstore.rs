@@ -4,9 +4,10 @@
 //! boundary (and traps on failure); the host side seeds a container and
 //! asserts what persisted after the run.
 
+use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use omnia::{ExitStatus, Provides};
 use omnia_test::host::{Backends, Deployment};
@@ -81,11 +82,19 @@ async fn blobstore_oversized() {
 
     // the pattern the guest's `pattern` rebuilds to check the bytes it reads
     let big: Vec<u8> = (0..251).cycle().take(MIB).collect();
-    objects
-        .write_data("big".to_owned(), big.clone().into(), None)
-        .await
-        .expect("seed `big`")
-        .expect("no precondition");
+    for (name, data) in [
+        ("big", Bytes::from(big.clone())),
+        ("grown", Bytes::from_static(b"short")),
+        ("grown-over", Bytes::from_static(b"short")),
+    ] {
+        objects
+            .write_data(name.to_owned(), data, None)
+            .await
+            .expect("seed object")
+            .expect("no precondition");
+    }
+    probe.replace_after_stat("grown", vec![b'x'; 100].into());
+    probe.replace_after_stat("grown-over", vec![b'y'; LIMIT + 1].into());
 
     run_guest(test_programs::BLOBSTORE_OVERSIZED, backends.clone()).await;
 
@@ -110,6 +119,7 @@ struct Probe {
     inner: BlobStoreDefault,
     limits: Limits,
     max_read: Arc<AtomicUsize>,
+    on_stat: Arc<Mutex<HashMap<String, Bytes>>>,
 }
 
 impl Probe {
@@ -118,6 +128,7 @@ impl Probe {
             inner,
             limits,
             max_read: Arc::new(AtomicUsize::new(0)),
+            on_stat: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -125,11 +136,20 @@ impl Probe {
         self.max_read.load(Ordering::Relaxed)
     }
 
+    fn replace_after_stat(&self, name: &str, replacement: Bytes) {
+        self.on_stat.lock().expect("on_stat lock").insert(name.to_owned(), replacement);
+    }
+
     fn wrap(&self, opened: FutureResult<Arc<dyn Container>>) -> FutureResult<Arc<dyn Container>> {
         let max_read = Arc::clone(&self.max_read);
+        let on_stat = Arc::clone(&self.on_stat);
         Box::pin(async move {
             let inner = opened.await?;
-            Ok(Arc::new(ProbeContainer { inner, max_read }) as Arc<dyn Container>)
+            Ok(Arc::new(ProbeContainer {
+                inner,
+                max_read,
+                on_stat,
+            }) as Arc<dyn Container>)
         })
     }
 }
@@ -160,6 +180,7 @@ impl BlobStoreClient for Probe {
 struct ProbeContainer {
     inner: Arc<dyn Container>,
     max_read: Arc<AtomicUsize>,
+    on_stat: Arc<Mutex<HashMap<String, Bytes>>>,
 }
 
 impl Container for ProbeContainer {
@@ -204,6 +225,15 @@ impl Container for ProbeContainer {
     }
 
     fn object_info(&self, name: String) -> FutureResult<Option<ObjectMetadata>> {
-        self.inner.object_info(name)
+        let info = self.inner.object_info(name.clone());
+        let next = self.on_stat.lock().expect("on_stat lock").remove(&name);
+        let inner = Arc::clone(&self.inner);
+        Box::pin(async move {
+            let meta = info.await?;
+            if let Some(replacement) = next {
+                inner.write_data(name, replacement, None).await?.expect("unconditional");
+            }
+            Ok(meta)
+        })
     }
 }
