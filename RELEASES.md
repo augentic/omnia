@@ -7,6 +7,7 @@ Unreleased
 - One built-in WebSocket connection can no longer consume multiple invocation slots, and a slow trigger no longer loses unread messages from the shared incoming queue. The server also flushes its reply when the peer closes ([#557](https://github.com/augentic/omnia/issues/557)).
 - Refuse a misspelt `[[mount]]` key at startup, naming the key ([#580](https://github.com/augentic/omnia/issues/580)).
 - An operator's `service.namespace` and `service.version` in `OTEL_RESOURCE_ATTRIBUTES` now win over omnia's defaults, including empty values ([#579](https://github.com/augentic/omnia/issues/579)).
+- A delimited blob listing no longer returns the same page and cursor forever when a name under a folded prefix continues past U+10FFFF, as the in-memory default allows ([#637](https://github.com/augentic/omnia/issues/637)).
 
 ### Added
 

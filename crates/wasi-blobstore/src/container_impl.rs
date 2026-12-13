@@ -16,8 +16,9 @@ use crate::{
     WasiBlobStore,
 };
 
-// Sorts after any character a name holds past a folded prefix, so a cursor
-// ending in it resumes after every name under that prefix.
+// Ends the cursor past a folded prefix. It sorts after every portable name
+// under the prefix, so a backend skips them, but a name that continues past
+// it still sorts after the cursor, so the host skips that name on resume.
 const PAST_PREFIX: char = '\u{10FFFF}';
 
 // The host's side of a guest's `container` handle. A backend's `Container`
@@ -77,13 +78,22 @@ impl ContainerHandle {
         let mut objects = Vec::new();
         let mut common_prefixes: Vec<String> = Vec::new();
         let mut next = None;
+
+        // a delimited cursor holds a `/` past the prefix only when its page
+        // ended on a folded prefix, so every name under that prefix was listed
+        let resumed = after
+            .as_deref()
+            .filter(|_| delimited)
+            .and_then(|after| common_prefix(&prefix, after))
+            .map(str::to_owned);
         let mut cursor = after;
 
         loop {
             let listed = self.inner.list_objects(prefix.clone(), cursor).await?;
             for object in listed.objects {
                 let folded = if delimited { common_prefix(&prefix, &object.name) } else { None };
-                if folded.is_some() && folded == common_prefixes.last().map(String::as_str) {
+                let last = common_prefixes.last().map(String::as_str).or(resumed.as_deref());
+                if folded.is_some() && folded == last {
                     continue;
                 }
                 if objects.len() + common_prefixes.len() == limit {

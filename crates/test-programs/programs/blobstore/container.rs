@@ -3,7 +3,8 @@
 //! container the host seeds.
 //!
 //! - A delimited listing folds each name below a `/` into a common prefix,
-//!   and pages of one walk objects and prefixes in name order.
+//!   and pages of one walk objects and prefixes in name order, even past a
+//!   name that continues beyond U+10FFFF under a folded prefix.
 //! - A range clamps to the object, and its `content` describes the whole
 //!   object.
 //! - Instants are milliseconds since the Unix epoch.
@@ -62,7 +63,8 @@ async fn scenario() {
     let nested = nested.expect("list");
     assert_eq!(names(&nested.objects), ["c/x"]);
     assert_eq!(nested.common_prefixes, ["c/d/"]);
-    assert_eq!(walk(&objects).await, ["a/", "b", "c/", "digits"]);
+    assert_eq!(walk(&objects, Listing::Delimited).await, ["a/", "b", "c/", "digits"]);
+    past_highest_char().await;
 
     // a range clamps to the object
     for (range, expected) in [
@@ -143,6 +145,18 @@ async fn scenario() {
 
     held_across_delete().await;
     unstable(&objects).await;
+}
+
+// Pages of one past names under `a/` that extend `a/\u{10ffff}`, the bound
+// the host resumes a folded `a/` from, so they sort after it.
+async fn past_highest_char() {
+    let container = admin::create_container("past".to_owned()).await.expect("create");
+    for name in ["a/\u{10ffff}x", "a/\u{10ffff}y", "b"] {
+        container.write(name, b"x").await.unwrap_or_else(|err| panic!("write `{name}`: {err:?}"));
+    }
+    assert_eq!(walk(&container, Listing::Delimited).await, ["a/", "b"]);
+    let flat = walk(&container, Listing::Flat).await;
+    assert_eq!(flat, ["a/\u{10ffff}x", "a/\u{10ffff}y", "b"]);
 }
 
 // a handle held across `delete-container`, and the name created again
@@ -234,10 +248,10 @@ fn renewed(outcome: Result<Result<Stored, Conflict>, Error>, previous: &str, cal
 }
 
 // the names and prefixes pages of one hold, in the order they hold them
-async fn walk(container: &Container) -> Vec<String> {
+async fn walk(container: &Container, listing: Listing) -> Vec<String> {
     let (mut walked, mut after) = (Vec::new(), None);
     for _ in 0..MAX_PAGES {
-        let page = container.list(String::new(), Listing::Delimited, after, Some(1)).await;
+        let page = container.list(String::new(), listing, after, Some(1)).await;
         let page = page.expect("list");
         assert_eq!(page.objects.len() + page.common_prefixes.len(), 1, "a page of one");
         walked.extend(names(&page.objects));
