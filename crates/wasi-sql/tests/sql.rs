@@ -25,8 +25,8 @@ use omnia::{Connect as _, ExitStatus, Provides};
 use omnia_test::host::{Backends, Deployment, scratch};
 use omnia_wasi_otel::WasiOtel;
 use omnia_wasi_sql::{
-    ConnectOptions, Connection, Error, Field, FutureResult, Limits, Row, SqlClient, SqlDefault,
-    Statement, Value, WasiSql,
+    ConnectOptions, Connection, Error, Field, FutureResult, Limits, ResultSet, Row, SqlClient,
+    SqlDefault, Statement, Value, WasiSql,
 };
 use tokio::sync::Notify;
 
@@ -57,8 +57,10 @@ async fn in_memory(databases: &[&str]) -> SqlDefault {
 
 async fn names(sql: &SqlDefault, database: &str, table: &str) -> Vec<String> {
     let db = sql.open(database.to_owned()).await.expect("open");
-    let rows = db.query(format!("SELECT name FROM {table} ORDER BY name"), vec![]).await;
+    let rows =
+        db.query(format!("SELECT name FROM {table} ORDER BY name"), vec![], sql.limits()).await;
     rows.expect("query")
+        .rows
         .into_iter()
         .map(|row| {
             let [field] = &row.fields[..] else {
@@ -84,9 +86,10 @@ async fn sql_database() {
     // and the declared name is its own database, which holds only what the
     // guest wrote through it.
     let db = sql.open("default".to_owned()).await.expect("open");
-    let rows = db.query("SELECT c_text FROM items ORDER BY id".to_owned(), vec![]).await;
+    let rows =
+        db.query("SELECT c_text FROM items ORDER BY id".to_owned(), vec![], sql.limits()).await;
     let texts: Vec<Value> =
-        rows.expect("query").into_iter().flat_map(|row| row.fields).map(|f| f.value).collect();
+        rows.expect("query").rows.into_iter().flat_map(|row| row.fields).map(|f| f.value).collect();
     assert_eq!(texts, [Value::Str(Some("héllo".to_owned()))]);
     assert_eq!(names(&sql, "second", "named").await, ["delta", "gamma"]);
 }
@@ -164,7 +167,7 @@ fn sql_runaway() {
         let status = tokio::time::timeout(Duration::from_secs(60), run).await;
         let rows = async {
             let db = sql.open("default".to_owned()).await?;
-            db.query("SELECT name FROM items".to_owned(), vec![]).await
+            db.query("SELECT name FROM items".to_owned(), vec![], sql.limits()).await
         };
         (status, rows.await)
     });
@@ -174,7 +177,7 @@ fn sql_runaway() {
     assert_eq!(status, ExitStatus::SUCCESS, "guest `runaway` failed");
 
     // Persisted state: neither the dropped insert nor the rolled-back one.
-    assert_eq!(rows.expect("query"), []);
+    assert_eq!(rows.expect("query").rows, []);
 }
 
 const DATE: &str = "2024-02-29";
@@ -222,6 +225,7 @@ async fn sql_backend_defaults() {
         Reached::new(5, "execute", "BEGIN", &[]),
         Reached::new(5, "execute", ISOLATION, &[]),
         Reached::new(5, "execute", INSERT, &[Value::Int32(Some(1))]),
+        Reached::new(5, "query", SELECT_NONE, &[]),
         Reached::new(5, "execute", "COMMIT", &[]),
         Reached::new(6, "execute", "BEGIN", &[]),
         Reached::new(6, "execute", INSERT_MISSING, &[Value::Int32(Some(1))]),
@@ -299,15 +303,33 @@ impl ScriptedConnection {
 }
 
 impl Connection for ScriptedConnection {
-    fn query(&self, sql: String, params: Vec<Value>) -> FutureResult<Vec<Row>> {
-        let rows = match sql.as_str() {
+    fn query(&self, sql: String, params: Vec<Value>, limits: Limits) -> FutureResult<ResultSet> {
+        assert_eq!(limits.max_bytes, SCRIPTED_LIMIT);
+        let selected = match sql.as_str() {
             SELECT_TYPED => Ok(vec![typed_row()]),
             SELECT_NONE => Ok(vec![]),
             SELECT_MANY => Ok(vec![typed_row(); 10]),
             _ => Err(anyhow::anyhow!("unscripted query `{sql}`")),
-        };
+        }
+        .map(|rows| ResultSet {
+            columns: [
+                "c_int32",
+                "c_uint32",
+                "c_uint64",
+                "c_float",
+                "c_date",
+                "c_time",
+                "c_stamp",
+                "c_stamptz",
+                "c_null_int",
+                "c_null_date",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            rows,
+        });
         self.reach("query", sql, params);
-        Box::pin(async move { rows })
+        Box::pin(async move { selected })
     }
 
     fn execute(&self, sql: String, params: Vec<Value>) -> FutureResult<u64> {
@@ -404,7 +426,7 @@ impl SqlClient for Faulting {
 struct Untransacted;
 
 impl Connection for Untransacted {
-    fn query(&self, sql: String, _: Vec<Value>) -> FutureResult<Vec<Row>> {
+    fn query(&self, sql: String, _: Vec<Value>, _: Limits) -> FutureResult<ResultSet> {
         Box::pin(async move { Err(anyhow::anyhow!("unscripted query `{sql}`")) })
     }
 

@@ -16,7 +16,7 @@ use omnia::{
     Digest, ErrorKind, ExitStatus, Grants, GuestEntry, GuestId, HostCtx, PoolResource,
     RuntimeOptions, SourceSpec,
 };
-use omnia_test::host::sql::{Field, Row, Value};
+use omnia_test::host::sql::{Field, ResultSet, Row, Value};
 use omnia_test::host::{
     Asked, Backends, Deployment, Ended, FixedIdentity, HandleError, MatchedHttp, STATE_BUCKET,
     ScriptedModel, ScriptedTables, Sink, deliver, precompiled, scratch, send,
@@ -361,12 +361,15 @@ async fn harness_flow() {
     let tables = ScriptedTables::default()
         .on_query(
             |sql, params| sql.starts_with("SELECT name") && params == [Value::Int64(Some(7))],
-            vec![Row {
-                fields: vec![Field {
-                    name: "name".to_owned(),
-                    value: Value::Str(Some("widget".to_owned())),
+            ResultSet {
+                columns: vec!["name".to_owned()],
+                rows: vec![Row {
+                    fields: vec![Field {
+                        name: "name".to_owned(),
+                        value: Value::Str(Some("widget".to_owned())),
+                    }],
                 }],
-            }],
+            },
         )
         .on_exec(|sql, _| sql.starts_with("UPDATE items"), 1);
     let price = Response::new(Bytes::from_static(br#"{"price":12}"#));

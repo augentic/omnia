@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex};
 
 use futures::FutureExt as _;
 use futures::future::{BoxFuture, ready};
-use omnia_wasi_sql::{Connection, Error, FutureResult, Row, SqlClient, Statement, Value};
+use omnia_wasi_sql::{
+    Connection, Error, FutureResult, Limits, ResultSet, SqlClient, Statement, Value,
+};
 
 use super::lock;
 
@@ -66,12 +68,12 @@ pub struct ScriptedTables {
 
 impl ScriptedTables {
     /// Answers every `query` whose SQL and parameters satisfy `matches`
-    /// with `rows`.
+    /// with `result`.
     #[must_use]
     pub fn on_query(
-        self, matches: impl Fn(&str, &[Value]) -> bool + Send + Sync + 'static, rows: Vec<Row>,
+        self, matches: impl Fn(&str, &[Value]) -> bool + Send + Sync + 'static, result: ResultSet,
     ) -> Self {
-        lock(&self.inner.queries).push(Rule::new(matches, rows));
+        lock(&self.inner.queries).push(Rule::new(matches, result));
         self
     }
 
@@ -130,7 +132,7 @@ impl fmt::Debug for ScriptedTables {
 
 #[derive(Default)]
 struct Inner {
-    queries: Mutex<Vec<Rule<Vec<Row>>>>,
+    queries: Mutex<Vec<Rule<ResultSet>>>,
     execs: Mutex<Vec<Rule<u64>>>,
     failures: Mutex<Vec<Rule<Error>>>,
     statements: Mutex<Vec<Executed>>,
@@ -203,9 +205,9 @@ impl Session {
 }
 
 impl Connection for Session {
-    fn query(&self, sql: String, params: Vec<Value>) -> FutureResult<Vec<Row>> {
-        let rows = self.answer(&self.tables.inner.queries, Statement { sql, params });
-        settle(rows)
+    fn query(&self, sql: String, params: Vec<Value>, _: Limits) -> FutureResult<ResultSet> {
+        let result = self.answer(&self.tables.inner.queries, Statement { sql, params });
+        settle(result)
     }
 
     fn execute(&self, sql: String, params: Vec<Value>) -> FutureResult<u64> {

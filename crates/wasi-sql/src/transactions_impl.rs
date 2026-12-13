@@ -180,8 +180,7 @@ impl Task {
         let limits = self.limits;
         let selected = async {
             let statement = statement(sql, params)?;
-            let selected =
-                connection.select_within(statement.sql, statement.params, limits).await?;
+            let selected = connection.query(statement.sql, statement.params, limits).await?;
             Selected::new(selected, limits)
         }
         .await;

@@ -4,9 +4,8 @@
 //! - An `INSERT` binds one value of every case, and the suite asserts the
 //!   seam value each became.
 //! - Rows shaped like Postgres's arrive in the case each seam value maps to.
-//! - The default `select` names no columns when no row is selected.
-//! - Rows past the limit the backend states are `invalid`, though the default
-//!   `select_within` reads them all.
+//! - Column names arrive in select order even when no rows match.
+//! - The host refuses oversized scripted results as `invalid`.
 //! - The default `begin` and `commit` reach the backend as `BEGIN` and
 //!   `COMMIT` through `execute`, on the connection `store::open` returned.
 //! - A `ROLLBACK` follows a failed statement, and another follows a dropped
@@ -93,9 +92,9 @@ async fn scenario() {
     ]];
     assert_eq!(format!("{rows:?}"), format!("{expected:?}"));
 
-    // the default `select` names no columns without a row
     let (columns, rows) = select(&database, "SELECT * FROM typed WHERE false").await;
-    assert!(columns.is_empty() && rows.is_empty(), "selected {columns:?} and {rows:?}");
+    assert_eq!(columns, names);
+    assert!(rows.is_empty(), "selected {rows:?}");
 
     // the host holds rows past the backend's limit back from the guest
     let past = database.query("SELECT * FROM many".to_owned(), vec![]).await.map(drop);
@@ -107,6 +106,15 @@ async fn scenario() {
     let isolation = "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE";
     assert_eq!(committed.execute(isolation.to_owned(), vec![]).await.expect("isolation"), 0);
     assert_eq!(committed.execute(INSERT.to_owned(), id(1)).await.expect("insert"), 1);
+    let selected = committed.query("SELECT * FROM typed WHERE false".to_owned(), vec![]).await;
+    let ResultSet {
+        columns,
+        rows,
+        finished,
+    } = selected.expect("query in transaction");
+    assert_eq!(columns, names);
+    assert!(rows.collect().await.is_empty());
+    finished.await.expect("query finishes");
     committed.commit().await.expect("commit");
 
     // a failed statement is followed by a rollback
