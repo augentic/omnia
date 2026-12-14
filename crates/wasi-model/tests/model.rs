@@ -424,6 +424,17 @@ async fn model_out_of_order_results() {
 
 #[tokio::test]
 async fn model_workspace_tools() {
+    workspace_tools(false, omnia::Grants::all()).await;
+}
+
+#[tokio::test]
+async fn model_workspace_read_only_grant() {
+    let grants = omnia::Grants::none().mounts(["."]).read_only_mounts(["ro"]).interfaces(["*"]);
+    workspace_tools(true, grants).await;
+}
+
+// The same lend is read-only whether the mount or the guest's grants say so.
+async fn workspace_tools(ro_writable: bool, grants: omnia::Grants) {
     let workspace = scratch();
     workspace.write("seed.txt", "hello");
     workspace.write("docs/a.txt", "a");
@@ -433,8 +444,16 @@ async fn model_workspace_tools() {
     // an unlent completion, one lending `.`, then one lending `ro`
     let model = ScriptedModel::answering(["unreached", "done", "unreached"]);
     let model = (0..3).fold(model, workspace_steps).listing(1, "docs");
-    let mounts = vec![workspace.mount(true), readonly.mount_as("ro", false)];
-    let model = run_scripted(test_programs::MODEL_WORKSPACE_TOOLS, mounts, model).await;
+    let guest =
+        GuestEntry::new("guest", test_programs::MODEL_WORKSPACE_TOOLS).command().grants(grants);
+    let status = Deployment::new()
+        .entry(guest)
+        .mounts([workspace.mount(true), readonly.mount_as("ro", ro_writable)])
+        .run_host::<WasiModel, _>(Backends::defaults().await.model(model.clone()))
+        .await
+        .expect("guest runs");
+    assert_eq!(status, ExitStatus::SUCCESS, "the guest's assertions held");
+    model.assert_exhausted();
 
     // The unlent read and the read-only write each failed hard. Otherwise
     // the host-injected tools read the seed and listed the root and a

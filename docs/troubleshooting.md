@@ -121,6 +121,8 @@ A grants table holds an entry the deployment cannot honour, and the message name
 
 Startup refuses a manifest's table, and refuses `[plugins.grants]` for the same entries as `` `[plugins.grants]` is invalid ``. `Runtime::register` and `Runtime::admit` refuse an embedder's as `invalid`, and `Deployment::assemble` refuses the loader's.
 
+A `mounts` table entry with `writable = true` is refused before that check, when the manifest is read, as `` `mounts` entry `<name>` sets `writable = true` ``, and the same entry in `runtime!` is a compile error. A grant only lowers a mount's access: name the mount alone for the access the deployment gave it.
+
 ### `guest ... is active under other grants than this admission names`
 
 An embedder's `Runtime::register`, or a guest's path or release load, named a guest already active under other grants. A name already active attests on the same bytes and the same grants alone, so a caller never believes narrower grants hold a guest that keeps its first ones. Register under the grants the guest runs under, or under another name. `Runtime::admit` never attests: it answers `Conflict` for any name already taken.

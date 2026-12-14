@@ -29,7 +29,7 @@ source.path = "./orders.wasm"
 
 [guest.grants]
 env        = ["ORDERS_*"]                    # of what [env] inherit passes
-mounts     = ["data"]                        # [[mount]] names
+mounts     = ["data", { name = "src", writable = false }]  # [[mount]] names, src read-only
 hosts      = ["rates.example.com"]           # the hosts it calls out to
 guests     = ["pricing"]                     # the guests it calls or loads
 interfaces = [
@@ -40,14 +40,14 @@ interfaces = [
 ]
 ```
 
-A guest with no table reaches everything, and startup logs its name. In a table, an omitted list grants nothing, `interfaces` included. An `env`, `mounts`, `guests`, or `interfaces` entry is a whole name, or a prefix that ends in `*`. A `hosts` entry is a host name, `*.suffix` for a domain and every host beneath it, or `*` for every host name.
+A guest with no table reaches everything, and startup logs its name. In a table, an omitted list grants nothing, `interfaces` included. An `env`, `mounts`, `guests`, or `interfaces` entry is a whole name, or a prefix that ends in `*`. A `hosts` entry is a host name, `*.suffix` for a domain and every host beneath it, or `*` for every host name. A `mounts` entry may also be a table, `{ name = "src", writable = false }`, which reaches a writable mount read-only.
 
 Each list is held where the runtime reaches what it names:
 
 | List | Held at | A refusal |
 | ---- | ------- | --------- |
 | `env` | the guest's `wasi:cli` environment | the variable is absent |
-| `mounts` | the guest's preopens, and the mounts a model workspace or `omnia:vcs` resolves, each held as the directory it resolved to | the mount is absent |
+| `mounts` | the guest's preopens, and the mounts a model workspace or `omnia:vcs` resolves, each held as the directory it resolved to | the mount is absent, or read-only where an entry reaches it read-only |
 | `mounts` | the `path` a guest loader load names | `denied`, naming the mount |
 | `mounts` | each local address an `omnia:vcs` backend dials for a `clone`, `fetch`, or `push`, beneath a writable mount for a `push` | `denied`, before anything runs |
 | `hosts` | each outbound `wasi:http` request, and each redirect `HttpDefault` follows | `http-request-denied`, before anything connects |
@@ -66,6 +66,7 @@ Some of the rules behind those rows:
 - `guests` names the guests a guest calls or loads, and `interfaces` the packages it imports. A guest that calls `acme:pricing` needs both: the package in `interfaces`, and the guest that answers in `guests`. A guest loader load is held by the name it registers under: a declared name, a path's file stem, or a release's reference without its version.
 - `env` narrows `wasi:cli` alone. Whether a guest has `omnia:config` is its `interfaces`' decision, and `ConfigDefault` serves every guest that has it the variables `CONFIG_KEYS` names.
 - A guest the loader admits by path or package runs under `[plugins.grants]` within the grants of the guest that loaded it. With no `[plugins.grants]`, it runs under the loading guest's grants. A declared guest keeps its own entry's grants, however it is first used. See [Guest-requested plugin loading](#guest-requested-plugin-loading-omniapluginsloader).
+- A grant only lowers a mount's access. An entry reaching a mount read-only wins over one that names it plainly, a guest loaded by path or package keeps a mount read-only when either its loader's grants or `[plugins.grants]` reach it so, and an entry with `writable = true` is refused. The read-only view is the directory opened at startup, so nothing a guest writing the mount does changes what a reading guest reaches. The guest loader still loads no component beneath a mount the deployment declares writable, however the loading guest reaches it, since another guest can write there.
 - Startup checks every table, `[plugins.grants]` included, against the deployment. An `env` entry that reaches no variable `inherit` passes, or a `mounts` entry that names no mount, fails startup rather than granting nothing.
 - An embedder's `Runtime::register` and `Runtime::admit` take the grants their guest runs under, checked the same way. `register` attests a name already active on the same bytes and the same grants alone, and other grants are `denied`. `admit` answers `Conflict` for any name already taken.
 - Grants hold what a guest imports. What it exports, and who calls it, they leave alone.
@@ -137,7 +138,7 @@ Mounts are the only filesystem doorway ([details](guides/multi-guest-deployments
 - Scoped: the preopen is rooted at the mounted directory. Paths cannot traverse above it.
 - Fixed at startup: each mount's path is canonicalised and its directory opened once, and every guest's preopen is that open directory. Moving or relinking a mount's path on the host while guests run changes nothing they see.
 - Never beneath a writable mount: a mount at or beneath a writable mount's directory fails startup, told by `(device, inode)` rather than by path, whatever its own permission. A guest writing through the writable mount could rename, remove, or link anything there. Read-only mounts nest freely.
-- Per guest: a guest without grants sees every mount, and a guest under grants sees only the mounts its `mounts` list names. The mount set is the union of what the deployment's guests legitimately need, kept minimal, and each guest's grants name its share.
+- Per guest: a guest without grants sees every mount, and a guest under grants sees only the mounts its `mounts` list names, read-only where an entry reaches a mount read-only. Read-only reach is how a guest that only reads shares a writable mount with one that writes it, since a second, read-only mount of the same directory is refused. The mount set is the union of what the deployment's guests legitimately need, kept minimal, and each guest's grants name its share.
 
 ## Model completions: lending, not granting ambient access
 

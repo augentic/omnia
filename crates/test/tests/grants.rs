@@ -32,6 +32,31 @@ async fn grants_reach() {
     assert_eq!(status, ExitStatus::SUCCESS, "the guest's assertions held");
 }
 
+// The deployment declares `data` writable, and the guest's grants reach it
+// read-only, so the guest reads it and every write it tries is refused.
+#[tokio::test]
+async fn grants_read_only() {
+    let data = scratch();
+    data.write("seed.txt", "hello");
+    let grants = Grants::none().read_only_mounts(["data"]).interfaces(["*"]);
+
+    let status = Deployment::new()
+        .mount(data.mount_as("data", true))
+        .entry(
+            GuestEntry::new("read_only", test_programs::GRANTS_READ_ONLY).command().grants(grants),
+        )
+        .run(Backends::defaults().await, |deployment| {
+            deployment.host::<WasiOtel>()?;
+            Ok(())
+        })
+        .await
+        .expect("deployment runs");
+    assert_eq!(status, ExitStatus::SUCCESS, "the guest's assertions held");
+    assert_eq!(data.read("seed.txt").as_deref(), Some(&b"hello"[..]), "the seed is unchanged");
+    assert_eq!(data.read("planted.txt"), None, "nothing was planted");
+    assert!(!data.path().join("hooks").exists(), "no directory was made");
+}
+
 // Embedded bytes load at boot, so the refusal fails assembly before any
 // guest runs. The guest imports `omnia:types` for its types alone, which no
 // grant needs to name.

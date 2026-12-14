@@ -406,6 +406,7 @@ mod embedded_guests {
 
 mod deployment_keys {
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn project_root() -> PathBuf {
         PathBuf::from("/workspace/project")
@@ -413,6 +414,12 @@ mod deployment_keys {
 
     fn store_root() -> PathBuf {
         PathBuf::from("/workspace/store")
+    }
+
+    // The first expression must supply the read-only name, not the plain one.
+    fn next_mount() -> &'static str {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        ["project", "store"][NEXT.fetch_add(1, Ordering::Relaxed) % 2]
     }
 
     omnia::runtime!({
@@ -424,7 +431,10 @@ mod deployment_keys {
                 command: true,
                 grants: {
                     env: ["SPECIFY_*"],
-                    mounts: ["project"],
+                    mounts: [
+                        { let name = "STORE"; name.to_ascii_lowercase() },
+                        { name: "project", writable: false },
+                    ],
                     hosts: ["api.example.com", "*.cdn.example.com"],
                     guests: ["target:*"],
                     interfaces: ["wasi:*", "omnia:otel"],
@@ -456,7 +466,7 @@ mod deployment_keys {
         plugins: {
             store: "~/.app/store",
             registries: "default_registry = \"ghcr.io\"\n",
-            grants: { mounts: ["store"], interfaces: [] },
+            grants: { mounts: [{ name: next_mount() }, next_mount()], interfaces: [] },
         },
     });
 }
@@ -586,8 +596,9 @@ fn inline_deployment() {
         })
     );
 
-    // explicit guest names and grants, expression-valued mounts, the
-    // inherited environment, and `plugins` with a store and grants
+    // explicit guest names and grants, read-only mount grants with and
+    // without `writable`, expression-valued mounts, the inherited
+    // environment, and `plugins` with a store and grants
     let keyed = deployment_keys::manifest().into_manifest().expect("inline manifest");
     let [specify, mock, tool, pinned] = keyed.guests.as_slice() else {
         panic!("four guests: {:?}", keyed.guests);
@@ -599,7 +610,8 @@ fn inline_deployment() {
         specify.grants,
         Grants::none()
             .env(["SPECIFY_*"])
-            .mounts(["project"])
+            .mounts(["store"])
+            .read_only_mounts(["project"])
             .hosts(["api.example.com", "*.cdn.example.com"])
             .guests(["target:*"])
             .interfaces(["wasi:*", "omnia:otel"])
@@ -644,7 +656,7 @@ fn inline_deployment() {
         Some(PluginsConfig {
             store: Some(PathBuf::from("~/.app/store")),
             registries: Some(RegistryConfig::contents("default_registry = \"ghcr.io\"\n")),
-            grants: Grants::none().mounts(["store"]),
+            grants: Grants::none().mounts(["store"]).read_only_mounts(["project"]),
         }),
         "the store is carried as written; `~/` expands when the deployment builds"
     );

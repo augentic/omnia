@@ -7,7 +7,7 @@ use quote::{ToTokens, format_ident, quote};
 use syn::{Expr, ExprMatch, Ident, Path};
 
 use crate::runtime::parse::{
-    BackendSpec, Config, GrantsSpec, GuestSource, HostEntry, ManifestSpec,
+    BackendSpec, Config, GrantMount, GrantsSpec, GuestSource, HostEntry, ManifestSpec,
 };
 
 // the bundle's type, and the items that define it
@@ -308,14 +308,17 @@ fn emit_manifest_builder(manifest: &ManifestSpec) -> TokenStream {
 // one call per name, so an empty list infers no element type
 fn emit_grants(grants: &GrantsSpec) -> TokenStream {
     let env = &grants.env;
-    let mounts = &grants.mounts;
+    let mounts = grants.mounts.iter().map(|entry| match entry {
+        GrantMount::Name(name) => quote! { .mounts([#name]) },
+        GrantMount::ReadOnly(name) => quote! { .read_only_mounts([#name]) },
+    });
     let hosts = &grants.hosts;
     let guests = &grants.guests;
     let interfaces = &grants.interfaces;
     quote! {
         omnia::Grants::none()
             #(.env([#env]))*
-            #(.mounts([#mounts]))*
+            #(#mounts)*
             #(.hosts([#hosts]))*
             #(.guests([#guests]))*
             #(.interfaces([#interfaces]))*

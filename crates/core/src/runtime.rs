@@ -546,7 +546,8 @@ impl<B: Backends> Runtime<B> {
     // is the inherited host variables its grants reach, as they stood when
     // the runtime was assembled, with `RUST_LOG` set to the run's tracing
     // directives and `NO_COLOR` set when the console the guest shares does
-    // not colour its lines. Its preopens are the mounts its grants reach. Its
+    // not colour its lines. Its preopens are the mounts its grants reach, with
+    // the access they reach them with. Its
     // argv is `args`, which only the command run passes.
     pub(crate) fn store_ctx(
         &self, guest: &Guest<B>, chain: ChainCtx, args: Option<&[String]>,
@@ -559,7 +560,7 @@ impl<B: Backends> Runtime<B> {
             Arc::clone(&self.inner.mounts)
         } else {
             wasi.envs(&crate::store::granted_env(&self.inner.env, grants));
-            Arc::new(self.inner.mounts.only(|mount| grants.allows_mount(&mount.name)))
+            Arc::new(self.inner.mounts.reached(grants))
         };
         wasi.inherit_stdin();
         match self.inner.stdio.clone() {

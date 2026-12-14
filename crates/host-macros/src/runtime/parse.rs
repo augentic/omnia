@@ -630,7 +630,7 @@ impl Parse for GuestRoutesSpec {
 #[derive(Default)]
 pub struct GrantsSpec {
     pub env: Vec<Expr>,
-    pub mounts: Vec<Expr>,
+    pub mounts: Vec<GrantMount>,
     pub hosts: Vec<Expr>,
     pub guests: Vec<Expr>,
     pub interfaces: Vec<Expr>,
@@ -661,5 +661,60 @@ impl Parse for GrantsSpec {
         })?;
 
         Ok(grants)
+    }
+}
+
+// A grants `mounts` entry: a name, or `{ name, writable: false }`. An omitted
+// `writable` is `false`, as it is on a mount, and `true` is refused, since a
+// grant only lowers what the deployment gave.
+pub enum GrantMount {
+    Name(Expr),
+    ReadOnly(Expr),
+}
+
+impl GrantMount {
+    // A Rust block can name a mount too, including `{ module::name() }`.
+    fn is_table(input: ParseStream) -> Result<bool> {
+        if !input.peek(syn::token::Brace) {
+            return Ok(false);
+        }
+        let content;
+        syn::braced!(content in input.fork());
+        Ok(content.peek(Ident) && content.peek2(Token![:]) && !content.peek2(Token![::]))
+    }
+}
+
+impl Parse for GrantMount {
+    fn parse(input: ParseStream) -> Result<Self> {
+        if !Self::is_table(input)? {
+            return Ok(Self::Name(input.parse()?));
+        }
+        let mut name = None;
+        let span = parse_kv_block(input, |key, value| {
+            match key.to_string().as_str() {
+                "name" => name = Some(value.parse()?),
+                "writable" => {
+                    let writable: syn::LitBool = value.parse()?;
+                    if writable.value {
+                        return Err(syn::Error::new(
+                            writable.span(),
+                            "a grant can only lower a mount's access: name the mount alone for \
+                             the access the deployment gave it, or write `writable: false`",
+                        ));
+                    }
+                }
+                other => {
+                    return Err(syn::Error::new(
+                        key.span(),
+                        format!(
+                            "unknown grants mount key `{other}`; expected `name` or `writable`"
+                        ),
+                    ));
+                }
+            }
+            Ok(())
+        })?;
+        name.map(Self::ReadOnly)
+            .ok_or_else(|| syn::Error::new(span, "grants mount entry is missing `name`"))
     }
 }
