@@ -23,12 +23,16 @@ use crate::{egress, names};
 ///   reaches nothing.
 ///
 /// A builder method adds its entries to a list, and starts a list that
-/// reached everything with them. A list is kept sorted and deduplicated, so
-/// grants that list the same entries in another order are equal.
+/// reached everything with them.
 ///
-/// A mount is reached with the access the deployment gave it, or read-only
-/// when a [`read_only_mounts`](Self::read_only_mounts) entry names it, even
-/// if a [`mounts`](Self::mounts) entry names it too.
+/// Two grants are equal when each list reaches the same entries in both. The
+/// order of the entries does not matter, nor does an entry that another
+/// covers. A list that reaches everything equals no list of entries, not
+/// even `*`.
+///
+/// A mount grant is read-only unless a matching entry asks for write
+/// access through [`writable_mounts`](Self::writable_mounts). The first
+/// call to either mount builder starts both lists, even on [`Grants::all`].
 ///
 /// # Examples
 ///
@@ -44,27 +48,58 @@ use crate::{egress, names};
 /// let grants = grants.interfaces(["wasi:*"]);
 /// assert!(grants.allows_interface("wasi:http"));
 ///
-/// // the project is reached, and read-only whatever the deployment allows
-/// let grants = Grants::none().read_only_mounts(["."]);
-/// assert!(grants.allows_mount("."));
-/// assert_eq!(grants.within(&Grants::none().mounts(["."])), grants);
+/// let reader = Grants::none().mounts(["data"]);
+/// let writer = Grants::none().writable_mounts(["data"]);
+/// assert_eq!(writer.within(&reader), reader);
 /// ```
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(from = "Table")]
 pub struct Grants {
     env: Option<Vec<String>>,
-    mounts: Option<Vec<String>>,
-    // These patterns only restrict mounts reached by `mounts`.
-    read_only: Vec<String>,
+    mounts: Option<MountGrants>,
     hosts: Option<Vec<String>>,
     guests: Option<Vec<String>>,
     interfaces: Option<Vec<String>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MountAccess {
-    Inherit,
-    ReadOnly,
+// Destructured, so a list added to the type cannot be left out.
+impl PartialEq for Grants {
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            env,
+            mounts,
+            hosts,
+            guests,
+            interfaces,
+        } = self.canonical();
+        let other = other.canonical();
+        env == other.env
+            && mounts == other.mounts
+            && hosts == other.hosts
+            && guests == other.guests
+            && interfaces == other.interfaces
+    }
+}
+
+impl Eq for Grants {}
+
+// `reach` matches every mount `write` matches.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct MountGrants {
+    reach: Vec<String>,
+    write: Vec<String>,
+}
+
+impl MountGrants {
+    fn meet(inner: Option<&Self>, outer: Option<&Self>) -> Option<Self> {
+        let meet_list = |list: fn(&Self) -> &[String]| {
+            meet(inner.map(list), outer.map(list), names::narrower, names::covers)
+        };
+        Some(Self {
+            reach: meet_list(|mounts| mounts.reach.as_slice())?,
+            write: meet_list(|mounts| mounts.write.as_slice())?,
+        })
+    }
 }
 
 impl Grants {
@@ -74,7 +109,6 @@ impl Grants {
         Self {
             env: None,
             mounts: None,
-            read_only: Vec::new(),
             hosts: None,
             guests: None,
             interfaces: None,
@@ -86,8 +120,10 @@ impl Grants {
     pub const fn none() -> Self {
         Self {
             env: Some(Vec::new()),
-            mounts: Some(Vec::new()),
-            read_only: Vec::new(),
+            mounts: Some(MountGrants {
+                reach: Vec::new(),
+                write: Vec::new(),
+            }),
             hosts: Some(Vec::new()),
             guests: Some(Vec::new()),
             interfaces: Some(Vec::new()),
@@ -107,32 +143,28 @@ impl Grants {
         self
     }
 
-    /// Lists `names` among the mounts these grants reach.
+    /// Grants read access to the mounts matching `names`.
     ///
-    /// The guest's sandbox preopens only the deployment's mounts the list
-    /// names. They keep the deployment's access unless
-    /// [`read_only_mounts`](Self::read_only_mounts) also names them.
+    /// A matching [`writable_mounts`](Self::writable_mounts) entry still
+    /// requests write access, regardless of the order of the calls.
     #[must_use]
     pub fn mounts<S: Into<String>>(mut self, names: impl IntoIterator<Item = S>) -> Self {
-        add(&mut self.mounts, names);
+        insert(&mut self.mounts.get_or_insert_default().reach, names);
         self
     }
 
-    /// Lists `names` among the mounts these grants reach read-only.
+    /// Grants read access and requests write access to the mounts matching `names`.
     ///
-    /// Each entry is also listed in [`mounts`](Self::mounts). A mount it
-    /// names reaches the guest read-only, however the deployment declares
-    /// it and whatever another entry says: through its preopen, the
-    /// `omnia:vcs` locations beneath it, and the `omnia:model` workspaces it
-    /// lends. The guest loader still reads no component beneath a mount the
-    /// deployment declares writable.
+    /// A mount the deployment makes read-only stays read-only. The same
+    /// access applies to the guest's preopen, `omnia:vcs` locations and
+    /// the `omnia:model` workspaces it lends. The guest loader never loads
+    /// a component beneath a mount the deployment makes writable.
     #[must_use]
-    pub fn read_only_mounts<S: Into<String>>(mut self, names: impl IntoIterator<Item = S>) -> Self {
+    pub fn writable_mounts<S: Into<String>>(mut self, names: impl IntoIterator<Item = S>) -> Self {
         let names: Vec<String> = names.into_iter().map(Into::into).collect();
-        add(&mut self.mounts, names.iter().cloned());
-        self.read_only.extend(names);
-        self.read_only.sort_unstable();
-        self.read_only.dedup();
+        let mounts = self.mounts.get_or_insert_default();
+        insert(&mut mounts.reach, names.iter().cloned());
+        insert(&mut mounts.write, names);
         self
     }
 
@@ -194,17 +226,11 @@ impl Grants {
     /// Whether these grants reach the mount `name`.
     #[must_use]
     pub fn allows_mount(&self, name: &str) -> bool {
-        allows(self.mounts.as_deref(), name)
+        allows(self.mounts.as_ref().map(|mounts| mounts.reach.as_slice()), name)
     }
 
-    pub(crate) fn mount_access(&self, name: &str) -> Option<MountAccess> {
-        if !self.allows_mount(name) {
-            None
-        } else if self.read_only.iter().any(|pattern| names::matches(pattern, name)) {
-            Some(MountAccess::ReadOnly)
-        } else {
-            Some(MountAccess::Inherit)
-        }
+    pub(crate) fn allows_mount_write(&self, name: &str) -> bool {
+        allows(self.mounts.as_ref().map(|mounts| mounts.write.as_slice()), name)
     }
 
     /// Whether these grants reach the host `host`, such as a request URL's host.
@@ -237,6 +263,11 @@ impl Grants {
         allows(self.interfaces.as_deref(), package)
     }
 
+    // each list without the entries another of its entries covers
+    fn canonical(&self) -> Self {
+        self.within(&Self::all())
+    }
+
     /// Whether these grants reach everything, as [`Grants::all`] does.
     #[must_use]
     pub const fn is_all(&self) -> bool {
@@ -252,19 +283,15 @@ impl Grants {
     /// A list keeps no entry that another of its entries covers, so two
     /// narrowings that reach the same names are equal. Two lists with
     /// nothing in common narrow to an empty list, which reaches nothing. A
-    /// mount either side reaches read-only stays read-only.
+    /// mount grant permits writes only where both sides ask for them.
     #[must_use]
     pub fn within(&self, outer: &Self) -> Self {
         let meet_names = |inner: &Option<Vec<String>>, outer: &Option<Vec<String>>| {
             meet(inner.as_deref(), outer.as_deref(), names::narrower, names::covers)
         };
-        let mounts = meet_names(&self.mounts, &outer.mounts);
-        let restrictions = self.read_only.iter().chain(&outer.read_only).cloned().collect();
-        let read_only = meet_names(&Some(restrictions), &mounts).unwrap_or_default();
         Self {
             env: meet_names(&self.env, &outer.env),
-            mounts,
-            read_only,
+            mounts: MountGrants::meet(self.mounts.as_ref(), outer.mounts.as_ref()),
             hosts: meet(
                 self.hosts.as_deref(),
                 outer.hosts.as_deref(),
@@ -301,7 +328,7 @@ impl Grants {
                 bail!("`env` entry `{entry}` reaches no variable the deployment inherits");
             }
         }
-        for entry in self.mounts.iter().flatten() {
+        for entry in self.mounts.iter().flat_map(|mounts| &mounts.reach) {
             if !mounts.iter().any(|mount| names::matches(entry, mount)) {
                 bail!("`mounts` entry `{entry}` names no mount of the deployment");
             }
@@ -336,7 +363,10 @@ impl Grants {
 }
 
 fn add<S: Into<String>>(list: &mut Option<Vec<String>>, names: impl IntoIterator<Item = S>) {
-    let list = list.get_or_insert_default();
+    insert(list.get_or_insert_default(), names);
+}
+
+fn insert<S: Into<String>>(list: &mut Vec<String>, names: impl IntoIterator<Item = S>) {
     list.extend(names.into_iter().map(Into::into));
     list.sort_unstable();
     list.dedup();
@@ -405,24 +435,21 @@ struct Table {
 
 impl From<Table> for Grants {
     fn from(table: Table) -> Self {
-        let (read_only, mounts): (Vec<MountEntry>, Vec<MountEntry>) =
-            table.mounts.into_iter().partition(|entry| entry.read_only);
+        let (writable, mounts): (Vec<MountEntry>, Vec<MountEntry>) =
+            table.mounts.into_iter().partition(|entry| entry.writable);
         Self::none()
             .env(table.env)
             .mounts(mounts.into_iter().map(|entry| entry.name))
-            .read_only_mounts(read_only.into_iter().map(|entry| entry.name))
+            .writable_mounts(writable.into_iter().map(|entry| entry.name))
             .hosts(table.hosts)
             .guests(table.guests)
             .interfaces(table.interfaces)
     }
 }
 
-// A `mounts` entry: a name, or a table of the name and `writable = false`.
-// An omitted `writable` is `false`, as it is in a `[[mount]]`, and `true` is
-// refused, since a grant only lowers what the deployment gave.
 struct MountEntry {
     name: String,
-    read_only: bool,
+    writable: bool,
 }
 
 #[derive(Deserialize)]
@@ -433,6 +460,7 @@ struct MountTable {
     writable: bool,
 }
 
+// A visitor keeps the field errors an untagged enum would discard.
 impl<'de> Deserialize<'de> for MountEntry {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         deserializer.deserialize_any(MountEntryVisitor)
@@ -445,29 +473,20 @@ impl<'de> Visitor<'de> for MountEntryVisitor {
     type Value = MountEntry;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a mount name, or a table of `name` and `writable = false`")
+        f.write_str("a mount name, or a table with `name` and optional `writable`")
     }
 
     fn visit_str<E: de::Error>(self, name: &str) -> Result<MountEntry, E> {
         Ok(MountEntry {
             name: name.to_owned(),
-            read_only: false,
+            writable: false,
         })
     }
 
     fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<MountEntry, A::Error> {
         let MountTable { name, writable } =
             MountTable::deserialize(MapAccessDeserializer::new(map))?;
-        if writable {
-            return Err(de::Error::custom(format!(
-                "`mounts` entry `{name}` sets `writable = true`: a grant can only lower a \
-                 mount's access, so name the mount alone for the access the deployment gave it"
-            )));
-        }
-        Ok(MountEntry {
-            name,
-            read_only: true,
-        })
+        Ok(MountEntry { name, writable })
     }
 }
 
@@ -476,7 +495,7 @@ impl<'de> Visitor<'de> for MountEntryVisitor {
 // shape they handle.
 #[cfg(test)]
 mod tests {
-    use super::{Grants, MountAccess};
+    use super::Grants;
 
     #[test]
     fn shapes() {
@@ -601,46 +620,64 @@ mod tests {
     }
 
     #[test]
-    fn within_read_only() {
-        let outer = Grants::none().mounts(["data", "logs"]);
-        let inner = Grants::none().mounts(["logs"]).read_only_mounts(["data", "cache"]);
+    fn mount_builders() {
+        let all = Grants::all();
+        assert!(all.allows_mount_write("data"));
+        let reader = all.mounts(["data"]);
+        assert!(reader.allows_mount("data"));
+        assert!(!reader.allows_mount_write("data"));
+        assert!(!reader.allows_mount("logs"));
 
-        // `data` stays read-only from either side, and `cache`, which the
-        // outer grants do not reach, leaves no read-only entry behind
-        let met = Grants::none().mounts(["logs"]).read_only_mounts(["data"]);
-        assert_eq!(inner.within(&outer), met);
+        let mixed = Grants::all().mounts(["*"]).writable_mounts(["out"]);
+        assert_eq!(mixed, Grants::all().writable_mounts(["out"]).mounts(["*"]));
+        assert!(mixed.allows_mount_write("out"));
+        assert!(mixed.allows_mount("src"));
+        assert!(!mixed.allows_mount_write("src"));
+    }
+
+    #[test]
+    fn within_mounts() {
+        let outer = Grants::none().writable_mounts(["data", "logs"]);
+        let inner = Grants::none().mounts(["logs"]).writable_mounts(["data", "cache"]);
+        let met = inner.within(&outer);
+        assert_eq!(met, Grants::none().mounts(["logs"]).writable_mounts(["data"]));
         assert_eq!(outer.within(&inner), met);
-        assert_eq!(met.mount_access("data"), Some(MountAccess::ReadOnly));
-        assert_eq!(met.mount_access("logs"), Some(MountAccess::Inherit));
-        assert_eq!(met.mount_access("cache"), None);
+        assert_eq!(met.within(&Grants::all()), met);
+    }
 
-        // under a prefix, the read-only entry narrows to the mounts it meets
-        let any = Grants::none().read_only_mounts(["*"]);
-        assert_eq!(any.within(&outer), Grants::none().read_only_mounts(["data", "logs"]));
-        assert_eq!(any.within(&Grants::all()), any);
+    #[test]
+    fn covered_entries() {
+        let grants = Grants::none()
+            .env(["ORDERS_*", "ORDERS_URL"])
+            .mounts(["*"])
+            .writable_mounts(["out"])
+            .hosts(["*.example.com", "api.example.com"]);
+        let plain = Grants::none()
+            .env(["ORDERS_*"])
+            .mounts(["*"])
+            .writable_mounts(["out"])
+            .hosts(["*.example.com"]);
+        assert_eq!(grants, plain);
+        assert_eq!(grants.within(&Grants::all()), grants);
 
-        // read-only wins over a plain entry for the same mount
-        let both = Grants::none().mounts(["*"]).read_only_mounts(["."]);
-        assert_eq!(both.mount_access("."), Some(MountAccess::ReadOnly));
-        assert_eq!(both.mount_access("data"), Some(MountAccess::Inherit));
+        // a list of `*` is still a list, and a write request is part of the reach
+        assert_ne!(Grants::all().env(["*"]), Grants::all());
+        assert_ne!(plain, Grants::none().env(["ORDERS_*"]).mounts(["*"]).hosts(["*.example.com"]));
     }
 
     #[test]
     fn within_mount_prefixes() {
-        let caller = Grants::none().mounts(["*"]).read_only_mounts(["src*", "src-lib*"]);
-        let plugins = Grants::none().mounts(["src-*", "out-bin*"]).read_only_mounts(["out-old*"]);
-        let child = Grants::none().mounts(["src-lib*", "out-bin", "out-old"]);
+        let caller = Grants::none().mounts(["*"]).writable_mounts(["out*", "out-bin*"]);
+        let plugins = Grants::none().mounts(["out-old*"]).writable_mounts(["src-*", "out-bin*"]);
+        let child = Grants::none().writable_mounts(["src-lib*", "out-bin", "out-old"]);
 
         let met = caller.within(&plugins);
-        assert_eq!(
-            met,
-            Grants::none().mounts(["out-bin*"]).read_only_mounts(["src-*", "out-old*"])
-        );
+        assert_eq!(met, Grants::none().mounts(["src-*", "out-old*"]).writable_mounts(["out-bin*"]));
         let nested = met.within(&child);
         assert_eq!(nested, caller.within(&plugins.within(&child)));
         assert_eq!(
             nested,
-            Grants::none().mounts(["out-bin"]).read_only_mounts(["src-lib*", "out-old"])
+            Grants::none().mounts(["src-lib*", "out-old"]).writable_mounts(["out-bin"])
         );
     }
 

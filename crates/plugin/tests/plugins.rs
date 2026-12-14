@@ -93,20 +93,26 @@ async fn run(manifest: Manifest, args: &[&str]) -> Result<ExitStatus> {
 
 // host-to-guest `ping` through the `Dispatcher`, from a server root
 async fn invoke_ping(runtime: &Runtime<Backends>, target: &str, message: &str) -> Result<String> {
+    invoke(runtime, "ping", target, message).await
+}
+
+async fn invoke(
+    runtime: &Runtime<Backends>, function: &str, target: &str, message: &str,
+) -> Result<String> {
     let results = runtime
         .dispatcher()
         .invoke(
             ChainCtx::server(),
             GuestId::from(target),
             Some("omnia-test:link/ops".to_owned()),
-            "ping".to_owned(),
+            function.to_owned(),
             vec![Val::String(target.to_owned()), Val::String(message.to_owned())],
         )
         .await
-        .with_context(|| format!("dispatching ping to `{target}`"))?;
+        .with_context(|| format!("dispatching {function} to `{target}`"))?;
     match results.into_iter().next() {
         Some(Val::String(answer)) => Ok(answer),
-        other => bail!("ping on `{target}` returned a non-string result: {other:?}"),
+        other => bail!("{function} on `{target}` returned a non-string result: {other:?}"),
     }
 }
 
@@ -564,7 +570,7 @@ async fn read_only_grant_of_writable_mount() {
     let scratch = scratch();
     stage_file(&scratch, "plugin.wasm", test_programs::LINK_ECHOER);
     let source = precompiled(test_programs::PLUGINS_REFUSED).expect("the requester precompiles");
-    let grants = Grants::none().read_only_mounts(["."]).guests(["plugin"]).interfaces(["*"]);
+    let grants = Grants::none().mounts(["."]).guests(["plugin"]).interfaces(["*"]);
     let manifest = Manifest::new()
         .guest(GuestEntry::new("requester", source).command().grants(grants))
         .mounts([scratch.mount(true)]);
@@ -775,6 +781,41 @@ async fn plugins_grants() {
     );
     assert_eq!(grants("full"), None, "the refused component was not admitted");
     runtime.shutdown();
+}
+
+// A guest loaded by path writes `data` only where its loader's grants and
+// `[plugins.grants]` both ask. The requester calls `ping` alone, so the host
+// dispatches the `ping-async` that tries the write.
+#[tokio::test]
+async fn plugins_writer() {
+    let source = precompiled(test_programs::PLUGINS_LOAD).expect("the requester precompiles");
+    let grants = |writes: bool| {
+        let grants = Grants::none().mounts(["code"]).guests(["writer"]).interfaces(["*"]);
+        if writes { grants.writable_mounts(["data"]) } else { grants.mounts(["data"]) }
+    };
+
+    let asks = [(true, true, "wrote"), (true, false, "refused"), (false, true, "refused")];
+    for (loader, plugins, outcome) in asks {
+        let (code, data) = (scratch(), scratch());
+        stage_file(&code, "writer.wasm", test_programs::PLUGINS_WRITER);
+        data.write("seed.txt", "hello");
+        let requester =
+            GuestEntry::new("requester", source.clone()).command().grants(grants(loader));
+        let manifest = Manifest::new()
+            .guest(requester)
+            .mounts([code.mount_as("code", false), data.mount_as("data", true)])
+            .plugin_grants(grants(plugins));
+        let runtime =
+            boot(manifest, &["path", "code/writer.wasm"]).await.expect("assembling runtime");
+        let status = runtime.run_command().await.expect("deployment runs");
+        assert_eq!(status, ExitStatus::SUCCESS, "the requester loaded the guest");
+
+        let answer = invoke(&runtime, "ping-async", "writer", "hi").await.expect("host dispatch");
+        assert_eq!(answer, format!("writer {outcome}: hi"), "loader {loader}, plugins {plugins}");
+        let written = (outcome == "wrote").then_some(&b"hi"[..]);
+        assert_eq!(data.read("out.txt").as_deref(), written, "loader {loader}, plugins {plugins}");
+        runtime.shutdown();
+    }
 }
 
 // Appending a custom section changes a component's bytes, and digest,

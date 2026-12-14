@@ -98,7 +98,11 @@ impl Lend {
 
         let subpath = &location.subpath;
         if subpath.is_empty() {
-            return Ok(Self::new(Arc::clone(&entry.dir), entry.host_path.clone(), entry.writable));
+            return Ok(Self::new(
+                Arc::clone(&entry.dir),
+                entry.host_path.clone(),
+                entry.writable(),
+            ));
         }
 
         if !plain_subpath(subpath) {
@@ -116,7 +120,7 @@ impl Lend {
             _ => Error::Other(format!("opening lent workspace subpath `{subpath}`: {error}")),
         })?;
 
-        Ok(Self::new(dir, entry.host_path.join(subpath), entry.writable))
+        Ok(Self::new(dir, entry.host_path.join(subpath), entry.writable()))
     }
 
     pub(crate) fn read(&self, path: String) -> FutureResult<Vec<u8>> {

@@ -495,7 +495,7 @@ async fn vcs_grants() {
     let project = scratch();
     let hidden = scratch();
     fs::create_dir(hidden.path().join("origin")).expect("creating the hidden repository");
-    let grants = Grants::all().hosts(["example.test"]).mounts(["."]);
+    let grants = Grants::all().hosts(["example.test"]).writable_mounts(["."]);
     let recorder = Recorder::with_remotes([("hidden", hidden.path().join("origin"))]);
     let guest =
         GuestEntry::new("guest", test_programs::VCS_GRANTS).command().grants(grants.clone());
@@ -734,7 +734,7 @@ async fn vcs_locations() {
 #[tokio::test]
 async fn vcs_read_only() {
     let data = scratch();
-    let grants = Grants::none().read_only_mounts(["data"]).interfaces(["*"]);
+    let grants = Grants::none().mounts(["data"]).interfaces(["*"]);
     let recorder = Recorder::default();
     let guest = GuestEntry::new("guest", test_programs::VCS_READ_ONLY).command().grants(grants);
     run(&recorder, Deployment::new().entry(guest).mount(data.mount_as("data", true))).await;

@@ -111,6 +111,11 @@ path = "programs/grants/read_only.rs"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "grants_writable"
+path = "programs/grants/writable.rs"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "harness_flow"
 path = "programs/harness/flow.rs"
 crate-type = ["cdylib"]
@@ -463,6 +468,11 @@ crate-type = ["cdylib"]
 [[example]]
 name = "plugins_refused"
 path = "programs/plugins/refused.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "plugins_writer"
+path = "programs/plugins/writer.rs"
 crate-type = ["cdylib"]
 
 [[example]]

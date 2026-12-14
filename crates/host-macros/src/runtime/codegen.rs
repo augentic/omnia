@@ -2,7 +2,7 @@
 //!
 //! Generates the token stream fragments required to expand the runtime macro.
 
-use proc_macro2::TokenStream;
+use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 use syn::{Expr, ExprMatch, Ident, Path};
 
@@ -305,24 +305,35 @@ fn emit_manifest_builder(manifest: &ManifestSpec) -> TokenStream {
     }
 }
 
-// one call per name, so an empty list infers no element type
+// One call per name, so an empty list infers no element type. The binding is
+// `mixed_site`, so no expression of the invocation can name it.
 fn emit_grants(grants: &GrantsSpec) -> TokenStream {
     let env = &grants.env;
-    let mounts = grants.mounts.iter().map(|entry| match entry {
-        GrantMount::Name(name) => quote! { .mounts([#name]) },
-        GrantMount::ReadOnly(name) => quote! { .read_only_mounts([#name]) },
+    let built = Ident::new("grants", Span::mixed_site());
+    let mounts = grants.mounts.iter().map(|GrantMount { name, writable }| {
+        let read_only = quote! { #built.mounts([#name]) };
+        let granted = writable.as_ref().map_or_else(
+            || read_only.clone(),
+            |writable| {
+                quote! {
+                    if #writable { #built.writable_mounts([#name]) } else { #read_only }
+                }
+            },
+        );
+        quote! { let #built = #granted; }
     });
     let hosts = &grants.hosts;
     let guests = &grants.guests;
     let interfaces = &grants.interfaces;
-    quote! {
-        omnia::Grants::none()
-            #(.env([#env]))*
-            #(#mounts)*
+    quote! {{
+        let #built = omnia::Grants::none()
+            #(.env([#env]))*;
+        #(#mounts)*
+        #built
             #(.hosts([#hosts]))*
             #(.guests([#guests]))*
             #(.interfaces([#interfaces]))*
-    }
+    }}
 }
 
 // no call is emitted for a key the invocation omits

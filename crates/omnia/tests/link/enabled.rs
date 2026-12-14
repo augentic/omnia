@@ -278,7 +278,8 @@ async fn assert_importers(runtime: &Runtime<()>) {
 
 // Caller-named grants validate against the deployment before the bytes
 // load, and a name already active attests on the same digest and grants,
-// whatever order the grants list their entries in. Racing registrations of
+// whatever order the grants list their entries in, and with or without an
+// entry that another covers. Racing registrations of
 // one identity, each pair on tasks of their own so the two seats overlap:
 // other bytes conflict, the same bytes and grants attest, and the loser of
 // two `admit`s conflicts.
@@ -298,6 +299,9 @@ async fn register_grants() {
     runtime.register("full", full.clone(), grants).await.expect("the grants reach every import");
     let reordered = Grants::none().guests(["echoer"]).interfaces(["omnia-test:*", "wasi:*"]);
     runtime.register("full", full.clone(), reordered).await.expect("the same grants attest");
+    let covered =
+        Grants::none().guests(["echoer"]).interfaces(["wasi:*", "wasi:cli", "omnia-test:*"]);
+    runtime.register("full", full.clone(), covered).await.expect("`wasi:*` covers `wasi:cli`");
     let err =
         runtime.register("full", full, Grants::all()).await.expect_err("other grants than its own");
     assert!(format!("{err:#}").contains("active under other grants"), "unexpected error: {err:#}");

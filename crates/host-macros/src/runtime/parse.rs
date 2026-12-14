@@ -664,12 +664,10 @@ impl Parse for GrantsSpec {
     }
 }
 
-// A grants `mounts` entry: a name, or `{ name, writable: false }`. An omitted
-// `writable` is `false`, as it is on a mount, and `true` is refused, since a
-// grant only lowers what the deployment gave.
-pub enum GrantMount {
-    Name(Expr),
-    ReadOnly(Expr),
+pub struct GrantMount {
+    pub name: Expr,
+    // absent, the entry is read-only
+    pub writable: Option<Expr>,
 }
 
 impl GrantMount {
@@ -687,22 +685,17 @@ impl GrantMount {
 impl Parse for GrantMount {
     fn parse(input: ParseStream) -> Result<Self> {
         if !Self::is_table(input)? {
-            return Ok(Self::Name(input.parse()?));
+            return Ok(Self {
+                name: input.parse()?,
+                writable: None,
+            });
         }
         let mut name = None;
+        let mut writable = None;
         let span = parse_kv_block(input, |key, value| {
             match key.to_string().as_str() {
                 "name" => name = Some(value.parse()?),
-                "writable" => {
-                    let writable: syn::LitBool = value.parse()?;
-                    if writable.value {
-                        return Err(syn::Error::new(
-                            writable.span(),
-                            "a grant can only lower a mount's access: name the mount alone for \
-                             the access the deployment gave it, or write `writable: false`",
-                        ));
-                    }
-                }
+                "writable" => writable = Some(value.parse()?),
                 other => {
                     return Err(syn::Error::new(
                         key.span(),
@@ -714,7 +707,7 @@ impl Parse for GrantMount {
             }
             Ok(())
         })?;
-        name.map(Self::ReadOnly)
+        name.map(|name| Self { name, writable })
             .ok_or_else(|| syn::Error::new(span, "grants mount entry is missing `name`"))
     }
 }

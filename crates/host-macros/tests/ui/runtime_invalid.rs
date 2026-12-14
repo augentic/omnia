@@ -92,12 +92,6 @@ mod case_grants_unknown_key {
     });
 }
 
-mod case_grants_mount_writable {
-    omnia_host_macros::runtime!({
-        guests: [{ path: "app.wasm", grants: { mounts: [{ name: ".", writable: true }] } }],
-    });
-}
-
 mod case_match_arm_not_backend {
     omnia_host_macros::runtime!({
         hosts: {
