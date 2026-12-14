@@ -5,7 +5,7 @@ use wasmtime::component::{HasData, Linker, Resource, ResourceTable};
 use wasmtime_wasi::filesystem::Descriptor;
 use wasmtime_wasi::p3::bindings::filesystem::preopens;
 
-use crate::{MountRegistry, StoreCtx};
+use crate::{Reach, StoreCtx};
 
 // Replaces the `get-directories` wasmtime-wasi linked, which reads the
 // `WasiCtx` preopens a store would otherwise open by path.
@@ -26,7 +26,7 @@ impl HasData for Preopens {
 }
 
 struct PreopensView<'a> {
-    mounts: &'a MountRegistry,
+    mounts: &'a Reach,
     table: &'a mut ResourceTable,
 }
 

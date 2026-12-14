@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context as _, anyhow, ensure};
-use cap_std::fs::{Dir, Metadata, MetadataExt as _};
+use cap_std::fs::Dir;
 use futures::{FutureExt as _, future};
-use omnia_core::{FutureResult, MountRegistry, plain_subpath};
+use omnia_core::{FutureResult, Reach, plain_subpath};
 use tokio::task::spawn_blocking;
 use wasmtime_wasi::filesystem::Descriptor;
 
@@ -82,17 +82,16 @@ impl Lend {
     // the deployment authorized. The subpath opens beneath that mount's
     // handle, which refuses any escape, so the lend can never leave it.
     pub(crate) fn resolve(
-        descriptor: &Descriptor, registry: &MountRegistry, location: &Location,
+        descriptor: &Descriptor, mounts: &Reach, location: &Location,
     ) -> Result<Self, Error> {
         let Descriptor::Dir(dir) = descriptor else {
             return Err(Error::Denied("grants.workspace root must be a directory".to_owned()));
         };
 
-        // cap-std's `Metadata` derives the portable `(dev, ino)` the registry keys on
-        let meta = Metadata::from_file(&dir.dir).map_err(|error| {
+        let entry = mounts.lookup(&dir.dir).map_err(|error| {
             Error::Other(format!("reading lent workspace directory metadata: {error}"))
         })?;
-        let Some(entry) = registry.match_identity(meta.dev(), meta.ino()) else {
+        let Some(entry) = entry else {
             return Err(Error::Denied("lent workspace root is not an authorized mount".to_owned()));
         };
 

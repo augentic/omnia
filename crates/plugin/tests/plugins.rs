@@ -21,8 +21,8 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, bail};
 use omnia::futures::future::BoxFuture;
 use omnia::futures::poll;
-use omnia::wasmtime::Engine;
 use omnia::wasmtime::component::Val;
+use omnia::wasmtime::{AsContext as _, Engine};
 use omnia::{
     ChainCtx, CompileOptions, DeploymentBuilder, Digest, Error, ErrorKind, ExitStatus, Grants,
     GuestEntry, GuestId, LoadConflict, Location, Manifest, Mode, Mount, Plugin, PluginLoader as _,
@@ -816,6 +816,47 @@ async fn plugins_writer() {
         assert_eq!(data.read("out.txt").as_deref(), written, "loader {loader}, plugins {plugins}");
         runtime.shutdown();
     }
+}
+
+#[tokio::test]
+async fn plugins_reload_with_other_grants() {
+    let (code, first, second) = (scratch(), scratch(), scratch());
+    stage_file(&code, "reporter.wasm", test_programs::PLUGINS_RELOAD_WITH_OTHER_GRANTS);
+    let source = precompiled(test_programs::PLUGINS_LOAD).expect("the requester precompiles");
+    let grants =
+        |mount| Grants::none().mounts(["code", mount]).guests(["reporter"]).interfaces(["*"]);
+    let manifest = Manifest::new()
+        .guest(GuestEntry::new("first", source.clone()).command().grants(grants("first")))
+        .guest(GuestEntry::new("second", source).grants(grants("second")))
+        .mounts([
+            code.mount_as("code", false),
+            first.mount_as("first", false),
+            second.mount_as("second", false),
+        ]);
+    let runtime =
+        boot(manifest, &["path", "code/reporter.wasm"]).await.expect("assembling runtime");
+    let plugins = runtime.extensions().get::<Plugins>().expect("the loader is installed");
+    for (caller, expected) in [("first", "code first"), ("second", "code second")] {
+        let guest = runtime.guest(&GuestId::from(caller)).await.expect("the caller is registered");
+        let (grants, mounts) = runtime
+            .lease(guest)
+            .await
+            .invoke(async |entered, _, _| {
+                let store = entered.as_context();
+                (store.data().grants(), store.data().mounts())
+            })
+            .await
+            .expect("entering the loading guest");
+        plugins
+            .load(Location::Path("code/reporter.wasm".to_owned()), None, &grants, &mounts)
+            .await
+            .expect("loading under the caller's grants")
+            .expect("no conflict");
+        let names = invoke_ping(&runtime, "reporter", "").await.expect("reporting preopens");
+        assert_eq!(names, expected, "the registration has {caller}'s mounts");
+        runtime.deregister(&GuestId::from("reporter")).expect("deregistering the reporter");
+    }
+    runtime.shutdown();
 }
 
 // Appending a custom section changes a component's bytes, and digest,

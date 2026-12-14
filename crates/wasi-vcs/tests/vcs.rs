@@ -114,6 +114,16 @@ impl Recorder {
 
     fn record_dial(&self, grants: &Grants, place: &Place) {
         self.grants.lock().push(grants.clone());
+        for mount in place.mounts().entries() {
+            let (entry, subpath) = place
+                .mounts()
+                .beneath(&mount.host_path, |entry| entry.name == mount.name)
+                .expect("resolving a backend mount")
+                .expect("the backend's list reaches its own mount");
+            assert!(subpath.as_os_str().is_empty());
+            assert!(Arc::ptr_eq(&entry.dir, &mount.dir));
+            assert_eq!(entry.writable(), mount.writable());
+        }
         let names: Vec<&str> =
             place.mounts().entries().iter().map(|mount| mount.name.as_str()).collect();
         self.mounts.lock().push(names.join(" "));

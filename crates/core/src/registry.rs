@@ -10,6 +10,7 @@
 //! scheme onto them. Omnia never parses a [`GuestId`].
 
 mod epoch;
+mod resources;
 mod routing;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,6 +19,7 @@ use std::path::Path;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use anyhow::{Context as _, Result, bail, ensure};
+pub use resources::{GuestResources, Resources};
 pub use routing::{HttpRoutes, PatternRoutes, Routes, TriggerRouter};
 use wasmtime::Engine;
 use wasmtime::component::types::ComponentItem;
@@ -107,6 +109,7 @@ pub struct Guest<B: 'static> {
     digest: Digest,
     exports: Arc<[String]>,
     grants: Arc<Grants>,
+    resources: GuestResources,
 }
 
 impl<B: 'static> Guest<B> {
@@ -115,6 +118,7 @@ impl<B: 'static> Guest<B> {
     #[must_use]
     pub(crate) fn local(
         id: GuestId, instance_pre: InstancePre<StoreCtx<B>>, digest: Digest, grants: Grants,
+        resources: GuestResources,
     ) -> Self {
         let component = instance_pre.component();
         let exports = component
@@ -128,6 +132,7 @@ impl<B: 'static> Guest<B> {
             digest,
             exports,
             grants: Arc::new(grants),
+            resources,
         }
     }
 
@@ -156,6 +161,10 @@ impl<B: 'static> Guest<B> {
     #[must_use]
     pub const fn grants(&self) -> &Arc<Grants> {
         &self.grants
+    }
+
+    pub(crate) const fn resources(&self) -> &GuestResources {
+        &self.resources
     }
 
     /// Returns the guest's pre-instantiated component, ready to instantiate
@@ -210,10 +219,14 @@ pub struct Registry<B: 'static> {
 }
 
 impl<B: 'static> Registry<B> {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "registry assembly joins deployment configuration with admission resources"
+    )]
     pub(crate) fn assemble(
         engine: Engine, native_linker: Linker<StoreCtx<B>>, options: RuntimeOptions,
         loaded: Vec<LoadedGuest>, declared: Vec<Source>, routes: Routes,
-        seam: Arc<dyn LinkSeam<B>>,
+        seam: Arc<dyn LinkSeam<B>>, resources: &Resources,
     ) -> Result<Self> {
         let mut guests = BTreeMap::new();
         for LoadedGuest {
@@ -228,7 +241,8 @@ impl<B: 'static> Registry<B> {
             let instance_pre = seam
                 .instantiate_pre(&native_linker, &id, &component)
                 .with_context(|| format!("pre-instantiating guest `{id}`"))?;
-            let guest = Guest::local(id.clone(), instance_pre, digest, grants);
+            let resolved = resources.resolve(&grants);
+            let guest = Guest::local(id.clone(), instance_pre, digest, grants, resolved);
             if guests.insert(id.clone(), Arc::new(guest)).is_some() {
                 bail!("duplicate guest id `{id}`: guest identities must be unique");
             }

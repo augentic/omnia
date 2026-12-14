@@ -1,35 +1,20 @@
-//! # Preopen mounts and the mount registry
+//! Deployment mounts and each guest's resolved access to their open directories.
 //!
-//! A deployment may mount node-local directories into a guest's WASI sandbox via
-//! `[[mount]]` so a guest can read or edit a mounted directory tree. Two
-//! host-side artefacts back that capability:
-//!
-//! - [`ResolvedPreopen`] — a mount as the deployment declares it: a host path
-//!   plus writability, opened once into the [`MountRegistry`].
-//! - [`MountRegistry`] — the host-side source of truth that maps a lent
-//!   `wasi:filesystem` descriptor back to its mount by directory identity. It is
-//!   built once at startup (opening each directory and capturing its identity),
-//!   then shared read-only across every store. The registry — never the
-//!   descriptor — supplies the resolved handle: a cap-std [`Dir`] for bounded
-//!   operations and the canonical host path.
-//!
-//! Every store's `wasi:filesystem` preopens are the handles the registry
-//! opened, so no store reopens a mount's path while guests run.
-//!
-//! A `wasi:filesystem` `Descriptor` is path-less by design (cap-std exposes no
-//! API to recover a host path from a `Dir`), so the absolute path *must* come
-//! from this registry, keyed by descriptor identity. Resolving a guest-lent
-//! `borrow<descriptor>` into a usable handle is the job of the host crate that
-//! defines that grant (e.g. `wasi-model`'s workspace tools), not of this crate.
+//! [`MountRegistry`] opens deployment directories once. A guest's [`Reach`]
+//! shares those entries with its own write access. Every invocation serves
+//! preopens from that reach and resolves lent descriptors by directory identity,
+//! never reopening the deployment's paths.
 
 use std::collections::HashMap;
+use std::fs::File;
+use std::ops::Deref;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result, bail};
 use cap_fs_ext::MetadataExt as _;
 use cap_std::ambient_authority;
-use cap_std::fs::Dir;
+use cap_std::fs::{Dir, Metadata};
 use wasmtime_wasi::{FsPerms, OpenMode};
 
 use crate::Grants;
@@ -81,43 +66,21 @@ enum Access {
 }
 
 impl Mount {
-    /// Whether the mount permits writes; read-only otherwise.
-    ///
-    /// Among a store's mounts, a mount its guest's grants do not ask to
-    /// write is read-only, however the deployment declares it.
+    /// Whether the deployment permits writes to this mount.
     #[must_use]
     pub const fn writable(&self) -> bool {
         matches!(self.access, Access::Writable { .. })
     }
-
-    pub(crate) const fn preopen(&self) -> &wasmtime_wasi::filesystem::Dir {
-        match &self.access {
-            Access::ReadOnly(preopen)
-            | Access::Writable {
-                read_write: preopen, ..
-            } => preopen,
-        }
-    }
-
-    fn to_read_only(&self) -> Self {
-        let (Access::ReadOnly(read_only) | Access::Writable { read_only, .. }) = &self.access;
-        Self {
-            access: Access::ReadOnly(read_only.clone()),
-            ..self.clone()
-        }
-    }
 }
 
-/// The host-side registry of authorized mounts.
+/// The deployment's startup-validated mount catalog.
 ///
-/// Built once at startup from the resolved preopens (opening each directory and
-/// capturing its identity); shared read-only across every store via an `Arc`.
-/// A consuming host crate matches a lent `borrow<descriptor>` against this
-/// registry by directory identity, never trusting an OS path read out of the
-/// descriptor.
+/// Holds each directory open with its deployment write policy. A host authorizing
+/// a guest's lent descriptor uses the invocation's [`Reach::lookup`] instead of
+/// this complete catalog.
 #[derive(Clone, Default)]
 pub struct MountRegistry {
-    entries: Vec<Mount>,
+    entries: Vec<Arc<Mount>>,
 }
 
 impl MountRegistry {
@@ -173,13 +136,13 @@ impl MountRegistry {
             } else {
                 Access::ReadOnly(read_only)
             };
-            entries.push(Mount {
+            entries.push(Arc::new(Mount {
                 name: preopen.name,
                 host_path,
                 dir: Arc::new(dir),
                 identity: (meta.dev(), meta.ino()),
                 access,
-            });
+            }));
         }
 
         let registry = Self { entries };
@@ -215,35 +178,18 @@ impl MountRegistry {
         Ok(())
     }
 
-    /// The registered mounts, which every store serves as its WASI preopens.
+    /// The deployment's registered mounts, shared with each guest's [`Reach`].
     #[must_use]
-    pub fn entries(&self) -> &[Mount] {
+    pub fn entries(&self) -> &[Arc<Mount>] {
         &self.entries
     }
 
-    // A mount stays writable only where `grants` ask to write it. Both views
-    // share the directory opened at startup.
-    pub(crate) fn reached(&self, grants: &Grants) -> Self {
-        let entries = self
-            .entries
-            .iter()
-            .filter(|mount| grants.allows_mount(&mount.name))
-            .map(|mount| {
-                if grants.allows_mount_write(&mount.name) {
-                    mount.clone()
-                } else {
-                    mount.to_read_only()
-                }
-            })
-            .collect();
-        Self { entries }
-    }
-
-    /// The registered mount whose directory identity matches `(dev, ino)`, if
-    /// any — how a lent descriptor selects its registry entry.
+    /// The deployment mount whose directory identity matches `(dev, ino)`, if any.
+    ///
+    /// This lookup does not restrict the result to a guest's grants.
     #[must_use]
     pub fn match_identity(&self, dev: u64, ino: u64) -> Option<&Mount> {
-        self.entries.iter().find(|entry| entry.identity == (dev, ino))
+        self.entries.iter().find(|entry| entry.identity == (dev, ino)).map(AsRef::as_ref)
     }
 
     /// The nearest mount `keep` admits that `path` lies at or beneath, with
@@ -264,16 +210,9 @@ impl MountRegistry {
     pub fn beneath(
         &self, path: &Path, keep: impl Fn(&Mount) -> bool,
     ) -> Result<Option<(&Mount, PathBuf)>> {
-        let lineage = Lineage::of(path)?;
-        for (dir, identity) in &lineage.dirs {
-            let found =
-                self.entries.iter().find(|mount| mount.identity == *identity && keep(mount));
-            if let Some(mount) = found {
-                let rest = lineage.resolved.strip_prefix(dir).unwrap_or(&lineage.resolved);
-                return Ok(Some((mount, rest.to_path_buf())));
-            }
-        }
-        Ok(None)
+        Ok(Lineage::of(path)?
+            .beneath(&self.entries, |mount| mount.identity, |mount| keep(mount))
+            .map(|(mount, rest)| (mount.as_ref(), rest)))
     }
 
     /// The `(device, inode)` identity of `path`'s nearest existing ancestor
@@ -290,6 +229,115 @@ impl MountRegistry {
     }
 }
 
+/// A guest's resolved mounts, shared by its invocations.
+///
+/// Entries retain the deployment's directory handles and write policy while
+/// recording the access granted to this guest. Consumers use the current
+/// invocation's reach rather than resolving grants again.
+pub struct Reach {
+    entries: Vec<ReachedMount>,
+}
+
+impl Reach {
+    pub(crate) fn new(mounts: &MountRegistry, grants: &Grants) -> Self {
+        Self {
+            entries: mounts
+                .entries()
+                .iter()
+                .filter(|mount| grants.allows_mount(&mount.name))
+                .map(|mount| ReachedMount {
+                    mount: Arc::clone(mount),
+                    writable: mount.writable() && grants.allows_mount_write(&mount.name),
+                })
+                .collect(),
+        }
+    }
+
+    /// The mounts this guest reaches, in deployment order.
+    #[must_use]
+    pub fn entries(&self) -> &[ReachedMount] {
+        &self.entries
+    }
+
+    /// The reached mount whose directory is `directory`, if any.
+    ///
+    /// Identity is read from the open handle, not from a path the guest supplies.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`std::io::Error`] if the handle's metadata cannot be read.
+    pub fn lookup(&self, directory: &File) -> std::io::Result<Option<&ReachedMount>> {
+        let meta = Metadata::from_file(directory)?;
+        Ok(self.entries.iter().find(|mount| mount.identity == (meta.dev(), meta.ino())))
+    }
+
+    /// The nearest reached mount `keep` admits above the host `path`, with its relative subpath.
+    ///
+    /// Follows symlinks and matches directory identities, including the nearest
+    /// existing ancestor of a path that does not yet exist. Guest-visible path
+    /// prefixes are not host paths and are not resolved by this method.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`anyhow::Error`] if no ancestor exists or an ancestor cannot
+    /// be identified.
+    pub fn beneath(
+        &self, path: &Path, keep: impl Fn(&ReachedMount) -> bool,
+    ) -> Result<Option<(&ReachedMount, PathBuf)>> {
+        Ok(Lineage::of(path)?.beneath(&self.entries, |mount| mount.identity, keep))
+    }
+}
+
+/// One deployment mount with a guest's effective access.
+///
+/// Dereferencing exposes the deployment mount's name, path and directory handle.
+/// [`writable`](Self::writable) reports guest access, while
+/// [`deployment_writable`](Self::deployment_writable) reports deployment policy.
+pub struct ReachedMount {
+    mount: Arc<Mount>,
+    writable: bool,
+}
+
+impl ReachedMount {
+    /// Whether this guest may write to the mount.
+    #[must_use]
+    pub const fn writable(&self) -> bool {
+        self.writable
+    }
+
+    /// Whether the deployment permits writes, even if this guest cannot write.
+    ///
+    /// The guest loader refuses code from a deployment-writable mount.
+    #[must_use]
+    pub fn deployment_writable(&self) -> bool {
+        self.mount.writable()
+    }
+
+    pub(crate) fn preopen(&self) -> &wasmtime_wasi::filesystem::Dir {
+        match &self.mount.access {
+            Access::ReadOnly(preopen) => preopen,
+            Access::Writable {
+                read_write,
+                read_only,
+            } => {
+                if self.writable {
+                    read_write
+                } else {
+                    read_only
+                }
+            }
+        }
+    }
+}
+
+impl Deref for ReachedMount {
+    type Target = Mount;
+
+    fn deref(&self) -> &Self::Target {
+        &self.mount
+    }
+}
+
 // Where a path stands: resolved through its nearest existing ancestor, with
 // each directory from that ancestor up and its identity, nearest first.
 struct Lineage {
@@ -298,6 +346,19 @@ struct Lineage {
 }
 
 impl Lineage {
+    fn beneath<'a, T>(
+        &self, entries: &'a [T], identity: impl Fn(&T) -> (u64, u64), keep: impl Fn(&T) -> bool,
+    ) -> Option<(&'a T, PathBuf)> {
+        for (dir, id) in &self.dirs {
+            if let Some(mount) = entries.iter().find(|mount| identity(mount) == *id && keep(mount))
+            {
+                let rest = self.resolved.strip_prefix(dir).unwrap_or(&self.resolved);
+                return Some((mount, rest.to_path_buf()));
+            }
+        }
+        None
+    }
+
     fn of(path: &Path) -> Result<Self> {
         let absolute = std::path::absolute(path)
             .with_context(|| format!("placing {} in the current directory", path.display()))?;

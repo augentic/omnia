@@ -23,7 +23,7 @@ mod generated {
 
 use std::sync::Arc;
 
-use omnia_core::{Backends, Grants, GuestId, Host, StoreCtx};
+use omnia_core::{Backends, Grants, GuestId, Host, Reach, StoreCtx};
 use wasmtime::component::{HasData, Linker};
 
 use self::generated::omnia::plugins::{loader, types};
@@ -51,6 +51,7 @@ fn view<B: Backends>(store: &mut StoreCtx<B>) -> WasiPluginsView {
         plugins: store.extensions().get::<Plugins>(),
         guest: store.guest().clone(),
         grants: store.grants(),
+        mounts: store.mounts(),
     }
 }
 
@@ -66,4 +67,6 @@ pub struct WasiPluginsView {
     /// The grants of the guest the store runs, which every load it makes is
     /// held to.
     pub grants: Arc<Grants>,
+    /// The calling invocation's resolved mount access.
+    pub mounts: Arc<Reach>,
 }

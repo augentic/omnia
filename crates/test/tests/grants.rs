@@ -2,34 +2,56 @@
 //! mounts its grants list, and one importing code from a package outside its
 //! `interfaces` is refused at admission.
 
-use omnia::{ExitStatus, Grants, GuestEntry};
+use std::sync::Arc;
+
+use omnia::wasmtime::AsContext as _;
+use omnia::{ExitStatus, Grants, GuestEntry, GuestId, SourceSpec};
 use omnia_test::host::{Backends, Deployment, scratch};
 use omnia_wasi_otel::WasiOtel;
 
 test_programs::foreach_grants!();
 
-// The deployment inherits more variables than the guest's grants reach and
-// mounts more directories than they name. The guest loads at its first use,
-// so the grants are its entry's, read at that admission.
 #[tokio::test]
 async fn grants_reach() {
     let (data, logs) = (scratch(), scratch());
     let package = std::env::var("CARGO_PKG_NAME").expect("cargo sets `CARGO_PKG_NAME`");
     let grants = Grants::none().env(["CARGO_PKG_NAME"]).mounts(["data"]).interfaces(["*"]);
 
-    let status = Deployment::new()
-        .mount(data.mount_as("data", false))
-        .mount(logs.mount_as("logs", true))
-        .inherit(["CARGO_MANIFEST_DIR", "CARGO_PKG_*"])
-        .entry(GuestEntry::new("reach", test_programs::GRANTS_REACH).command().grants(grants))
-        .args([format!("CARGO_PKG_NAME={package}"), "data".to_owned()])
-        .run(Backends::defaults().await, |deployment| {
-            deployment.host::<WasiOtel>()?;
-            Ok(())
-        })
-        .await
-        .expect("deployment runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "the guest's assertions held");
+    let sources: [SourceSpec; 2] = [
+        test_programs::GRANTS_REACH.into(),
+        std::fs::read(test_programs::GRANTS_REACH).expect("reading the guest").into(),
+    ];
+    for source in sources {
+        let runtime = Deployment::new()
+            .mount(data.mount_as("data", false))
+            .mount(logs.mount_as("logs", true))
+            .inherit(["CARGO_MANIFEST_DIR", "CARGO_PKG_*"])
+            .entry(GuestEntry::new("reach", source).command().grants(grants.clone()))
+            .args([format!("CARGO_PKG_NAME={package}"), "data".to_owned()])
+            .boot(Backends::defaults().await, |deployment| {
+                deployment.host::<WasiOtel>()?;
+                Ok(())
+            })
+            .await
+            .expect("deployment boots");
+        for _ in 0..2 {
+            let status = runtime.run_command().await.expect("deployment runs");
+            assert_eq!(status, ExitStatus::SUCCESS, "the guest's assertions held");
+        }
+        let guest = runtime.guest(&GuestId::from("reach")).await.expect("the guest is registered");
+        let mut mounts = Vec::new();
+        for _ in 0..2 {
+            let held = runtime
+                .lease(Arc::clone(&guest))
+                .await
+                .invoke(async |entered, _, _| entered.as_context().data().mounts())
+                .await
+                .expect("entering the guest");
+            mounts.push(held);
+        }
+        assert!(Arc::ptr_eq(&mounts[0], &mounts[1]), "invocations share standing mounts");
+        runtime.shutdown();
+    }
 }
 
 // The deployment declares `data` writable, and the guest's grants reach it

@@ -471,6 +471,11 @@ path = "programs/plugins/refused.rs"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "plugins_reload_with_other_grants"
+path = "programs/plugins/reload_with_other_grants.rs"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "plugins_writer"
 path = "programs/plugins/writer.rs"
 crate-type = ["cdylib"]

@@ -13,9 +13,9 @@ impl<T> loader::HostWithStore<T> for WasiPlugins {
         accessor: &Accessor<T, Self>, source: types::Source,
     ) -> Result<Result<types::Plugin, types::Conflict>, Error> {
         let (from, pin) = source.into_parts();
-        let (plugins, guest, grants) = accessor.with(|mut store| {
+        let (plugins, guest, grants, mounts) = accessor.with(|mut store| {
             let view = store.get();
-            (view.plugins, view.guest, view.grants)
+            (view.plugins, view.guest, view.grants, view.mounts)
         });
         let plugins = plugins.ok_or_else(|| wire(&no_plugins(&from)))?;
         let pin = pin
@@ -24,7 +24,7 @@ impl<T> loader::HostWithStore<T> for WasiPlugins {
             .map_err(|error| Error::Invalid(format!("{error:#}")))?;
         let span = tracing::info_span!("plugin-load", loader = %guest);
         let loaded = plugins
-            .load(from, pin, &grants)
+            .load(from, pin, &grants, &mounts)
             .instrument(span)
             .await
             .map_err(|error| wire(&error))?;
