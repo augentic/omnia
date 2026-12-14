@@ -769,43 +769,52 @@ mod tests {
         assert!(error.to_string().contains("unknown field `network`"), "{error}");
     }
 
-    // A `mounts` entry is a name or a table, and a table with no `writable`
-    // is read-only, as a `[[mount]]` with none is.
     #[test]
-    fn read_only_grants_tables() {
+    fn grants_mount_entries() {
         let manifest: Manifest = toml::from_str(
             r#"
             [[mount]]
-            name = "."
-            path = "."
+            name = "src"
+            path = "src"
             writable = true
 
             [[mount]]
             name = "out"
-            path = "/tmp/out"
-            writable = true
+            path = "out"
 
             [plugins.grants]
-            mounts = [{ name = ".", writable = false }, "out"]
+            mounts = ["src", { name = "out", writable = true }]
 
             [[guest]]
-            name = "app"
+            name = "plain"
             source.path = "app.wasm"
-
             [guest.grants]
-            mounts = ["*", { name = "." }]
+            mounts = ["src"]
+
+            [[guest]]
+            name = "table"
+            source.path = "app.wasm"
+            [guest.grants]
+            mounts = [{ name = "src" }]
+
+            [[guest]]
+            name = "explicit"
+            source.path = "app.wasm"
+            [guest.grants]
+            mounts = [{ name = "src", writable = false }]
             "#,
         )
         .expect("the tables parse");
-        assert_eq!(manifest.guests[0].grants, Grants::none().mounts(["*"]).read_only_mounts(["."]));
+        for guest in &manifest.guests {
+            assert_eq!(guest.grants, Grants::none().mounts(["src"]), "{}", guest.name);
+        }
         assert_eq!(
             manifest.plugins.as_ref().map(|plugins| &plugins.grants),
-            Some(&Grants::none().mounts(["out"]).read_only_mounts(["."]))
+            Some(&Grants::none().mounts(["src"]).writable_mounts(["out"]))
         );
         manifest.validate(Features { loader: true }).expect("the grants are valid");
 
         let refusals = [
-            ("{ name = \".\", writable = true }", "sets `writable = true`"),
             ("{ writable = false }", "missing field `name`"),
             ("{ name = \".\", path = \".\" }", "unknown field `path`"),
         ];

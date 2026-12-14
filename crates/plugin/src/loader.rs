@@ -314,7 +314,7 @@ fn roots(mounts: &MountRegistry) -> anyhow::Result<Vec<Root>> {
         for (other, other_lineage) in &lineages {
             let nested =
                 lineage.contains(&other.identity) || other_lineage.contains(&mount.identity);
-            if mount.writable && !other.writable && nested {
+            if mount.writable() && !other.writable() && nested {
                 bail!(
                     "writable mount `{}` ({}) shares its directory with the read-only mount `{}` \
                      ({}): a component beneath it could be written through one and loaded \
@@ -334,7 +334,7 @@ fn roots(mounts: &MountRegistry) -> anyhow::Result<Vec<Root>> {
         .map(|mount| Root {
             name: mount.name.clone(),
             dir: Arc::clone(&mount.dir),
-            writable: mount.writable,
+            writable: mount.writable(),
         })
         .collect())
 }

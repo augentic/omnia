@@ -429,7 +429,7 @@ async fn model_workspace_tools() {
 
 #[tokio::test]
 async fn model_workspace_read_only_grant() {
-    let grants = omnia::Grants::none().mounts(["."]).read_only_mounts(["ro"]).interfaces(["*"]);
+    let grants = omnia::Grants::none().writable_mounts(["."]).mounts(["ro"]).interfaces(["*"]);
     workspace_tools(true, grants).await;
 }
 

@@ -248,7 +248,7 @@ impl DeploymentBuilder {
         #[cfg(feature = "loader")]
         let store = match manifest.store_root() {
             Some(root) => {
-                if let Some((mount, _)) = mounts.beneath(root, |mount| mount.writable)? {
+                if let Some((mount, _)) = mounts.beneath(root, omnia_core::Mount::writable)? {
                     bail!(
                         "the package store {} lies beneath the writable mount `{}` at {}: a \
                          guest could rewrite what the deployment loads",

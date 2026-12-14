@@ -416,7 +416,10 @@ mod deployment_keys {
         PathBuf::from("/workspace/store")
     }
 
-    // The first expression must supply the read-only name, not the plain one.
+    // a grant's `writable` is any `bool` expression, as a mount's is
+    const REVIEW: bool = true;
+
+    // The macro must evaluate the names in declaration order, once each.
     fn next_mount() -> &'static str {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         ["project", "store"][NEXT.fetch_add(1, Ordering::Relaxed) % 2]
@@ -433,7 +436,7 @@ mod deployment_keys {
                     env: ["SPECIFY_*"],
                     mounts: [
                         { let name = "STORE"; name.to_ascii_lowercase() },
-                        { name: "project", writable: false },
+                        { name: "project", writable: !REVIEW },
                     ],
                     hosts: ["api.example.com", "*.cdn.example.com"],
                     guests: ["target:*"],
@@ -466,7 +469,10 @@ mod deployment_keys {
         plugins: {
             store: "~/.app/store",
             registries: "default_registry = \"ghcr.io\"\n",
-            grants: { mounts: [{ name: next_mount() }, next_mount()], interfaces: [] },
+            grants: {
+                mounts: [{ name: next_mount() }, { name: next_mount(), writable: true }],
+                interfaces: [],
+            },
         },
     });
 }
@@ -596,9 +602,7 @@ fn inline_deployment() {
         })
     );
 
-    // explicit guest names and grants, read-only mount grants with and
-    // without `writable`, expression-valued mounts, the inherited
-    // environment, and `plugins` with a store and grants
+    // guest and plugin grants with expression-valued mount names
     let keyed = deployment_keys::manifest().into_manifest().expect("inline manifest");
     let [specify, mock, tool, pinned] = keyed.guests.as_slice() else {
         panic!("four guests: {:?}", keyed.guests);
@@ -610,8 +614,7 @@ fn inline_deployment() {
         specify.grants,
         Grants::none()
             .env(["SPECIFY_*"])
-            .mounts(["store"])
-            .read_only_mounts(["project"])
+            .mounts(["store", "project"])
             .hosts(["api.example.com", "*.cdn.example.com"])
             .guests(["target:*"])
             .interfaces(["wasi:*", "omnia:otel"])
@@ -656,7 +659,7 @@ fn inline_deployment() {
         Some(PluginsConfig {
             store: Some(PathBuf::from("~/.app/store")),
             registries: Some(RegistryConfig::contents("default_registry = \"ghcr.io\"\n")),
-            grants: Grants::none().mounts(["store"]).read_only_mounts(["project"]),
+            grants: Grants::none().mounts(["project"]).writable_mounts(["store"]),
         }),
         "the store is carried as written; `~/` expands when the deployment builds"
     );

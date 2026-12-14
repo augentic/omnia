@@ -38,7 +38,7 @@ async fn grants_reach() {
 async fn grants_read_only() {
     let data = scratch();
     data.write("seed.txt", "hello");
-    let grants = Grants::none().read_only_mounts(["data"]).interfaces(["*"]);
+    let grants = Grants::none().mounts(["data"]).interfaces(["*"]);
 
     let status = Deployment::new()
         .mount(data.mount_as("data", true))
@@ -55,6 +55,28 @@ async fn grants_read_only() {
     assert_eq!(data.read("seed.txt").as_deref(), Some(&b"hello"[..]), "the seed is unchanged");
     assert_eq!(data.read("planted.txt"), None, "nothing was planted");
     assert!(!data.path().join("hooks").exists(), "no directory was made");
+}
+
+#[tokio::test]
+async fn grants_writable() {
+    let (data, logs) = (scratch(), scratch());
+    logs.write("seed.txt", "hello");
+    let grants = Grants::none().writable_mounts(["data", "logs"]).interfaces(["*"]);
+    let guest =
+        GuestEntry::new("writable", test_programs::GRANTS_WRITABLE).command().grants(grants);
+
+    let status = Deployment::new()
+        .mounts([data.mount_as("data", true), logs.mount_as("logs", false)])
+        .entry(guest)
+        .run(Backends::defaults().await, |deployment| {
+            deployment.host::<WasiOtel>()?;
+            Ok(())
+        })
+        .await
+        .expect("deployment runs");
+    assert_eq!(status, ExitStatus::SUCCESS, "the guest's assertions held");
+    assert_eq!(data.read("out.txt").as_deref(), Some(&b"done"[..]));
+    assert_eq!(logs.read("seed.txt").as_deref(), Some(&b"hello"[..]));
 }
 
 // Embedded bytes load at boot, so the refusal fails assembly before any

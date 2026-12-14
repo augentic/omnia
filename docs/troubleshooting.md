@@ -121,11 +121,9 @@ A grants table holds an entry the deployment cannot honour, and the message name
 
 Startup refuses a manifest's table, and refuses `[plugins.grants]` for the same entries as `` `[plugins.grants]` is invalid ``. `Runtime::register` and `Runtime::admit` refuse an embedder's as `invalid`, and `Deployment::assemble` refuses the loader's.
 
-A `mounts` table entry with `writable = true` is refused before that check, when the manifest is read, as `` `mounts` entry `<name>` sets `writable = true` ``, and the same entry in `runtime!` is a compile error. A grant only lowers a mount's access: name the mount alone for the access the deployment gave it.
-
 ### `guest ... is active under other grants than this admission names`
 
-An embedder's `Runtime::register`, or a guest's path or release load, named a guest already active under other grants. A name already active attests on the same bytes and the same grants alone, so a caller never believes narrower grants hold a guest that keeps its first ones. Register under the grants the guest runs under, or under another name. `Runtime::admit` never attests: it answers `Conflict` for any name already taken.
+An embedder's `Runtime::register`, or a guest's path or release load, named a guest already active under other grants. A name already active attests on the same bytes and the same grants alone, so a caller never believes narrower grants hold a guest that keeps its first ones. Grants are the same when they reach the same things, whatever the order of their entries and whether or not one entry covers another. Register under the grants the guest runs under, or under another name. `Runtime::admit` never attests: it answers `Conflict` for any name already taken.
 
 Two loaders under different grants reach it when both load the same path or release. The first load seats the guest under `[plugins.grants]` within its loader's grants, and the second names that table within its own. Declare a `[plugins.grants]` both loaders' grants cover, so both loads narrow to the table itself.
 
@@ -231,7 +229,12 @@ Only the command run receives the command's arguments (see the [security model](
 
 ### Guest writes to a mount fail
 
-Mounts are **read-only by default**. Add `writable = true` (manifest) or `,writable` (CLI spec).
+Mounts and mount grants are **read-only by default**. Check both:
+
+- The deployment must mark the mount writable with `writable = true` in `[[mount]]` or `,writable` on the CLI. A `--mount` with the same name overrides the manifest.
+- If the guest declares grants, replace the bare name in `mounts` with a write request such as `{ name = "out", writable = true }`. For a guest loaded by path or package, check both the loading guest's grants and `[plugins.grants]`.
+
+Asking to write a read-only mount does not fail startup. The guest can read the mount, but writes fail.
 
 ### An outbound request fails with `http-request-denied`
 

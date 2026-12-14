@@ -38,7 +38,7 @@ pub use self::grants::Grants;
 pub use self::host::{
     Backends, Connect, FromEnv, FutureResult, Host, HostCtx, HostView, NoOptions, Provides,
 };
-pub use self::mount::{MountRegistry, ResolvedPreopen, plain_subpath};
+pub use self::mount::{Mount, MountRegistry, ResolvedPreopen, plain_subpath};
 #[doc(hidden)]
 pub use self::names::{is_wit_package, wit_package};
 pub use self::options::{PACKAGE_MAX_BYTES, RuntimeOptions};

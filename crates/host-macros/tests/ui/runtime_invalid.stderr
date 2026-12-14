@@ -88,38 +88,32 @@ error: unknown grants key `network`; expected `env`, `mounts`, `hosts`, `guests`
 91 |         guests: [{ path: "app.wasm", grants: { network: ["api"] } }],
    |                                                ^^^^^^^
 
-error: a grant can only lower a mount's access: name the mount alone for the access the deployment gave it, or write `writable: false`
-  --> tests/ui/runtime_invalid.rs:97:80
-   |
-97 |         guests: [{ path: "app.wasm", grants: { mounts: [{ name: ".", writable: true }] } }],
-   |                                                                                ^^^^
-
 error: a match arm names a backend: `Backend` or `Backend(options)`
-   --> tests/ui/runtime_invalid.rs:105:25
-    |
-105 |                 true => 1 + 2,
-    |                         ^
+  --> tests/ui/runtime_invalid.rs:99:25
+   |
+99 |                 true => 1 + 2,
+   |                         ^
 
 error: empty connect options; drop the `()` to connect from the environment
-   --> tests/ui/runtime_invalid.rs:115:32
+   --> tests/ui/runtime_invalid.rs:109:32
     |
-115 |                 true => Backend(),
+109 |                 true => Backend(),
     |                                ^^
 
 error: expected a single connect-options expression
-   --> tests/ui/runtime_invalid.rs:125:32
+   --> tests/ui/runtime_invalid.rs:119:32
     |
-125 |                 true => Backend(one, two),
+119 |                 true => Backend(one, two),
     |                                ^^^^^^^^^^
 
 error: a `match` row needs an arm; every arm names a backend
-   --> tests/ui/runtime_invalid.rs:134:37
+   --> tests/ui/runtime_invalid.rs:128:37
     |
-134 |             WasiHttp: match ready() {},
+128 |             WasiHttp: match ready() {},
     |                                     ^^
 
 error: a `match` row takes no inner attribute
-   --> tests/ui/runtime_invalid.rs:143:17
+   --> tests/ui/runtime_invalid.rs:137:17
     |
-143 |                 #![cfg(test)]
+137 |                 #![cfg(test)]
     |                 ^^^^^^^^^^^^^

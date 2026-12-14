@@ -36,7 +36,7 @@ impl preopens::Host for PreopensView<'_> {
             .entries()
             .iter()
             .map(|mount| {
-                let descriptor = self.table.push(Descriptor::Dir(mount.preopen.clone()))?;
+                let descriptor = self.table.push(Descriptor::Dir(mount.preopen().clone()))?;
                 Ok((descriptor, mount.name.clone()))
             })
             .collect()

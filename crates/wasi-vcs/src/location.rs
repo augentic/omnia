@@ -54,7 +54,7 @@ impl Place {
         let Some(mount) = registry.match_identity(meta.dev(), meta.ino()) else {
             return Err(Error::Denied("a location root is not an authorized mount".to_owned()));
         };
-        if intent == Intent::Create && !mount.writable {
+        if intent == Intent::Create && !mount.writable() {
             return Err(Error::Denied(format!("mount `{}` is read-only", mount.name)));
         }
 
@@ -63,7 +63,7 @@ impl Place {
             return Ok(Self {
                 dir: Arc::clone(&mount.dir),
                 path: mount.host_path.clone(),
-                writable: mount.writable,
+                writable: mount.writable(),
                 mounts: Arc::clone(registry),
             });
         }
@@ -76,7 +76,7 @@ impl Place {
         Ok(Self {
             dir: Arc::new(dir),
             path: mount.host_path.join(subpath),
-            writable: mount.writable,
+            writable: mount.writable(),
             mounts: Arc::clone(registry),
         })
     }
@@ -110,7 +110,7 @@ impl Place {
             |err: anyhow::Error| BackendError::Other(format!("placing {shown}: {err:#}"));
 
         // beneath a held mount, and a writable one for a write
-        let found = self.mounts.beneath(&joined, |mount| mount.writable || !write);
+        let found = self.mounts.beneath(&joined, |mount| mount.writable() || !write);
         let Some((mount, rest)) = found.map_err(unplaced)? else {
             let held = write && self.mounts.beneath(&joined, |_| true).map_err(unplaced)?.is_some();
             let why = if held { "beneath no writable mount" } else { "outside the guest's mounts" };
@@ -135,7 +135,7 @@ impl Place {
         Ok(Self {
             dir,
             path,
-            writable: mount.writable,
+            writable: mount.writable(),
             mounts: Arc::clone(&self.mounts),
         })
     }

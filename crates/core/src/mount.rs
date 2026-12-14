@@ -33,7 +33,6 @@ use cap_std::fs::Dir;
 use wasmtime_wasi::{FsPerms, OpenMode};
 
 use crate::Grants;
-use crate::grants::MountAccess;
 
 /// A preopen mount resolved to a host path and writability, ready to be
 /// opened into the guest sandbox and recorded in the [`MountRegistry`].
@@ -63,26 +62,49 @@ pub struct Mount {
     pub host_path: PathBuf,
     /// Host-side capability handle to the mount root.
     pub dir: Arc<Dir>,
-    /// Whether the mount permits writes; read-only otherwise.
-    pub writable: bool,
     /// Directory identity `(device, inode)`, used to match a lent descriptor
     /// back to this entry.
     pub identity: (u64, u64),
-    // what every store's preopens serve, one descriptor shared by them all
-    pub(crate) preopen: wasmtime_wasi::filesystem::Dir,
-    // a writable mount's read-only preopen, for a guest whose grants reach
-    // it read-only, opened from the same handle so no path is reopened
-    pub(crate) read_only: Option<wasmtime_wasi::filesystem::Dir>,
+    access: Access,
+}
+
+// The preopens a mount serves, each shared by every store it reaches and
+// opened from the one handle, so no path is reopened.
+#[derive(Clone)]
+enum Access {
+    ReadOnly(wasmtime_wasi::filesystem::Dir),
+    Writable {
+        read_write: wasmtime_wasi::filesystem::Dir,
+        // for a guest whose grants do not ask to write
+        read_only: wasmtime_wasi::filesystem::Dir,
+    },
 }
 
 impl Mount {
-    fn to_read_only(&self) -> Self {
-        let mut mount = self.clone();
-        if let Some(preopen) = mount.read_only.take() {
-            mount.writable = false;
-            mount.preopen = preopen;
+    /// Whether the mount permits writes; read-only otherwise.
+    ///
+    /// Among a store's mounts, a mount its guest's grants do not ask to
+    /// write is read-only, however the deployment declares it.
+    #[must_use]
+    pub const fn writable(&self) -> bool {
+        matches!(self.access, Access::Writable { .. })
+    }
+
+    pub(crate) const fn preopen(&self) -> &wasmtime_wasi::filesystem::Dir {
+        match &self.access {
+            Access::ReadOnly(preopen)
+            | Access::Writable {
+                read_write: preopen, ..
+            } => preopen,
         }
-        mount
+    }
+
+    fn to_read_only(&self) -> Self {
+        let (Access::ReadOnly(read_only) | Access::Writable { read_only, .. }) = &self.access;
+        Self {
+            access: Access::ReadOnly(read_only.clone()),
+            ..self.clone()
+        }
     }
 }
 
@@ -139,33 +161,24 @@ impl MountRegistry {
                     .map(cap_std::fs::Dir::into_std_file)
                     .with_context(|| format!("sharing mount `{}`", preopen.name))
             };
-            let read_only = || -> Result<_> {
-                Ok(wasmtime_wasi::filesystem::Dir::new(
-                    share()?,
-                    FsPerms::ReadOnly,
-                    OpenMode::READ,
-                    false,
-                ))
+            let serve = |perms, mode| -> Result<_> {
+                Ok(wasmtime_wasi::filesystem::Dir::new(share()?, perms, mode, false))
             };
-            let (preopen_dir, read_only) = if preopen.writable {
-                let writable = wasmtime_wasi::filesystem::Dir::new(
-                    share()?,
-                    FsPerms::ReadWrite,
-                    OpenMode::READ | OpenMode::WRITE,
-                    false,
-                );
-                (writable, Some(read_only()?))
+            let read_only = serve(FsPerms::ReadOnly, OpenMode::READ)?;
+            let access = if preopen.writable {
+                Access::Writable {
+                    read_write: serve(FsPerms::ReadWrite, OpenMode::READ | OpenMode::WRITE)?,
+                    read_only,
+                }
             } else {
-                (read_only()?, None)
+                Access::ReadOnly(read_only)
             };
             entries.push(Mount {
                 name: preopen.name,
                 host_path,
                 dir: Arc::new(dir),
-                writable: preopen.writable,
                 identity: (meta.dev(), meta.ino()),
-                preopen: preopen_dir,
-                read_only,
+                access,
             });
         }
 
@@ -184,10 +197,10 @@ impl MountRegistry {
                 format!("resolving mount `{}` at {}", mount.name, mount.host_path.display())
             })?;
             let outer = self.entries.iter().enumerate().find(|(other, outer)| {
-                *other != index && outer.writable && lineage.contains(&outer.identity)
+                *other != index && outer.writable() && lineage.contains(&outer.identity)
             });
             if let Some((_, outer)) = outer {
-                let access = if mount.writable { "writable" } else { "read-only" };
+                let access = if mount.writable() { "writable" } else { "read-only" };
                 bail!(
                     "the {access} mount `{}` ({}) lies at or beneath the writable mount `{}` \
                      ({}): a guest writing through `{}` could rearrange it",
@@ -208,15 +221,19 @@ impl MountRegistry {
         &self.entries
     }
 
-    // The mounts `grants` reach, each read-only where they reach it so.
-    // Each shares the directory and preopens opened at startup.
+    // A mount stays writable only where `grants` ask to write it. Both views
+    // share the directory opened at startup.
     pub(crate) fn reached(&self, grants: &Grants) -> Self {
         let entries = self
             .entries
             .iter()
-            .filter_map(|mount| match grants.mount_access(&mount.name)? {
-                MountAccess::Inherit => Some(mount.clone()),
-                MountAccess::ReadOnly => Some(mount.to_read_only()),
+            .filter(|mount| grants.allows_mount(&mount.name))
+            .map(|mount| {
+                if grants.allows_mount_write(&mount.name) {
+                    mount.clone()
+                } else {
+                    mount.to_read_only()
+                }
             })
             .collect();
         Self { entries }
