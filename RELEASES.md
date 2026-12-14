@@ -13,6 +13,7 @@ Unreleased
 
 ### Added
 
+- A guest's grants can reach a writable mount read-only: a `mounts` entry written `{ name = "src", writable = false }` in `[guest.grants]` or `[plugins.grants]`, `{ name: "src", writable: false }` in `runtime!`, or `Grants::read_only_mounts`. The guest sees the mount read-only through its preopen, `omnia:vcs`, and the model workspaces it lends, and read-only wins over a plain entry for the same mount. The guest loader still loads no component beneath a writable mount ([#639](https://github.com/augentic/omnia/issues/639)).
 - `omnia_wasi_websocket::Endpoint::handled` acknowledges an incoming event after processing. The default releases events from the built-in server, so a backend that wraps it need not override the method, and does nothing for other backends ([#557](https://github.com/augentic/omnia/issues/557)).
 - `omnia_wasi_types::{page_size, MAX_PAGE, distinct}`, the listing and batch rules the store hosts share, and `omnia_wasi_types::{Revision, Precondition}`, the conditional-write types key-value and blob storage share ([#570](https://github.com/augentic/omnia/issues/570)).
 - `omnia_wasi_messaging::Endpoint::request` has a default that fails with `Error::Unsupported` and sends nothing, so a backend that serves no request-reply need not implement it. `MessagingDefault` uses it ([#583](https://github.com/augentic/omnia/issues/583)).

@@ -88,32 +88,38 @@ error: unknown grants key `network`; expected `env`, `mounts`, `hosts`, `guests`
 91 |         guests: [{ path: "app.wasm", grants: { network: ["api"] } }],
    |                                                ^^^^^^^
 
-error: a match arm names a backend: `Backend` or `Backend(options)`
-  --> tests/ui/runtime_invalid.rs:99:25
+error: a grant can only lower a mount's access: name the mount alone for the access the deployment gave it, or write `writable: false`
+  --> tests/ui/runtime_invalid.rs:97:80
    |
-99 |                 true => 1 + 2,
-   |                         ^
+97 |         guests: [{ path: "app.wasm", grants: { mounts: [{ name: ".", writable: true }] } }],
+   |                                                                                ^^^^
+
+error: a match arm names a backend: `Backend` or `Backend(options)`
+   --> tests/ui/runtime_invalid.rs:105:25
+    |
+105 |                 true => 1 + 2,
+    |                         ^
 
 error: empty connect options; drop the `()` to connect from the environment
-   --> tests/ui/runtime_invalid.rs:109:32
+   --> tests/ui/runtime_invalid.rs:115:32
     |
-109 |                 true => Backend(),
+115 |                 true => Backend(),
     |                                ^^
 
 error: expected a single connect-options expression
-   --> tests/ui/runtime_invalid.rs:119:32
+   --> tests/ui/runtime_invalid.rs:125:32
     |
-119 |                 true => Backend(one, two),
+125 |                 true => Backend(one, two),
     |                                ^^^^^^^^^^
 
 error: a `match` row needs an arm; every arm names a backend
-   --> tests/ui/runtime_invalid.rs:128:37
+   --> tests/ui/runtime_invalid.rs:134:37
     |
-128 |             WasiHttp: match ready() {},
+134 |             WasiHttp: match ready() {},
     |                                     ^^
 
 error: a `match` row takes no inner attribute
-   --> tests/ui/runtime_invalid.rs:137:17
+   --> tests/ui/runtime_invalid.rs:143:17
     |
-137 |                 #![cfg(test)]
+143 |                 #![cfg(test)]
     |                 ^^^^^^^^^^^^^

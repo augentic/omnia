@@ -769,6 +769,56 @@ mod tests {
         assert!(error.to_string().contains("unknown field `network`"), "{error}");
     }
 
+    // A `mounts` entry is a name or a table, and a table with no `writable`
+    // is read-only, as a `[[mount]]` with none is.
+    #[test]
+    fn read_only_grants_tables() {
+        let manifest: Manifest = toml::from_str(
+            r#"
+            [[mount]]
+            name = "."
+            path = "."
+            writable = true
+
+            [[mount]]
+            name = "out"
+            path = "/tmp/out"
+            writable = true
+
+            [plugins.grants]
+            mounts = [{ name = ".", writable = false }, "out"]
+
+            [[guest]]
+            name = "app"
+            source.path = "app.wasm"
+
+            [guest.grants]
+            mounts = ["*", { name = "." }]
+            "#,
+        )
+        .expect("the tables parse");
+        assert_eq!(manifest.guests[0].grants, Grants::none().mounts(["*"]).read_only_mounts(["."]));
+        assert_eq!(
+            manifest.plugins.as_ref().map(|plugins| &plugins.grants),
+            Some(&Grants::none().mounts(["out"]).read_only_mounts(["."]))
+        );
+        manifest.validate(Features { loader: true }).expect("the grants are valid");
+
+        let refusals = [
+            ("{ name = \".\", writable = true }", "sets `writable = true`"),
+            ("{ writable = false }", "missing field `name`"),
+            ("{ name = \".\", path = \".\" }", "unknown field `path`"),
+        ];
+        for (entry, needle) in refusals {
+            let error = toml::from_str::<Manifest>(&format!(
+                "[[guest]]\nname = \"app\"\nsource.path = \"app.wasm\"\n\n[guest.grants]\nmounts = \
+                 [{entry}]\n"
+            ))
+            .expect_err("the entry is refused");
+            assert!(error.to_string().contains(needle), "{entry}: {error}");
+        }
+    }
+
     #[test]
     fn invalid_grants() {
         let refusals = [

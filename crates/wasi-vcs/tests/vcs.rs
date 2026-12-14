@@ -729,6 +729,21 @@ async fn vcs_locations() {
     assert!(!readonly.path().join("fresh").exists(), "nothing was laid down beneath `ro`");
 }
 
+// The deployment declares `data` writable, and the guest's grants reach it
+// read-only, so only the open and the read, each a `head`, reach the backend.
+#[tokio::test]
+async fn vcs_read_only() {
+    let data = scratch();
+    let grants = Grants::none().read_only_mounts(["data"]).interfaces(["*"]);
+    let recorder = Recorder::default();
+    let guest = GuestEntry::new("guest", test_programs::VCS_READ_ONLY).command().grants(grants);
+    run(&recorder, Deployment::new().entry(guest).mount(data.mount_as("data", true))).await;
+
+    let head = format!("head {}", shown(data.path()));
+    assert_eq!(recorder.calls(), [head.clone(), head]);
+    assert!(!data.path().join("fresh").exists(), "nothing was laid down beneath `data`");
+}
+
 #[tokio::test]
 async fn vcs_error_codes() {
     let project = scratch();

@@ -556,6 +556,24 @@ async fn writable_mount() {
     assert_eq!(status, ExitStatus::SUCCESS, "a writable mount named by prefix serves no load");
 }
 
+// A loading guest whose grants reach the writable `.` read-only still loads
+// nothing beneath it: another guest can write there, so the deployment's
+// write flag decides, not the loading guest's reach.
+#[tokio::test]
+async fn read_only_grant_of_writable_mount() {
+    let scratch = scratch();
+    stage_file(&scratch, "plugin.wasm", test_programs::LINK_ECHOER);
+    let source = precompiled(test_programs::PLUGINS_REFUSED).expect("the requester precompiles");
+    let grants = Grants::none().read_only_mounts(["."]).guests(["plugin"]).interfaces(["*"]);
+    let manifest = Manifest::new()
+        .guest(GuestEntry::new("requester", source).command().grants(grants))
+        .mounts([scratch.mount(true)]);
+    let status = run(manifest, &["path", "plugin.wasm", "denied", "writable mount `.`"])
+        .await
+        .expect("deployment runs");
+    assert_eq!(status, ExitStatus::SUCCESS, "a writable `.` reached read-only serves no load");
+}
+
 // A link beneath a read-only mount that leads outside it is denied by the
 // directory the mount opened, so nothing outside the grant is read.
 #[cfg(unix)]

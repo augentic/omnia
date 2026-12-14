@@ -38,7 +38,7 @@ A ceiling one party sets on what another may reach. Omnia sets one at two levels
 
 - **Per guest**, a deployment's `omnia::Grants`: a manifest's `[guest.grants]`, the macro's `grants:`, or `GuestEntry::grants`. Its lists narrow the deployment for one guest:
   - `env`, the inherited host variables the guest sees;
-  - `mounts`, the [mounts](#mount) preopened into it, and the ones a path it loads may lie beneath;
+  - `mounts`, the [mounts](#mount) preopened into it, and the ones a path it loads may lie beneath. An entry is a name, which keeps the access the deployment gave the mount, or `{ name, writable = false }`, which reaches it read-only;
   - `hosts`, the host names its outbound `wasi:http` requests, its model workers' egress, and the registries it names to the [guest loader](#guest-loader) may reach;
   - `guests`, the guests it may call over a link or load through the [guest loader](#guest-loader), by name;
   - `interfaces`, the packages it may import code from, checked when it is admitted.
@@ -52,7 +52,7 @@ The runtime's map from each opaque guest identity (`GuestId`) to a pre-instantia
 
 ### Mount
 
-A host directory preopened into every guest sandbox its [grants](#grants) reach (`[[mount]]` in the manifest, the macro's `mounts:` list, or `--mount` on the CLI). Read-only unless marked writable; the guest sees it under its guest-visible name via `wasi:filesystem` preopens, each the directory opened at startup. A mount at or beneath a writable mount's directory is refused at startup, so only read-only mounts nest. A read-only mount is also a root the [guest loader](#guest-loader) reads a component from when a guest whose grants reach it names a path beneath it; a writable mount never is, and one that shares or nests a read-only mount's directory is refused at startup. Mounts dedup by name, last wins, before any directory opens — how a test overlays a binary's `.` root.
+A host directory preopened into every guest sandbox its [grants](#grants) reach (`[[mount]]` in the manifest, the macro's `mounts:` list, or `--mount` on the CLI). Read-only unless marked writable; the guest sees it under its guest-visible name via `wasi:filesystem` preopens, each the directory opened at startup. A guest whose grants reach a writable mount read-only sees it read-only: through its preopen, `omnia:vcs`, and the workspaces it lends a model. A mount at or beneath a writable mount's directory is refused at startup, so only read-only mounts nest. A read-only mount is also a root the [guest loader](#guest-loader) reads a component from when a guest whose grants reach it names a path beneath it; a writable mount never is, even to a guest that reaches it read-only, and one that shares or nests a read-only mount's directory is refused at startup. Mounts dedup by name, last wins, before any directory opens — how a test overlays a binary's `.` root.
 
 ### Dispatch (host-mediated)
 

@@ -32,6 +32,9 @@ use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use wasmtime_wasi::{FsPerms, OpenMode};
 
+use crate::Grants;
+use crate::grants::MountAccess;
+
 /// A preopen mount resolved to a host path and writability, ready to be
 /// opened into the guest sandbox and recorded in the [`MountRegistry`].
 ///
@@ -67,6 +70,20 @@ pub struct Mount {
     pub identity: (u64, u64),
     // what every store's preopens serve, one descriptor shared by them all
     pub(crate) preopen: wasmtime_wasi::filesystem::Dir,
+    // a writable mount's read-only preopen, for a guest whose grants reach
+    // it read-only, opened from the same handle so no path is reopened
+    pub(crate) read_only: Option<wasmtime_wasi::filesystem::Dir>,
+}
+
+impl Mount {
+    fn to_read_only(&self) -> Self {
+        let mut mount = self.clone();
+        if let Some(preopen) = mount.read_only.take() {
+            mount.writable = false;
+            mount.preopen = preopen;
+        }
+        mount
+    }
 }
 
 /// The host-side registry of authorized mounts.
@@ -117,14 +134,29 @@ impl MountRegistry {
             let meta = dir
                 .dir_metadata()
                 .with_context(|| format!("reading metadata for mount `{}`", preopen.name))?;
-            let preopen_dir = dir
-                .try_clone()
-                .with_context(|| format!("sharing mount `{}`", preopen.name))?
-                .into_std_file();
-            let (perms, mode) = if preopen.writable {
-                (FsPerms::ReadWrite, OpenMode::READ | OpenMode::WRITE)
+            let share = || {
+                dir.try_clone()
+                    .map(cap_std::fs::Dir::into_std_file)
+                    .with_context(|| format!("sharing mount `{}`", preopen.name))
+            };
+            let read_only = || -> Result<_> {
+                Ok(wasmtime_wasi::filesystem::Dir::new(
+                    share()?,
+                    FsPerms::ReadOnly,
+                    OpenMode::READ,
+                    false,
+                ))
+            };
+            let (preopen_dir, read_only) = if preopen.writable {
+                let writable = wasmtime_wasi::filesystem::Dir::new(
+                    share()?,
+                    FsPerms::ReadWrite,
+                    OpenMode::READ | OpenMode::WRITE,
+                    false,
+                );
+                (writable, Some(read_only()?))
             } else {
-                (FsPerms::ReadOnly, OpenMode::READ)
+                (read_only()?, None)
             };
             entries.push(Mount {
                 name: preopen.name,
@@ -132,7 +164,8 @@ impl MountRegistry {
                 dir: Arc::new(dir),
                 writable: preopen.writable,
                 identity: (meta.dev(), meta.ino()),
-                preopen: wasmtime_wasi::filesystem::Dir::new(preopen_dir, perms, mode, false),
+                preopen: preopen_dir,
+                read_only,
             });
         }
 
@@ -175,11 +208,18 @@ impl MountRegistry {
         &self.entries
     }
 
-    // shares each kept mount's opened directory
-    pub(crate) fn only(&self, keep: impl Fn(&Mount) -> bool) -> Self {
-        Self {
-            entries: self.entries.iter().filter(|mount| keep(mount)).cloned().collect(),
-        }
+    // The mounts `grants` reach, each read-only where they reach it so.
+    // Each shares the directory and preopens opened at startup.
+    pub(crate) fn reached(&self, grants: &Grants) -> Self {
+        let entries = self
+            .entries
+            .iter()
+            .filter_map(|mount| match grants.mount_access(&mount.name)? {
+                MountAccess::Inherit => Some(mount.clone()),
+                MountAccess::ReadOnly => Some(mount.to_read_only()),
+            })
+            .collect();
+        Self { entries }
     }
 
     /// The registered mount whose directory identity matches `(dev, ino)`, if
