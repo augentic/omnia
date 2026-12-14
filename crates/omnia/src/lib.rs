@@ -23,8 +23,9 @@ pub use omnia_core::{
     Backends, Bound, ChainCtx, ChainPolicy, CompileOptions, Connect, Digest, Dispatcher, Entered,
     Error, ErrorKind, ExitStatus, Extensions, FromEnv, FutureResult, Grants, Guest, GuestId, Host,
     HostCtx, HostView, Invocations, Lease, LevelFilter, MountRegistry, NoOptions, Policy,
-    PoolResource, Provides, Registry, RegistrySource, ResolvedPreopen, Runtime, RuntimeOptions,
-    Source, SourceSpec, Stdio, StoreCtx, Telemetry, Verified, WeakRuntime, env, telemetry,
+    PoolResource, Provides, Reach, ReachedMount, Registry, RegistrySource, ResolvedPreopen,
+    Runtime, RuntimeOptions, Source, SourceSpec, Stdio, StoreCtx, Telemetry, Verified, WeakRuntime,
+    env, telemetry,
 };
 #[doc(hidden)]
 pub use omnia_core::{tokio, wasmtime, wasmtime_wasi};

@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{fmt, io};
 
-use cap_std::fs::{Dir, Metadata, MetadataExt as _};
-use omnia_core::{MountRegistry, plain_subpath};
+use cap_std::fs::Dir;
+use omnia_core::{Reach, plain_subpath};
 use wasmtime_wasi::filesystem::Descriptor;
 
 use super::generated::omnia::vcs::types::{Error, Location};
@@ -36,22 +36,22 @@ pub struct Place {
     dir: Arc<Dir>,
     path: PathBuf,
     writable: bool,
-    mounts: Arc<MountRegistry>,
+    mounts: Arc<Reach>,
 }
 
 impl Place {
     // Resolve a lent location into the place beneath its mount.
     pub(crate) fn resolve(
-        descriptor: &Descriptor, registry: &Arc<MountRegistry>, location: &Location, intent: Intent,
+        descriptor: &Descriptor, registry: &Arc<Reach>, location: &Location, intent: Intent,
     ) -> Result<Self, Error> {
         let Descriptor::Dir(root) = descriptor else {
             return Err(Error::Denied("a location root must be a directory".to_owned()));
         };
 
-        // cap-std's `Metadata` derives the portable `(dev, ino)` the registry keys on
-        let meta = Metadata::from_file(&root.dir)
+        let mount = registry
+            .lookup(&root.dir)
             .map_err(|err| Error::Other(format!("reading a location root's metadata: {err}")))?;
-        let Some(mount) = registry.match_identity(meta.dev(), meta.ino()) else {
+        let Some(mount) = mount else {
             return Err(Error::Denied("a location root is not an authorized mount".to_owned()));
         };
         if intent == Intent::Create && !mount.writable() {
@@ -168,7 +168,7 @@ impl Place {
 
     /// The mounts the store's guest holds, as its grants narrow them.
     #[must_use]
-    pub fn mounts(&self) -> &MountRegistry {
+    pub fn mounts(&self) -> &Reach {
         &self.mounts
     }
 }

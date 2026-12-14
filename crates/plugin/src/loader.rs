@@ -7,7 +7,7 @@ use std::sync::Arc;
 use anyhow::{Context as _, bail, ensure};
 use cap_std::fs::Dir;
 use omnia_core::{
-    Backends, Digest, Error, ErrorKind, Grants, Guest, GuestId, MountRegistry, Runtime,
+    Backends, Digest, Error, ErrorKind, Grants, Guest, GuestId, MountRegistry, Reach, Runtime,
     plain_subpath,
 };
 use wasm_pkg_client::Registry;
@@ -38,7 +38,7 @@ impl<B: Backends> PluginLoader for Runtime<B> {
         let plugins = self.extensions().get::<Plugins>();
         async move {
             match plugins {
-                Some(plugins) => plugins.load(from, pin, &Grants::all()).await,
+                Some(plugins) => plugins.load(from, pin, &Grants::all(), &self.reach()).await,
                 None => Err(no_plugins(&from)),
             }
         }
@@ -60,7 +60,7 @@ pub fn no_plugins(from: &Location) -> Error {
 /// the registry source its packages come through. It is fixed at install,
 /// and [`load`](Self::load) resolves every location inside it.
 pub struct Plugins {
-    mounts: Vec<Root>,
+    mounts: Vec<String>,
     grants: Grants,
     admission: Box<dyn Admission>,
 }
@@ -80,8 +80,9 @@ impl Plugins {
     #[doc(hidden)]
     pub fn install<B: Backends>(runtime: &Runtime<B>, grants: Grants) -> anyhow::Result<()> {
         runtime.validate_grants(&grants).context("the guest loader's grants are invalid")?;
+        check_mounts(runtime.mounts())?;
         let plugins = Self {
-            mounts: roots(runtime.mounts())?,
+            mounts: runtime.mounts().entries().iter().map(|mount| mount.name.clone()).collect(),
             grants,
             admission: Box::new(runtime.downgrade()),
         };
@@ -93,7 +94,7 @@ impl Plugins {
     }
 
     /// Ensure the guest `from` names is active and return its handle, loading
-    /// it for a guest that runs under `caller`.
+    /// it under `caller` with the calling invocation's resolved `mounts`.
     ///
     /// The name the location derives must be one of `caller`'s
     /// [`guests`](Grants::guests), whatever the location.
@@ -143,7 +144,7 @@ impl Plugins {
     /// - [`Other`](ErrorKind::Other) when the registration fails or the
     ///   runtime has shut down.
     pub async fn load(
-        &self, from: Location, pin: Option<Digest>, caller: &Grants,
+        &self, from: Location, pin: Option<Digest>, caller: &Grants, mounts: &Reach,
     ) -> Result<Result<Plugin, LoadConflict>, Error> {
         // hold the name the location derives to the caller's guests
         let id = from.id();
@@ -169,7 +170,7 @@ impl Plugins {
             }
             Location::Path(path) => {
                 self.admission.admits(&id)?;
-                self.read(path, caller).await?
+                self.read(path, mounts).await?
             }
             Location::Registry { package, endpoint } => {
                 self.admission.admits(&id)?;
@@ -198,9 +199,9 @@ impl Plugins {
     }
 
     // Read the component at `path` through the read-only mount it lies
-    // beneath, of those `caller` reaches.
-    async fn read(&self, path: &str, caller: &Grants) -> Result<Vec<u8>, Error> {
-        let (dir, subpath) = self.resolve(path, caller)?;
+    // beneath, of those the calling invocation reaches.
+    async fn read(&self, path: &str, mounts: &Reach) -> Result<Vec<u8>, Error> {
+        let (dir, subpath) = self.resolve(path, mounts)?;
         let read = tokio::task::spawn_blocking(move || {
             dir.read(&subpath).map_err(|error| {
                 let detail = format!("reading component `{subpath}`: {error}");
@@ -219,23 +220,19 @@ impl Plugins {
     // The mount `path` lies beneath, as the loading guest resolves its own
     // opens over the mounts its grants reach, refused before any read when
     // writable; cap-std refuses any escape in the subpath at open time.
-    fn resolve(&self, path: &str, caller: &Grants) -> Result<(Arc<Dir>, String), Error> {
-        let reached: Vec<&Root> =
-            self.mounts.iter().filter(|root| caller.allows_mount(&root.name)).collect();
-        let Some((root, subpath)) = beneath(&reached, path) else {
-            let all: Vec<&Root> = self.mounts.iter().collect();
-            return Err(match beneath(&all, path) {
+    fn resolve(&self, path: &str, mounts: &Reach) -> Result<(Arc<Dir>, String), Error> {
+        let Some((root, subpath)) = beneath(mounts.entries(), path, |mount| &mount.name) else {
+            return Err(match beneath(&self.mounts, path, String::as_str) {
                 Some((root, _)) => Error::denied(format!(
-                    "path `{path}` is beneath the mount `{}`, which the loading guest's grants \
-                     do not reach",
-                    root.name
+                    "path `{path}` is beneath the mount `{root}`, which the loading guest's grants \
+                     do not reach"
                 )),
                 None => Error::not_found(format!(
                     "path `{path}` is beneath no mount of this deployment"
                 )),
             });
         };
-        if root.writable {
+        if root.deployment_writable() {
             return Err(Error::denied(format!(
                 "path `{path}` is beneath the writable mount `{}`; a component loads from a \
                  read-only mount alone",
@@ -268,27 +265,22 @@ fn check_registry(endpoint: &str, caller: &Grants) -> Result<(), Error> {
 
 // The root `path` lies beneath as wasi-libc resolves a guest's opens: the
 // longest name prefix, else `.`.
-fn beneath<'a>(roots: &[&'a Root], path: &'a str) -> Option<(&'a Root, &'a str)> {
+fn beneath<'a, T>(
+    roots: &'a [T], path: &'a str, name: impl Fn(&T) -> &str,
+) -> Option<(&'a T, &'a str)> {
     roots
         .iter()
         .filter_map(|root| {
-            if path == root.name {
+            let name = name(root);
+            if path == name {
                 // kept so the plain-subpath refusal names the mount
-                return Some((*root, ""));
+                return Some((root, ""));
             }
-            let subpath = path.strip_prefix(&root.name)?.strip_prefix('/')?;
-            Some((*root, subpath))
+            let subpath = path.strip_prefix(name)?.strip_prefix('/')?;
+            Some((root, subpath))
         })
-        .max_by_key(|(root, _)| root.name.len())
-        .or_else(|| roots.iter().find(|root| root.name == ".").map(|root| (*root, path)))
-}
-
-// One of the deployment's mounts as a path load sees it: the handle it
-// reads through, and whether the guest can write beneath it.
-struct Root {
-    name: String,
-    dir: Arc<Dir>,
-    writable: bool,
+        .max_by_key(|(root, _)| name(root).len())
+        .or_else(|| roots.iter().find(|root| name(root) == ".").map(|root| (root, path)))
 }
 
 // Refuses a writable mount that shares or nests a read-only mount's
@@ -296,7 +288,7 @@ struct Root {
 // other. The registry already refuses any mount at or beneath a writable
 // one, so what reaches here is a writable mount beneath a read-only one.
 // Directories are told apart by identity, not path.
-fn roots(mounts: &MountRegistry) -> anyhow::Result<Vec<Root>> {
+fn check_mounts(mounts: &MountRegistry) -> anyhow::Result<()> {
     // identify each mount's directory and the directories above it
     let lineages = mounts
         .entries()
@@ -328,15 +320,7 @@ fn roots(mounts: &MountRegistry) -> anyhow::Result<Vec<Root>> {
         }
     }
 
-    Ok(mounts
-        .entries()
-        .iter()
-        .map(|mount| Root {
-            name: mount.name.clone(),
-            dir: Arc::clone(&mount.dir),
-            writable: mount.writable(),
-        })
-        .collect())
+    Ok(())
 }
 
 /// Loaded plugin: routed identity, content digest, and what it exports.

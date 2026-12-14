@@ -15,7 +15,7 @@ use wasmtime::component::Linker;
 use wasmtime_wasi::cli::StdoutStream;
 use wasmtime_wasi::{ResourceTable, WasiCtx, WasiCtxView, WasiView};
 
-use crate::{ChainCtx, Dispatcher, Extensions, Grants, GuestId, HostCtx, MountRegistry, Provides};
+use crate::{ChainCtx, Dispatcher, Extensions, Grants, GuestId, HostCtx, Provides, Reach};
 
 /// Where every guest's stdout and stderr go when a deployment redirects
 /// them: one shared stream pair, each store opening a fresh writer onto it.
@@ -62,7 +62,7 @@ pub struct StoreBase {
     pub(crate) chain: ChainCtx,
     // the mounts the store's preopens serve, which a lent descriptor is
     // matched back to by directory identity
-    pub(crate) mounts: Arc<MountRegistry>,
+    pub(crate) mounts: Arc<Reach>,
     pub(crate) extensions: Extensions,
 }
 
@@ -109,11 +109,12 @@ impl<B> StoreCtx<B> {
         Arc::clone(&self.base.grants)
     }
 
-    /// A handle to the store's startup-validated mount registry, for
-    /// matching a lent `wasi:filesystem` descriptor against the authorized
-    /// mounts.
+    /// The current invocation's resolved mount access.
+    ///
+    /// Shared with the guest's other invocations. A lent filesystem descriptor
+    /// is matched against this list, not the deployment's complete registry.
     #[must_use]
-    pub fn mounts(&self) -> Arc<MountRegistry> {
+    pub fn mounts(&self) -> Arc<Reach> {
         Arc::clone(&self.base.mounts)
     }
 

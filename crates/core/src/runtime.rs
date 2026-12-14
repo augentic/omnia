@@ -27,8 +27,8 @@ use crate::artifact::component;
 use crate::digest::Digest;
 use crate::error::Error;
 use crate::extensions::Extensions;
-use crate::mount::MountRegistry;
-use crate::registry::{Guest, GuestId, PublishError, Routes, ensure_granted};
+use crate::mount::{MountRegistry, Reach};
+use crate::registry::{Guest, GuestId, PublishError, Resources, Routes, ensure_granted};
 use crate::seam::LinkSeam;
 use crate::source::{LoadedGuest, RegistrySource, Source, SourceSpec, Verified};
 use crate::store::{Stdio, StoreBase};
@@ -166,29 +166,29 @@ impl<B: Backends> Runtime<B> {
             stdio,
             command_guest,
         } = parts;
-        let registry = if loaded.is_empty() && declared.is_empty() {
-            Err(anyhow!("cannot build a guest registry with no guests"))
-        } else {
-            Registry::assemble(engine, linker, options, loaded, declared, routes, seam)
-        }
-        .context("assembling registry")?;
-
         // the environment as it stands; a non-UTF-8 pair cannot cross `wasi:cli`
         let host = std::env::vars_os().filter_map(|(name, value)| {
             Some((name.into_string().ok()?, value.into_string().ok()?))
         });
         let env = crate::store::guest_env(host, &inherit, &rust_log, crate::telemetry::ansi());
+        let resources = Resources::new(mounts, env);
+        let registry = if loaded.is_empty() && declared.is_empty() {
+            Err(anyhow!("cannot build a guest registry with no guests"))
+        } else {
+            Registry::assemble(engine, linker, options, loaded, declared, routes, seam, &resources)
+        }
+        .context("assembling registry")?;
+
         let gate = registry.options().concurrent_invocations();
 
         Ok(Self::with_inner(Arc::new(RuntimeInner {
             name,
             registry,
             args,
-            mounts,
+            resources,
             backends,
             packages,
             command_guest,
-            env,
             inherit,
             stdio,
             extensions: Extensions::new(),
@@ -205,7 +205,16 @@ impl<B: Backends> Runtime<B> {
     /// reach.
     #[must_use]
     pub fn mounts(&self) -> &MountRegistry {
-        &self.inner.mounts
+        &self.inner.resources.mounts
+    }
+
+    /// The shared guest mount list for access unrestricted by grants.
+    ///
+    /// Host-side plugin loads use this list when there is no calling invocation.
+    /// It preserves each mount's deployment write policy.
+    #[must_use]
+    pub fn reach(&self) -> Arc<Reach> {
+        self.inner.resources.unrestricted()
     }
 
     /// The guest `id` names, loaded from its declared source on first use.
@@ -377,7 +386,7 @@ impl<B: Backends> Runtime<B> {
     /// Returns an error naming the first entry [`Grants::validate`] refuses.
     pub fn validate_grants(&self, grants: &Grants) -> Result<()> {
         let mounts: Vec<&str> =
-            self.inner.mounts.entries().iter().map(|mount| mount.name.as_str()).collect();
+            self.mounts().entries().iter().map(|mount| mount.name.as_str()).collect();
         grants.validate(&mounts, &self.inner.inherit)
     }
 
@@ -552,16 +561,10 @@ impl<B: Backends> Runtime<B> {
     pub(crate) fn store_ctx(
         &self, guest: &Guest<B>, chain: ChainCtx, args: Option<&[String]>,
     ) -> StoreCtx<B> {
-        let grants = guest.grants();
+        let resources = guest.resources();
         let options = self.options();
         let mut wasi = WasiCtxBuilder::new();
-        let mounts = if grants.is_all() {
-            wasi.envs(&self.inner.env);
-            Arc::clone(&self.inner.mounts)
-        } else {
-            wasi.envs(&crate::store::granted_env(&self.inner.env, grants));
-            Arc::new(self.inner.mounts.reached(grants))
-        };
+        wasi.envs(&resources.env);
         wasi.inherit_stdin();
         match self.inner.stdio.clone() {
             Some(stdio) => wasi.stdout(stdio.stdout).stderr(stdio.stderr),
@@ -577,13 +580,13 @@ impl<B: Backends> Runtime<B> {
         StoreCtx {
             base: StoreBase {
                 guest: guest.id().clone(),
-                grants: Arc::clone(grants),
+                grants: Arc::clone(guest.grants()),
                 table: ResourceTable::new(),
                 wasi: wasi.build(),
                 limits: StoreLimitsBuilder::new().memory_size(options.max_memory_bytes).build(),
                 dispatcher: Arc::clone(&self.dispatcher),
                 chain,
-                mounts,
+                mounts: Arc::clone(&resources.mounts),
                 extensions: self.inner.extensions.clone(),
             },
             backends: self.inner.backends.clone(),
@@ -739,7 +742,8 @@ impl<B: Backends> Runtime<B> {
         let instance_pre = registry
             .instantiate_pre(&id, &component)
             .map_err(|error| Error::invalid(format!("pre-instantiating `{id}`: {error:#}")))?;
-        let guest = Arc::new(Guest::local(id.clone(), instance_pre, digest, grants));
+        let resources = self.inner.resources.resolve(&grants);
+        let guest = Arc::new(Guest::local(id.clone(), instance_pre, digest, grants, resources));
 
         match registry.publish(Arc::clone(&guest)) {
             Ok(()) => {
@@ -795,13 +799,11 @@ struct RuntimeInner<B: 'static> {
     registry: Registry<B>,
     // the command's argv, which only the command run's store is given
     args: Vec<String>,
-    mounts: Arc<MountRegistry>,
+    resources: Resources,
     backends: B,
     packages: Option<Arc<dyn RegistrySource>>,
     // absent, command mode routes to the sole static `wasi:cli/run` exporter
     command_guest: Option<GuestId>,
-    // every store's environment, taken once at assembly
-    env: Vec<(String, String)>,
     // what caller-named grants' `env` entries are checked against
     inherit: Vec<String>,
     stdio: Option<Stdio>,
