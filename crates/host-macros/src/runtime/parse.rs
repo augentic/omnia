@@ -424,8 +424,26 @@ pub struct GuestSpec {
     pub command_span: Option<Span>,
     // decoded from its `sha256:<hex>` literal
     pub digest: Option<[u8; DIGEST_LEN]>,
-    // absent, the guest reaches everything
-    pub grants: Option<GrantsSpec>,
+    pub grants: GuestGrants,
+}
+
+pub enum GuestGrants {
+    All,
+    Table(GrantsSpec),
+}
+
+impl Parse for GuestGrants {
+    fn parse(input: ParseStream) -> Result<Self> {
+        if input.peek(syn::token::Brace) {
+            return input.parse().map(Self::Table);
+        }
+        let key: Ident = input.parse()?;
+        if key == "all" {
+            Ok(Self::All)
+        } else {
+            Err(syn::Error::new(key.span(), "expected `grants: { … }` or `grants: all`"))
+        }
+    }
 }
 
 impl Parse for GuestSpec {
@@ -479,6 +497,12 @@ impl Parse for GuestSpec {
             }
         };
 
+        let grants = grants.ok_or_else(|| {
+            syn::Error::new(
+                span,
+                "guest entry is missing grants: add `grants: { … }` or `grants: all`",
+            )
+        })?;
         Ok(Self {
             source,
             routes,

@@ -10,7 +10,7 @@ omnia::runtime!({
         WasiOtel: OtelDefault,
     },
     guests: [
-        { path: env!("CLI_WASM") },
+        { path: env!("CLI_WASM"), grants: all },
     ],
     env: {
         inherit: ["CLI_*"],

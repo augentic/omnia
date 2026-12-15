@@ -35,7 +35,7 @@ async fn boot_host<H: Host<()>>(guests: &[(&str, &str)]) -> Result<Runtime<()>> 
 fn embedded_manifest(guests: &[(&str, &str)]) -> Result<Manifest> {
     guests.iter().try_fold(Manifest::new(), |manifest, &(name, wasm)| {
         let bytes = std::fs::read(wasm).with_context(|| format!("reading {wasm}"))?;
-        Ok(manifest.guest(GuestEntry::new(name, bytes)))
+        Ok(manifest.guest(GuestEntry::new(name, bytes).grants(omnia::Grants::all())))
     })
 }
 

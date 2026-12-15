@@ -23,6 +23,7 @@ Unreleased
 
 ### Changed
 
+- **A declared guest must state its grants.** Add `[guest.grants]` or `grants = "all"` to a manifest entry, `grants: { … }` or `grants: all` to a `runtime!` entry, or `.grants(Grants::all())` to an unrestricted Rust `GuestEntry`. Direct `run <component>` remains unrestricted ([#683](https://github.com/augentic/omnia/issues/683)).
 - A guest's mounts and inherited variables are resolved at admission and shared by its invocations. Host API changes ([#679](https://github.com/augentic/omnia/issues/679)):
   - `StoreCtx::mounts() -> Arc<Reach>` and `omnia_wasi_vcs::Place::mounts() -> &Reach` replace the invocation's `MountRegistry` with resolved guest access. `Reach::entries() -> &[ReachedMount]` retains `name`, `host_path` and `dir` field access and the current `writable()` method. `ReachedMount::deployment_writable()` exposes the deployment's setting separately.
   - `MountRegistry::entries() -> &[Arc<omnia_core::Mount>]` shares deployment entries instead of returning `&[omnia_core::Mount]`. `Runtime::mounts()` still returns the deployment registry. `Runtime::reach() -> Arc<Reach>` provides its shared unrestricted guest list for host-side loading. `Reach` and `ReachedMount` are re-exported by `omnia`.

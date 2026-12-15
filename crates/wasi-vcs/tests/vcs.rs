@@ -495,7 +495,7 @@ async fn vcs_flow() {
         ]
     );
 
-    // a guest with no grants table dials under `Grants::all`, holding every mount
+    // the unrestricted guest dials with every mount
     assert_eq!(recorder.grants(), vec![Grants::all(); 4]);
     assert_eq!(recorder.mounts(), vec![". ws ws/sub"; 4]);
 }

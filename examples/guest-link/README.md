@@ -48,8 +48,8 @@ The host does not parse what `echo` means, and nothing declares it. `example:lin
 
 ```rust
 let manifest = Manifest::new()
-    .guest(GuestEntry::new("responder", std::fs::read(responder_wasm)?))
-    .guest(GuestEntry::new("router", std::fs::read(router_wasm)?));
+    .guest(GuestEntry::new("responder", std::fs::read(responder_wasm)?).grants(omnia::Grants::all()))
+    .guest(GuestEntry::new("router", std::fs::read(router_wasm)?).grants(omnia::Grants::all()));
 
 host::run(DeploymentBuilder::new().manifest(manifest))?;
 ```

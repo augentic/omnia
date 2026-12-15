@@ -22,8 +22,14 @@ async fn main() -> Result<()> {
     let guests = artifacts::dir();
 
     let manifest = Manifest::new()
-        .guest(GuestEntry::new("responder", guests.join("guest_link_responder_wasm.wasm")))
-        .guest(GuestEntry::new("router", guests.join("guest_link_router_wasm.wasm")));
+        .guest(
+            GuestEntry::new("responder", guests.join("guest_link_responder_wasm.wasm"))
+                .grants(omnia::Grants::all()),
+        )
+        .guest(
+            GuestEntry::new("router", guests.join("guest_link_router_wasm.wasm"))
+                .grants(omnia::Grants::all()),
+        );
 
     let deployment = DeploymentBuilder::new()
         .manifest(manifest)

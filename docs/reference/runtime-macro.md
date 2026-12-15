@@ -109,6 +109,7 @@ omnia::runtime!({
         {
             name: "responder",                       // optional: the file's stem otherwise
             path: concat!(env!("CARGO_MANIFEST_DIR"), "/guests/responder.wasm"),
+            grants: all,
             routes: {
                 messaging: ["orders.>"],             // inbound routes targeting this guest
             },
@@ -119,7 +120,7 @@ omnia::runtime!({
                 http: ["/"],
                 websocket: ["chat.*"],
             },
-            grants: {                                // optional: present, it reaches only these
+            grants: {                                // the guest reaches only these
                 env: ["ORDERS_*"],
                 mounts: [{ name: ".", writable: true }],
                 hosts: ["api.example.com"],          // the hosts it calls out to
@@ -153,7 +154,7 @@ omnia::runtime!({
 
 - `guests:` is a list of entries `{ path | package, name?, routes?, command?, digest?, grants? }` — see [Guest entries](#guest-entries-pathpackage-name-routes-command-digest-grants).
 - `plugins:` is where a package comes from — the store every one is kept in and the registries one the store lacks is fetched through — and what a guest loaded at run time reaches; see [`plugins:`](#plugins-store-registries-grants).
-- `mounts:` declares the deployment's directories. Each entry is `{ name, path, writable? }`, where `writable` is a `bool` expression, `false` when omitted. A guest without grants gets every mount with the deployment's access. A guest with grants must name the mount to read it and ask for write access to write it. A mount at or beneath a writable mount's directory is refused at startup, so only read-only mounts nest. A read-only mount is also a root the guest loader reads a component from when a guest whose grants reach it names a path beneath it; a writable mount never is, and one that shares or nests a read-only mount's directory is refused at startup. A relative mount path resolves against the process working directory at run time, so anchor it with `env!("CARGO_MANIFEST_DIR")` as with `manifest:`.
+- `mounts:` declares the deployment's directories. Each entry is `{ name, path, writable? }`, where `writable` is a `bool` expression, `false` when omitted. An unrestricted guest gets every mount with the deployment's access. A guest with a grants block must name the mount to read it and ask for write access to write it. A mount at or beneath a writable mount's directory is refused at startup, so only read-only mounts nest. A read-only mount is also a root the guest loader reads a component from when a guest whose grants reach it names a path beneath it; a writable mount never is, and one that shares or nests a read-only mount's directory is refused at startup. A relative mount path resolves against the process working directory at run time, so anchor it with `env!("CARGO_MANIFEST_DIR")` as with `manifest:`.
 - `env: { inherit: [..] }` names the host variables every guest sees, each a whole name or a prefix that ends in `*`; `*` alone passes every variable. A guest sees no other host variable, beyond the `RUST_LOG` and `NO_COLOR` the runtime sets, and a guest that declares grants sees only those its `env` grant names. An empty block is a compile error; `inherit: []` passes none. A malformed entry fails startup, naming it. On the `run` grammar, `--env` adds to the list of whichever manifest the run selects; a [direct command](#direct-commands-raw-argv-passthrough) has no `--env`, so this list is all its guests see.
 - Every value other than a guest's `path:` is any Rust expression evaluating to the field's type (strings for names, route patterns, inherited variables, and grants, paths for mounts and the store, a `&'static str` or `String` of TOML for `registries`).
 - `manifest:` and the inline keys are mutually exclusive; a manifest file declares the same things as `[[guest]]`, `[[mount]]`, `[env]`, and `[plugins]` — see [Configuration](configuration.md).
@@ -168,7 +169,7 @@ Nothing needs to declare what guests call between themselves. Every import a gue
 - **`routes: { http: [..], messaging: [..], websocket: [..] }`** — the guest's inbound routes, one pattern list per trigger (`http` prefixes, `messaging` topics, `websocket` routes), with the declaring guest as the implicit target. There is no top-level `routes:` key.
 - **`command: true`** (a literal bool) — marks the guest as the command-mode target — see [Command routing](#command-routing-command-true).
 - **`digest: "sha256:<64 hex>"`** (a string literal) — the digest the guest's bytes must hash to, checked before wasmtime sees them; a malformed pin is a compile error. Embedded bytes cannot change after the build, so a pin on a `path:` entry is a build-time check of the artifact; a pin on a `package:` entry holds the fetched bytes to the ones the invocation named. A `declared` load takes no digest of its own — the entry's pin is the one that holds.
-- **`grants: { env, mounts, hosts, guests, interfaces }`** — what of the deployment the guest reaches, each key a list of expressions. Without the block the guest reaches everything, and startup logs its name. With it, a key the block omits grants nothing, `interfaces` included. An omitted `hosts` leaves the guest no outbound host, and an omitted `guests` no guest to call or load. In `mounts: ["src", { name: "out", writable: true }]`, the guest reads `src` and asks to write `out`. A name can be a Rust expression, and `writable` a `bool` expression, `false` when omitted, as on a mount. A write request never makes a read-only mount writable. The keys mean what a manifest's `[guest.grants]` keys mean — see [Configuration](configuration.md#deployment-manifest-omniatoml). A malformed entry fails startup, naming it, and a key outside the five is a compile error.
+- **`grants: { env, mounts, hosts, guests, interfaces }` or `grants: all`** — required on each guest. `all` grants everything the deployment makes available, and startup logs the guest's name. In a block, each key is a list of expressions, and an omitted key grants nothing. In `mounts: ["src", { name: "out", writable: true }]`, the guest reads `src` and asks to write `out`. A name can be a Rust expression, and `writable` a `bool` expression, `false` when omitted. A write request never makes a read-only mount writable. The keys match [`guest.grants` in a manifest](configuration.md#deployment-manifest-omniatoml). Invalid entries are refused at startup. An unknown key or missing `grants:` is a compile error.
 
 Any other guest key is a compile error naming the seven; the retired `on_demand:` and `wasm_only:` keys are unknown keys.
 
@@ -196,13 +197,13 @@ Marking one guest entry `command: true` routes command mode to that guest instea
 omnia::runtime!({
     mode: command,
     guests: [
-        { path: "app.wasm", command: true },
-        { path: "helper.wasm" },
+        { path: "app.wasm", command: true, grants: all },
+        { path: "helper.wasm", grants: all },
     ],
 });
 ```
 
-The same mark is available in `omnia.toml` (`command = true` on a `[[guest]]` entry — see [Configuration](configuration.md)) and programmatically (`omnia::GuestEntry::new(name, source).command()`). This leg is fail-closed: a marked identity nothing supplies, or one whose component does not export `wasi:cli/run`, fails the run instead of exiting inert.
+The same mark is available in `omnia.toml` (`command = true` on a `[[guest]]` entry — see [Configuration](configuration.md)) and programmatically (`GuestEntry::command`). A marked identity that no guest supplies, or whose component does not export `wasi:cli/run`, fails the run instead of exiting inert.
 
 The program name — telemetry's component name and, in command mode, the `argv[0]` prepended to the command's arguments — is the invoking crate's package name (`CARGO_PKG_NAME`), which the macro compiles in; `DeploymentBuilder::program_name` sets it on a programmatic deployment, and one that sets none is `omnia`.
 
@@ -224,8 +225,8 @@ The [`cli-static`](../../examples/cli-static/runtime.rs) example composes the in
 omnia::runtime!({
     mode: command,
     guests: [
-        { path: concat!(env!("OUT_DIR"), "/engine.wasm"), command: true },   // the guest `engine`
-        { name: "target:mock", path: concat!(env!("CARGO_MANIFEST_DIR"), "/mocks/target.wasm") },
+        { path: concat!(env!("OUT_DIR"), "/engine.wasm"), command: true, grants: all },   // the guest `engine`
+        { name: "target:mock", path: concat!(env!("CARGO_MANIFEST_DIR"), "/mocks/target.wasm"), grants: all },
     ],
     plugins: {
         store: "~/.product/adapters",

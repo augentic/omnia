@@ -30,7 +30,7 @@ The `omnia.toml` file (or equivalent programmatic `omnia::Manifest`) declaring g
 
 ### Guest entry
 
-One guest a deployment declares: a `[[guest]]` table, a `runtime!` `guests:` entry, or an `omnia::GuestEntry`. Its `name` is the guest's identity (`GuestId`) — what routes and link dispatch address, and what a `load("name")` answers with; omitted, the component file's stem names it (`echo.wasm` is `echo`) or the package reference without its version does (`acme:tool@1.2.3` is `acme:tool`). A manifest file's entry reads its component from a file (`source.path`) or fetches a package (`source.package`); the macro's embeds it (`path:`) or names a package (`package:`). Embedded bytes load at boot; every other entry is a [first-use guest](#first-use-guest). An entry's optional [grants](#grants) narrow what its guest reaches.
+One guest a deployment declares: a `[[guest]]` table, a `runtime!` `guests:` entry, or an `omnia::GuestEntry`. Its `name` is the guest's identity (`GuestId`) — what routes and link dispatch address, and what a `load("name")` answers with; omitted, the component file's stem names it (`echo.wasm` is `echo`) or the package reference without its version does (`acme:tool@1.2.3` is `acme:tool`). A manifest file's entry reads its component from a file (`source.path`) or fetches a package (`source.package`); the macro's embeds it (`path:`) or names a package (`package:`). Embedded bytes load at boot; every other entry is a [first-use guest](#first-use-guest). Every entry must state its [grants](#grants).
 
 ### Grants
 
@@ -43,7 +43,7 @@ A ceiling one party sets on what another may reach. Omnia sets one at two levels
   - `guests`, the guests it may call over a link or load through the [guest loader](#guest-loader), by name;
   - `interfaces`, the packages it may import code from, checked when it is admitted.
 
-  A guest without grants reaches everything, and startup logs it. With them, an omitted list grants nothing. A guest the [guest loader](#guest-loader) admits by path or release runs under the deployment's `[plugins.grants]` within the grants of the guest that loaded it. See the [security model](security-model.md#per-guest-grants).
+  A declared guest must state a grants table or explicitly reach everything. An omitted list in a table grants nothing. Starting a component directly with `run <component>` remains unrestricted. A guest the [guest loader](#guest-loader) admits by path or release runs under the deployment's `[plugins.grants]` within its loader's grants, or inherits those grants if `[plugins.grants]` is omitted. See the [security model](security-model.md#per-guest-grants).
 - **Per completion**, the `omnia:model` `grants` a guest lends one completion: a workspace beneath its own preopens, and the `worker-grant` bounding what the backend's worker reaches beyond it. See the [model reference](reference/model.md#grants).
 
 ### Registry

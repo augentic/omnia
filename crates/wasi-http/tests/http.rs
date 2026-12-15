@@ -488,8 +488,8 @@ async fn http_incoming_echo() {
     // declared from a path that does not exist, so it loads (and fails) at first use
     let absent = std::env::temp_dir().join("omnia-http-absent-guest.wasm");
     let captured = Deployment::new()
-        .entry(GuestEntry::new("guest", incoming_echo()).route_http("/echo"))
-        .entry(GuestEntry::new("absent", absent).route_http("/echo/absent"))
+        .entry(GuestEntry::new("guest", incoming_echo()).grants(Grants::all()).route_http("/echo"))
+        .entry(GuestEntry::new("absent", absent).grants(Grants::all()).route_http("/echo/absent"))
         .guest_timeout(GUEST_TIMEOUT)
         .level(LevelFilter::TRACE)
         .captured();
@@ -626,7 +626,7 @@ async fn echo_credentials(captured: &Captured, handler: &HttpHandler<Backends>) 
 async fn full_gate() {
     let metrics = Metrics::install();
     let deployment = Deployment::new()
-        .entry(GuestEntry::new("guest", incoming_echo()).route_http("/echo"))
+        .entry(GuestEntry::new("guest", incoming_echo()).grants(Grants::all()).route_http("/echo"))
         .options(RuntimeOptions {
             max_concurrent_invocations: Some(1),
             messaging_max_in_flight: None,
@@ -715,7 +715,7 @@ async fn full_gate() {
 async fn full_pool() {
     let metrics = Metrics::install();
     let deployment = Deployment::new()
-        .entry(GuestEntry::new("guest", incoming_echo()).route_http("/echo"))
+        .entry(GuestEntry::new("guest", incoming_echo()).grants(Grants::all()).route_http("/echo"))
         .options(RuntimeOptions {
             pooling: true,
             pool_total_memories: Some(0),
@@ -749,7 +749,9 @@ async fn http_incoming_stream() {
     const STREAM_TIMEOUT: Duration = Duration::from_millis(200);
 
     let deployment = Deployment::new()
-        .entry(GuestEntry::new("guest", incoming_stream()).route_http("/stream"))
+        .entry(
+            GuestEntry::new("guest", incoming_stream()).grants(Grants::all()).route_http("/stream"),
+        )
         .options(RuntimeOptions {
             http_stream_timeout: Some(STREAM_TIMEOUT),
             ..RuntimeOptions::load_env().expect("runtime options")
@@ -792,7 +794,9 @@ async fn stalled_guest() {
 
     let metrics = Metrics::install();
     let deployment = Deployment::new()
-        .entry(GuestEntry::new("guest", incoming_stream()).route_http("/stream"))
+        .entry(
+            GuestEntry::new("guest", incoming_stream()).grants(Grants::all()).route_http("/stream"),
+        )
         .options(RuntimeOptions {
             max_concurrent_invocations: Some(1),
             messaging_max_in_flight: None,
@@ -839,8 +843,9 @@ async fn stalled_guest() {
 // and `serve` returns once the connection closes.
 #[tokio::test]
 async fn stop_in_flight() {
-    let deployment =
-        Deployment::new().entry(GuestEntry::new("guest", incoming_stream()).route_http("/stream"));
+    let deployment = Deployment::new().entry(
+        GuestEntry::new("guest", incoming_stream()).grants(Grants::all()).route_http("/stream"),
+    );
     let runtime = boot(&deployment, Backends::defaults().await).await;
     let handler = handler(&runtime);
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("binding loopback");
@@ -943,7 +948,9 @@ async fn serve_stream(
     options: ServerOptions, slots: Option<u32>,
 ) -> (Runtime<Backends>, SocketAddr) {
     let deployment = Deployment::new()
-        .entry(GuestEntry::new("guest", incoming_stream()).route_http("/stream"))
+        .entry(
+            GuestEntry::new("guest", incoming_stream()).grants(Grants::all()).route_http("/stream"),
+        )
         .options(RuntimeOptions {
             max_concurrent_invocations: slots,
             messaging_max_in_flight: None,
@@ -1206,7 +1213,7 @@ async fn dropped_load() {
         asked: Arc::clone(&asked),
     };
     let runtime = Deployment::new()
-        .entry(GuestEntry::package(ECHO_PACKAGE).route_http("/echo"))
+        .entry(GuestEntry::package(ECHO_PACKAGE).grants(Grants::all()).route_http("/echo"))
         .guest_timeout(GUEST_TIMEOUT)
         .boot(Backends::defaults().await, |deployment| {
             deployment.registry_source(registry);
