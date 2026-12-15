@@ -7,11 +7,11 @@ The `omnia:plugins` capability for the [omnia](https://github.com/augentic/omnia
 Implements `omnia:plugins`, the interface the SDK's `plugins` module binds. A caller names a `source`, and the host acquires the bytes inside the deployment's grant, verifies them, and admits them through the runtime's admission seam under the name the source derives. Component bytes never cross the interface, and nothing a caller passes widens the grant.
 
 - `declared(name)` names one of the deployment's `[[guest]]` entries. A name outside the guest list is `not-found`. One not yet loaded goes through the runtime's own first-use seam (`Runtime::guest`, the same one a route or a link call loads it through), and an active one is attested, not fetched. The entry carries the pin, so the source carries none.
-- `path(file)` names a component beneath one of the deployment's read-only mounts, with an optional `pin`, and registers as its file stem. It loads through the mount it lies beneath alone:
+- `path(file)` names a component beneath a read-only mount listed in `plugins.paths`, with an optional `pin`, and registers as its file stem. With no names listed, no path load is allowed. The selected mount must be one the loading guest reaches:
   - a path that is not plain and relative is `invalid`;
   - one beneath no mount, or with no file, is `not-found`;
-  - one beneath a writable mount, or a mount the loading guest's grants do not reach, is `denied` before the file is read, as is a link that leads out of its mount;
-  - a writable mount overlapping a read-only mount's directory, by identity rather than path, is refused at assembly.
+  - one beneath a writable, unreachable, or unlisted mount is `denied` before the file is read, as is a link that leads out of its mount;
+  - a writable mount overlapping a listed mount's directory, by identity rather than path, is refused at assembly.
 - `release(reference, registry?, pin?)` names an exact `namespace:name@version`, and registers as the reference without its version. The deployment's package store serves a release it holds. Otherwise the routing the deployment's `registries` declares fetches it, and it is written to the store once. The load's `registry` serves only a namespace that routing leaves open, and what it fetches is never stored. A `registry` other than the routed one is `denied`, and a release nothing routes or holds is `not-found`.
 - A source that derives a name outside the loading guest's `guests` grant is `denied` before anything is read or fetched, whatever its kind.
 - A path or release that would register under a declared name is `denied` whether or not that guest has loaded, the name being its entry's alone.

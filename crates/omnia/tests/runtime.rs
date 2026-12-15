@@ -471,6 +471,7 @@ mod deployment_keys {
         plugins: {
             store: "~/.app/store",
             registries: "default_registry = \"ghcr.io\"\n",
+            paths: [concat!("st", "ore")],
             grants: {
                 mounts: [{ name: next_mount() }, { name: next_mount(), writable: true }],
                 interfaces: [],
@@ -663,6 +664,7 @@ fn inline_deployment() {
         Some(PluginsConfig {
             store: Some(PathBuf::from("store")),
             registries: None,
+            paths: Vec::new(),
             grants: Grants::all(),
         })
     );
@@ -727,6 +729,7 @@ fn inline_deployment() {
         Some(PluginsConfig {
             store: Some(PathBuf::from("~/.app/store")),
             registries: Some(RegistryConfig::contents("default_registry = \"ghcr.io\"\n")),
+            paths: vec!["store".to_owned()],
             grants: Grants::none().mounts(["project"]).writable_mounts(["store"]),
         }),
         "the store is carried as written; `~/` expands when the deployment builds"

@@ -136,6 +136,15 @@ impl Manifest {
         self
     }
 
+    /// Set the read-only mounts the guest loader may load components from by path.
+    ///
+    /// Names are exact. An empty list allows no path loads.
+    #[must_use]
+    pub fn plugin_paths<S: Into<String>>(mut self, names: impl IntoIterator<Item = S>) -> Self {
+        self.plugins.get_or_insert_default().paths = names.into_iter().map(Into::into).collect();
+        self
+    }
+
     /// Set the grants a guest loaded at run time by path or package runs
     /// under, within its loader's (the manifest's `[plugins.grants]`).
     #[must_use]
@@ -394,6 +403,10 @@ pub struct PluginsConfig {
     /// Where the wasm-pkg client configuration that routes packages comes
     /// from; absent, a package the store does not hold is refused.
     pub registries: Option<RegistryConfig>,
+    /// Exact names of read-only mounts the guest loader may load components from by path.
+    ///
+    /// Absent or empty, no mount can supply components for a path load.
+    pub paths: Vec<String>,
     /// The grants a guest loaded at run time by path or package runs under,
     /// within the grants of the guest that loaded it.
     ///
@@ -408,6 +421,7 @@ impl Default for PluginsConfig {
         Self {
             store: None,
             registries: None,
+            paths: Vec::new(),
             grants: Grants::all(),
         }
     }

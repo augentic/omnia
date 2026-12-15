@@ -81,7 +81,7 @@ A call no rule matches fails in the guest with an error naming it, so the reply 
 
 ## Component rung: `Deployment` over `Backends`
 
-`Deployment` describes one command-mode deployment and runs it over a backend bundle. `guest(name, path)` adds an unrestricted guest that loads at boot. Use `entry(GuestEntry::new(name, path).grants(grants))` to declare a guest that loads at first use with the grants you supply. You can also configure mounts, arguments, and the store and registries for package guests. `store(root)` can point at a scratch directory holding a release under its reference's file name, so the runtime need not fetch it. `captured()` reports guest output and runtime logs beside the exit status. Built from nothing it drives a single component through the host you name:
+`Deployment` describes one command-mode deployment and runs it over a backend bundle. `guest(name, path)` adds an unrestricted guest that loads at boot. Use `entry(GuestEntry::new(name, path).grants(grants))` to declare a guest that loads at first use with the grants you supply. You can also configure mounts, arguments, and the store and registries for package guests. `store(root)` can point at a scratch directory holding a release under its reference's file name, so the runtime need not fetch it. Path loads require a read-only mount named in the deployment's `plugins.paths`, which a base manifest can supply. `captured()` reports guest output and runtime logs beside the exit status. Built from nothing it drives a single component through the host you name:
 
 ```rust,ignore
 use omnia::ExitStatus;

@@ -147,4 +147,10 @@ mod case_guest_without_grants {
     });
 }
 
+mod case_plugins_paths_not_list {
+    omnia_host_macros::runtime!({
+        plugins: { paths: "code" },
+    });
+}
+
 fn main() {}

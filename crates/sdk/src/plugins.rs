@@ -3,7 +3,7 @@
 //! A guest names a [`Source`]:
 //!
 //! - a guest the deployment declares
-//! - a component file beneath one of its read-only mounts
+//! - a component file beneath a read-only mount the deployment names in `plugins.paths`
 //! - a release its package store or one of its registries holds
 //!
 //! [`load`] has the host acquire, verify, and admit the bytes the source

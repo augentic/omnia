@@ -351,6 +351,7 @@ pub struct PluginsSpec {
     pub store: Option<Expr>,
     // the wasm-pkg configuration (TOML), typically an `include_str!`
     pub registries: Option<Expr>,
+    pub paths: Option<Vec<Expr>>,
     // what a guest loaded at run time reaches, within its loader's grants
     pub grants: Option<GrantsSpec>,
 }
@@ -359,34 +360,36 @@ impl Parse for PluginsSpec {
     fn parse(input: ParseStream) -> Result<Self> {
         let mut store = None;
         let mut registries = None;
+        let mut paths = None;
         let mut grants = None;
         let span = parse_kv_block(input, |key, value| {
             match key.to_string().as_str() {
                 "store" => store = Some(value.parse()?),
                 "registries" => registries = Some(value.parse()?),
+                "paths" => paths = Some(parse_bracketed_list(value)?),
                 "grants" => grants = Some(value.parse()?),
                 other => {
                     return Err(syn::Error::new(
                         key.span(),
                         format!(
-                            "unknown plugins key `{other}`; expected `store`, `registries`, or \
-                             `grants`"
+                            "unknown plugins key `{other}`; expected `store`, `registries`, \
+                             `paths`, or `grants`"
                         ),
                     ));
                 }
             }
             Ok(())
         })?;
-        if store.is_none() && registries.is_none() && grants.is_none() {
+        if store.is_none() && registries.is_none() && paths.is_none() && grants.is_none() {
             return Err(syn::Error::new(
                 span,
-                "`plugins:` block is empty; name a `store`, a `registries` configuration, or \
-                 `grants`",
+                "`plugins:` block is empty; set `store`, `registries`, `paths`, or `grants`",
             ));
         }
         Ok(Self {
             store,
             registries,
+            paths,
             grants,
         })
     }

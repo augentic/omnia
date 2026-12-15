@@ -269,6 +269,9 @@ impl DeploymentBuilder {
             futures::future::try_join_all(embedded.iter().map(|source| source.load(&engine)))
                 .await?;
 
+        #[cfg(feature = "loader")]
+        let plugins = manifest.plugins.take().unwrap_or_default();
+
         Ok(Deployment {
             name,
             engine,
@@ -288,7 +291,8 @@ impl DeploymentBuilder {
                 store,
                 registry: None,
                 config: registry_config,
-                grants: manifest.plugins.map_or_else(Grants::all, |plugins| plugins.grants),
+                paths: plugins.paths,
+                grants: plugins.grants,
             },
             rust_log,
             inherit: manifest.env.inherit,
@@ -400,7 +404,7 @@ impl<B: Backends> Deployment<B> {
     /// with the `loader` feature; wasmtime wires it only into worlds that
     /// import `omnia:plugins/loader`. The grant it serves is the runtime's
     /// first-use seam for the guests the deployment declares and the
-    /// deployment's read-only mounts as the roots a path load reads through;
+    /// read-only mounts named in `plugins.paths` as the roots a path load reads through;
     /// every package — declared or named by a guest — is acquired through the
     /// runtime's own client, the deployment's package store first and the
     /// registry its `plugins.registries` routes it to after, unless
@@ -411,8 +415,9 @@ impl<B: Backends> Deployment<B> {
     /// # Errors
     ///
     /// Returns an error if the loader host cannot be linked, the registry
-    /// cannot be assembled, the `registries` configuration does not parse, or
-    /// a writable mount shares or nests a read-only mount's directory.
+    /// cannot be assembled, or the `registries` configuration does not parse.
+    /// It also fails if `plugins.paths` names an unknown or writable mount,
+    /// or a writable mount shares or lies within a listed mount's directory.
     #[expect(
         clippy::unused_async,
         clippy::unused_async_trait_impl,
@@ -476,7 +481,8 @@ impl<B: Backends> Deployment<B> {
         })?;
 
         #[cfg(feature = "loader")]
-        Plugins::install(&runtime, loader.grants).context("installing the guest loader")?;
+        Plugins::install(&runtime, loader.grants, &loader.paths)
+            .context("installing the guest loader")?;
         Ok(runtime)
     }
 
@@ -499,6 +505,7 @@ cfg_select! {
             registry: Option<Arc<dyn RegistrySource>>,
             // the `registries` configuration, one document despite the public plural key
             config: Option<String>,
+            paths: Vec<String>,
             // what a guest loaded by path or package runs under, within its loader's
             grants: Grants,
         }
@@ -509,6 +516,7 @@ cfg_select! {
                     store: None,
                     registry: None,
                     config: None,
+                    paths: Vec::new(),
                     grants: Grants::all(),
                 }
             }

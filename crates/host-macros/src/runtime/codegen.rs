@@ -215,6 +215,13 @@ fn emit_manifest_builder(manifest: &ManifestSpec) -> TokenStream {
                 .registries(omnia::RegistryConfig::contents(#config))
             }
         });
+        let paths = plugins.paths.as_ref().map(|paths| {
+            quote! {
+                .plugin_paths(::std::vec::Vec::<::std::string::String>::from([
+                    #(::std::string::String::from(#paths)),*
+                ]))
+            }
+        });
         let grants = plugins.grants.as_ref().map(|grants| {
             let grants = emit_grants(grants);
             quote! { .plugin_grants(#grants) }
@@ -222,6 +229,7 @@ fn emit_manifest_builder(manifest: &ManifestSpec) -> TokenStream {
         quote! {
             #store
             #registries
+            #paths
             #grants
         }
     });
