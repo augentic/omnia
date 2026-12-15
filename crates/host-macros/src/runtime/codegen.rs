@@ -7,7 +7,7 @@ use quote::{ToTokens, format_ident, quote};
 use syn::{Expr, ExprMatch, Ident, Path};
 
 use crate::runtime::parse::{
-    BackendSpec, Config, GrantMount, GrantsSpec, GuestSource, HostEntry, ManifestSpec,
+    BackendSpec, Config, GrantMount, GrantsSpec, GuestGrants, GuestSource, HostEntry, ManifestSpec,
 };
 
 // the bundle's type, and the items that define it
@@ -269,10 +269,10 @@ fn emit_manifest_builder(manifest: &ManifestSpec) -> TokenStream {
             let bytes = bytes.iter();
             quote! { .digest(omnia::Digest::from([#(#bytes),*])) }
         });
-        let grants = guest.grants.as_ref().map(|grants| {
-            let grants = emit_grants(grants);
-            quote! { .grants(#grants) }
-        });
+        let grants = match &guest.grants {
+            GuestGrants::All => quote! { omnia::Grants::all() },
+            GuestGrants::Table(grants) => emit_grants(grants),
+        };
         quote! {
             .guest(
                 #entry
@@ -281,7 +281,7 @@ fn emit_manifest_builder(manifest: &ManifestSpec) -> TokenStream {
                     #(.route_websocket(#websocket))*
                     #command
                     #digest
-                    #grants
+                    .grants(#grants)
             )
         }
     });

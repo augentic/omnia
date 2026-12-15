@@ -143,8 +143,8 @@ The macro covers most deployments. If you need a custom entry point — extra CL
 
 ```rust,ignore
 let manifest = Manifest::new()
-    .guest(GuestEntry::new("responder", responder_wasm))
-    .guest(GuestEntry::new("router", router_wasm));
+    .guest(GuestEntry::new("responder", responder_wasm).grants(omnia::Grants::all()))
+    .guest(GuestEntry::new("router", router_wasm).grants(omnia::Grants::all()));
 
 host::run(DeploymentBuilder::new().manifest(manifest))?;
 ```

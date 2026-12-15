@@ -131,9 +131,13 @@ An embedder's `Runtime::register`, or a guest's path or release load, named a gu
 
 Two loaders under different grants reach it when both load the same path or release. The first load seats the guest under `[plugins.grants]` within its loader's grants, and the second names that table within its own. Declare a `[plugins.grants]` both loaders' grants cover, so both loads narrow to the table itself.
 
-### `guest declares no grants: it reaches every variable, mount, and interface of the deployment`
+### `guest <name> is missing grants`
 
-Not an error. Startup logs it for each guest without a grants table, at `info` while no guest declares grants and at `warn` once one does, so an operator sees what nothing narrows. Declare `[guest.grants]` to narrow it; see the [security model](security-model.md#per-guest-grants).
+The deployment cannot start. Add `[guest.grants]` to limit the guest's access, or set `grants = "all"` on the guest if it should be unrestricted. In Rust, call `GuestEntry::grants`.
+
+### `guest is unrestricted: it reaches everything the deployment grants`
+
+Not an error. Startup logs this for an unrestricted guest at `warn` if another guest is restricted, and at `info` otherwise. To restrict the guest, give it a grants table. See the [security model](security-model.md#per-guest-grants).
 
 ### `the deployment declares no [plugins.grants]: a guest loaded at run time reaches whatever its loader does`
 
@@ -206,7 +210,7 @@ A guest export typed `func` in its WIT suspended before it returned. On `wasm32-
 
 ### `preopens.get_directories()` returns an empty list
 
-No mount reached the guest. Check: a `[[mount]]` in the manifest or a `--mount` flag exists; the guest-visible `name` matches what the guest looks for (default `.`); a guest that declares grants lists the mount in its `mounts`; and with both manifest and CLI mounts, remember CLI entries override manifest entries with the same name (last wins).
+No mount reached the guest. Check that a `[[mount]]` or `--mount` declares the mount, its name matches what the guest looks for (default `.`), and the guest's grants table, if it uses one, lists the mount. A CLI mount overrides a manifest mount with the same name.
 
 ### A host variable is missing in the guest
 
@@ -242,7 +246,7 @@ Asking to write a read-only mount does not fail startup. The guest can read the 
 
 ### An outbound request fails with `http-request-denied`
 
-The guest declares grants, and the request's host, or the host a redirect leads to, is outside its `hosts` list. The host refuses it before anything connects. A table that leaves out `hosts`, `[plugins.grants]` included, reaches no host at all. Add the host: a whole name, `*.suffix` for a domain and every host beneath it, or `*` for every host name. A host spelled as an address (`127.0.0.1`, `2130706433`, `[::1]`), or one ending in a `.`, is refused under any list, `*` included, so name the host instead. Only a guest without a grants table reaches an address. In a test, `MatchedHttp` refuses the same requests and records none of them.
+The request's host, or the host a redirect leads to, is outside the guest's `hosts` list. The host refuses it before anything connects. A grants table that leaves out `hosts`, `[plugins.grants]` included, reaches no hosts. Add the host: a whole name, `*.suffix` for a domain and every host beneath it, or `*` for every host name. A host spelled as an address (`127.0.0.1`, `2130706433`, `[::1]`), or one ending in a `.`, is refused under any list, `*` included. Only an unrestricted guest can reach an address. In a test, `MatchedHttp` refuses the same requests and records none of them.
 
 ### `guest ... may not call ... (call to ...): its grants reach no such guest`
 

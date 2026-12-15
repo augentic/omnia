@@ -181,9 +181,9 @@ async fn unserved_import() {
 async fn declared_importer_and_exporter() {
     let partial = std::fs::read(test_programs::LINK_PARTIAL).expect("reading the partial guest");
     let manifest = Manifest::new()
-        .guest(GuestEntry::new("partial", partial))
-        .guest(GuestEntry::new("full", test_programs::LINK_FULL))
-        .guest(GuestEntry::new("echoer", test_programs::LINK_ECHOER));
+        .guest(GuestEntry::new("partial", partial).grants(Grants::all()))
+        .guest(GuestEntry::new("full", test_programs::LINK_FULL).grants(Grants::all()))
+        .guest(GuestEntry::new("echoer", test_programs::LINK_ECHOER).grants(Grants::all()));
     let runtime = assemble(manifest, |builder| builder).await.expect("deployment boots");
     assert!(runtime.registry().get(&GuestId::from("full")).is_none(), "absent until used");
     assert!(runtime.registry().get(&GuestId::from("echoer")).is_none(), "absent until used");
@@ -198,8 +198,11 @@ async fn declared_importer_and_exporter() {
 
     // A declared guest that fails to load fails the call that named it.
     let manifest = Manifest::new()
-        .guest(GuestEntry::new("full", std::fs::read(test_programs::LINK_FULL).expect("full")))
-        .guest(GuestEntry::new("echoer", "/nonexistent/echoer.wasm"));
+        .guest(
+            GuestEntry::new("full", std::fs::read(test_programs::LINK_FULL).expect("full"))
+                .grants(Grants::all()),
+        )
+        .guest(GuestEntry::new("echoer", "/nonexistent/echoer.wasm").grants(Grants::all()));
     let runtime = assemble(manifest, |builder| builder).await.expect("deployment boots");
     let err = call(&runtime, "full", "poke", "hi").await.expect_err("the exporter cannot load");
     assert!(format!("{err:#}").contains("/nonexistent/echoer.wasm"), "unexpected error: {err:#}");
@@ -554,7 +557,8 @@ async fn link_skewed() {
     assert!(seated(&runtime, "full").is_none(), "nothing was seated");
 
     // the exporter after a late importer
-    let manifest = Manifest::new().guest(GuestEntry::new("full", test_programs::LINK_FULL));
+    let manifest = Manifest::new()
+        .guest(GuestEntry::new("full", test_programs::LINK_FULL).grants(Grants::all()));
     let runtime = assemble(manifest, |builder| builder).await.expect("deployment boots");
     runtime.guest(&GuestId::from("full")).await.expect("`full` loads at first use");
     names_skew(&refused_seat(&runtime, "echoer", &skewed).await, ["echoer", "full"]);
@@ -562,8 +566,8 @@ async fn link_skewed() {
 
     // path guests, where the call loads the exporter
     let manifest = Manifest::new()
-        .guest(GuestEntry::new("full", test_programs::LINK_FULL))
-        .guest(GuestEntry::new("echoer", test_programs::LINK_SKEWED));
+        .guest(GuestEntry::new("full", test_programs::LINK_FULL).grants(Grants::all()))
+        .guest(GuestEntry::new("echoer", test_programs::LINK_SKEWED).grants(Grants::all()));
     let runtime = assemble(manifest, |builder| builder).await.expect("deployment boots");
     let err = call(&runtime, "full", "poke", "hi").await.expect_err("the exporter is refused");
     names_skew(&format!("{err:#}"), ["echoer", "full"]);
@@ -737,7 +741,8 @@ async fn invalid_manifests() {
          [[guest]]\nsource.path = \"./b/echo.wasm\"\n",
     )
     .expect("writing the manifest");
-    let mut unix = Manifest::new().guest(GuestEntry::new("only", "./only.wasm"));
+    let mut unix =
+        Manifest::new().guest(GuestEntry::new("only", "./only.wasm").grants(Grants::all()));
     unix.transport = Transport {
         default: TransportKind::Unix,
     };
@@ -767,16 +772,20 @@ async fn invalid_manifests() {
         assert!(format!("{err:#}").contains(needle), "unexpected error: {err:#}");
     }
 
-    assemble(Manifest::new().guest(GuestEntry::new("later", "./later.wasm")), |builder| builder)
-        .await
-        .expect("a deployment of first-use guests alone builds");
+    assemble(
+        Manifest::new().guest(GuestEntry::new("later", "./later.wasm").grants(Grants::all())),
+        |builder| builder,
+    )
+    .await
+    .expect("a deployment of first-use guests alone builds");
 }
 
 // The builder's override is validated with the options it lands on, so a
 // zero set in code fails the build as `GUEST_TIMEOUT_MS=0` fails a load.
 #[tokio::test]
 async fn zero_guest_timeout() {
-    let manifest = Manifest::new().guest(GuestEntry::new("only", "./only.wasm"));
+    let manifest =
+        Manifest::new().guest(GuestEntry::new("only", "./only.wasm").grants(Grants::all()));
     let Err(err) = assemble(manifest, |builder| builder.guest_timeout(Duration::ZERO)).await else {
         panic!("a zero guest timeout was accepted");
     };
@@ -787,7 +796,8 @@ async fn zero_guest_timeout() {
 // can hold a secret and a server's stderr lands in its logs.
 #[tokio::test]
 async fn server_arguments() {
-    let manifest = Manifest::new().guest(GuestEntry::new("only", "./only.wasm"));
+    let manifest =
+        Manifest::new().guest(GuestEntry::new("only", "./only.wasm").grants(Grants::all()));
     let Err(err) = assemble(manifest, |builder| builder.args(vec!["stray".to_owned()])).await
     else {
         panic!("a server took arguments");
@@ -849,8 +859,8 @@ async fn caller_grants() {
     let grants = Grants::none().guests(["echoer"]).interfaces(["wasi:*", "omnia-test:*"]);
     let manifest = Manifest::new()
         .guest(GuestEntry::new("relay", relay).grants(grants))
-        .guest(GuestEntry::new("echoer", echoer))
-        .guest(GuestEntry::new("other", test_programs::LINK_ECHOER));
+        .guest(GuestEntry::new("echoer", echoer).grants(Grants::all()))
+        .guest(GuestEntry::new("other", test_programs::LINK_ECHOER).grants(Grants::all()));
     let runtime = assemble(manifest, |builder| builder).await.expect("deployment boots");
 
     let relay_to =
@@ -873,8 +883,8 @@ async fn caller_grants() {
 async fn over_bound_hop() {
     let relay = std::fs::read(test_programs::LINK_RELAY).expect("reading the relay");
     let manifest = Manifest::new()
-        .guest(GuestEntry::new("relay", relay))
-        .guest(GuestEntry::new("echoer", test_programs::LINK_ECHOER));
+        .guest(GuestEntry::new("relay", relay).grants(Grants::all()))
+        .guest(GuestEntry::new("echoer", test_programs::LINK_ECHOER).grants(Grants::all()));
     let runtime = assemble(manifest, |builder| builder.max_dispatch_depth(1))
         .await
         .expect("deployment boots");
@@ -1019,7 +1029,8 @@ async fn link_native() {
     }
 
     // non-package entries fail when the host is linked
-    let manifest = Manifest::new().guest(GuestEntry::new("only", "./only.wasm"));
+    let manifest =
+        Manifest::new().guest(GuestEntry::new("only", "./only.wasm").grants(Grants::all()));
     let mut deployment =
         DeploymentBuilder::new().manifest(manifest).build::<()>().await.expect("build");
     assert_refused_package::<InvalidPackageHost<0>>(&mut deployment);

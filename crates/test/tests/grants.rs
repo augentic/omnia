@@ -28,10 +28,7 @@ async fn grants_reach() {
             .inherit(["CARGO_MANIFEST_DIR", "CARGO_PKG_*"])
             .entry(GuestEntry::new("reach", source).command().grants(grants.clone()))
             .args([format!("CARGO_PKG_NAME={package}"), "data".to_owned()])
-            .boot(Backends::defaults().await, |deployment| {
-                deployment.host::<WasiOtel>()?;
-                Ok(())
-            })
+            .boot(Backends::defaults().await, |_| Ok(()))
             .await
             .expect("deployment boots");
         for _ in 0..2 {
@@ -106,10 +103,10 @@ async fn grants_writable() {
 // grant needs to name.
 #[tokio::test]
 async fn undeclared_interface() {
-    let bytes = std::fs::read(test_programs::GRANTS_REACH).expect("reading the guest");
+    let bytes = std::fs::read(test_programs::GRANTS_READ_ONLY).expect("reading the guest");
 
     let booted = Deployment::new()
-        .entry(GuestEntry::new("reach", bytes).command().grants(Grants::none()))
+        .entry(GuestEntry::new("reader", bytes).command().grants(Grants::none()))
         .boot(Backends::defaults().await, |deployment| {
             deployment.host::<WasiOtel>()?;
             Ok(())
@@ -121,7 +118,7 @@ async fn undeclared_interface() {
     let message = format!("{error:#}");
     assert!(
         message.contains(
-            "guest `reach` imports code from packages its grants do not reach: add `omnia:otel`, \
+            "guest `reader` imports code from packages its grants do not reach: add `omnia:otel`, \
              `wasi:cli`, `wasi:clocks`, `wasi:filesystem`, `wasi:random` to its `interfaces`"
         ),
         "{message}"

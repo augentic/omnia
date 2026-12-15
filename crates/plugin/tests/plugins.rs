@@ -49,12 +49,12 @@ const REGISTRY: &str = "registry.test";
 // compiles each requester once
 fn requester(wasm: &str) -> Manifest {
     let source = precompiled(wasm).expect("the requester precompiles");
-    Manifest::new().guest(GuestEntry::new("requester", source).command())
+    Manifest::new().guest(GuestEntry::new("requester", source).grants(Grants::all()).command())
 }
 
 // a path, so the requester loads only when the command drive first names it
 fn path_requester(wasm: &str) -> Manifest {
-    Manifest::new().guest(GuestEntry::new("requester", wasm).command())
+    Manifest::new().guest(GuestEntry::new("requester", wasm).grants(Grants::all()).command())
 }
 
 fn declared(name: &str) -> Location {
@@ -169,7 +169,7 @@ fn local_registry_toml(root: &Path) -> String {
 }
 
 fn echoer_package() -> GuestEntry {
-    GuestEntry::package(ECHOER_PACKAGE)
+    GuestEntry::package(ECHOER_PACKAGE).grants(Grants::all())
 }
 
 // The declared path source: a path guest is absent until its first use —
@@ -179,7 +179,7 @@ fn echoer_package() -> GuestEntry {
 #[tokio::test]
 async fn plugins_load() {
     let manifest = path_requester(test_programs::PLUGINS_LOAD)
-        .guest(GuestEntry::new("plugin", test_programs::LINK_ECHOER));
+        .guest(GuestEntry::new("plugin", test_programs::LINK_ECHOER).grants(Grants::all()));
     let runtime = boot(manifest, &["declared", "plugin"]).await.expect("assembling runtime");
     assert_eq!(runtime.registry().len(), 0, "path guests are absent until their first use");
     assert_eq!(recorded(&runtime, "plugin"), Registered::Absent);
@@ -211,8 +211,13 @@ async fn precompiled_sources() {
     let digest = digest_of(plugin_bin.to_str().expect("a utf-8 path"));
 
     let manifest = Manifest::new()
-        .guest(GuestEntry::new("requester", requester_bin).digest(requester_digest).command())
-        .guest(GuestEntry::new("plugin", plugin_bin).digest(digest));
+        .guest(
+            GuestEntry::new("requester", requester_bin)
+                .grants(Grants::all())
+                .digest(requester_digest)
+                .command(),
+        )
+        .guest(GuestEntry::new("plugin", plugin_bin).grants(Grants::all()).digest(digest));
     let runtime = boot(manifest, &["declared", "plugin"]).await.expect("assembling runtime");
     let status = runtime.run_command().await.expect("deployment runs");
     assert_eq!(status, ExitStatus::SUCCESS, "the requester's assertions all held");
@@ -238,7 +243,8 @@ async fn precompiled_by_source() {
     let pinned = Digest::of(&bytes);
     stage_echoer(scratch.path(), plugin_bin.to_str().expect("a utf-8 path"));
 
-    let manifest = requester(test_programs::PLUGINS_LOAD).guest(GuestEntry::new("plugin", bytes));
+    let manifest = requester(test_programs::PLUGINS_LOAD)
+        .guest(GuestEntry::new("plugin", bytes).grants(Grants::all()));
     let attested = pinned.to_string();
     let runtime =
         boot(manifest, &["declared", "plugin", &attested]).await.expect("assembling runtime");
@@ -252,7 +258,13 @@ async fn precompiled_by_source() {
     runtime.shutdown();
 
     let rows = [
-        ("unpinned path", GuestEntry::new("plugin", plugin_bin), "plugin", "unpinned", None),
+        (
+            "unpinned path",
+            GuestEntry::new("plugin", plugin_bin).grants(Grants::all()),
+            "plugin",
+            "unpinned",
+            None,
+        ),
         (
             "pinned package",
             echoer_package().digest(pinned),
@@ -290,7 +302,7 @@ async fn plugins_plant() {
     let planted = scratch.path().join("plugin.bin");
 
     let manifest = requester(test_programs::PLUGINS_PLANT)
-        .guest(GuestEntry::new("plugin", planted.clone()))
+        .guest(GuestEntry::new("plugin", planted.clone()).grants(Grants::all()))
         .mounts([scratch.mount(true)]);
     let runtime = boot(manifest, &["payload.bin", "plugin.bin", "invalid", "unpinned"])
         .await
@@ -303,7 +315,7 @@ async fn plugins_plant() {
     assert!(Engine::detect_precompiled(&planted).is_some(), "what it planted is pre-compiled");
 
     let manifest = requester(test_programs::PLUGINS_PLANT)
-        .guest(GuestEntry::new("plugin", scratch.path().join("plugin.wasm")))
+        .guest(GuestEntry::new("plugin", scratch.path().join("plugin.wasm")).grants(Grants::all()))
         .mounts([scratch.mount(true)]);
     let runtime = boot(manifest, &["payload.wasm", "plugin.wasm", "loaded"])
         .await
@@ -352,12 +364,12 @@ async fn plugins_refused() {
     std::fs::write(&junk, b"not a component").expect("staging junk");
     let absent = scratch.path().join("absent.wasm");
     let manifest = requester(test_programs::PLUGINS_REFUSED)
-        .guest(GuestEntry::new("junk", junk))
-        .guest(GuestEntry::new("absent", absent))
+        .guest(GuestEntry::new("junk", junk).grants(Grants::all()))
+        .guest(GuestEntry::new("absent", absent).grants(Grants::all()))
         // no `plugins` at all: nothing routes any package, and no store holds one
         .guest(echoer_package())
         // a guest declared under another name is still just a name
-        .guest(GuestEntry::new("other", test_programs::LINK_ECHOER));
+        .guest(GuestEntry::new("other", test_programs::LINK_ECHOER).grants(Grants::all()));
 
     let rows: [&[&str]; 4] = [
         &["declared", "junk", "invalid", "validating `junk`"],
@@ -442,7 +454,7 @@ async fn active_stem() {
     stage_file(&scratch, "echoer.wasm", test_programs::LINK_ECHOER);
     let echoer = std::fs::read(test_programs::LINK_ECHOER).expect("reading the echoer");
     let manifest = requester(test_programs::PLUGINS_LOAD)
-        .guest(GuestEntry::new("echoer", echoer))
+        .guest(GuestEntry::new("echoer", echoer).grants(Grants::all()))
         .mounts([scratch.mount(false)])
         .plugin_paths(["."]);
     let digest = digest_of(test_programs::LINK_ECHOER).to_string();
@@ -462,8 +474,8 @@ async fn squatted_name() {
     stage_echoer(scratch.path(), test_programs::LINK_ECHOER);
 
     let manifest = requester(test_programs::PLUGINS_REFUSED)
-        .guest(GuestEntry::new("plugin", test_programs::LINK_ECHOER))
-        .guest(GuestEntry::new(ECHOER_NAME, test_programs::LINK_ECHOER))
+        .guest(GuestEntry::new("plugin", test_programs::LINK_ECHOER).grants(Grants::all()))
+        .guest(GuestEntry::new(ECHOER_NAME, test_programs::LINK_ECHOER).grants(Grants::all()))
         .mounts([scratch.mount(false)])
         .plugin_paths(["."])
         .registries(RegistryConfig::contents(local_registry_toml(scratch.path())));
@@ -556,7 +568,7 @@ async fn named_locations() {
     scratch.write("echoer.wasm", &impostor);
     let echoer = std::fs::read(test_programs::LINK_ECHOER).expect("reading the echoer");
     let manifest = requester(test_programs::PLUGINS_REFUSED)
-        .guest(GuestEntry::new("echoer", echoer))
+        .guest(GuestEntry::new("echoer", echoer).grants(Grants::all()))
         .mounts([scratch.mount(false)])
         .plugin_paths(["."]);
     let active = format!(
@@ -762,8 +774,8 @@ async fn endpoint_hosts() {
 async fn plugins_host_only() {
     let manifest = Manifest::from_wasm(test_programs::PLUGINS_HOST_ONLY)
         .expect("the component is read")
-        .guest(GuestEntry::new("plugin", test_programs::LINK_ECHOER))
-        .guest(GuestEntry::new("noseam", test_programs::LINK_FULL));
+        .guest(GuestEntry::new("plugin", test_programs::LINK_ECHOER).grants(Grants::all()))
+        .guest(GuestEntry::new("noseam", test_programs::LINK_FULL).grants(Grants::all()));
     let own = digest_of(test_programs::PLUGINS_HOST_ONLY);
     let runtime =
         boot(manifest, &["plugins_host_only", &own.to_string()]).await.expect("assembling runtime");
@@ -820,8 +832,8 @@ async fn plugins_grants() {
         .guest(
             GuestEntry::new("requester", test_programs::PLUGINS_GRANTS).command().grants(requester),
         )
-        .guest(GuestEntry::new("plugin", test_programs::LINK_ECHOER))
-        .guest(GuestEntry::new("secret", test_programs::LINK_ECHOER))
+        .guest(GuestEntry::new("plugin", test_programs::LINK_ECHOER).grants(Grants::all()))
+        .guest(GuestEntry::new("secret", test_programs::LINK_ECHOER).grants(Grants::all()))
         .mounts([store.mount_as("store", false), vault.mount_as("vault", false)])
         .plugin_paths(["store", "vault"])
         .plugin_grants(loaded);
@@ -953,9 +965,11 @@ async fn reload_after_deregister() {
     let pin = stage_file(&scratch, "pinned.wasm", test_programs::LINK_ECHOER);
     // The requester guest is manifest ballast: these loads are host-driven.
     let manifest = path_requester(test_programs::PLUGINS_LOAD)
-        .guest(GuestEntry::new("plugin", staged.clone()))
+        .guest(GuestEntry::new("plugin", staged.clone()).grants(Grants::all()))
         .guest(
-            GuestEntry::new("pinned", pin.clone()).digest(digest_of(test_programs::LINK_ECHOER)),
+            GuestEntry::new("pinned", pin.clone())
+                .grants(Grants::all())
+                .digest(digest_of(test_programs::LINK_ECHOER)),
         );
     let runtime = boot(manifest, &[]).await.expect("assembling runtime");
 
@@ -1107,8 +1121,8 @@ async fn manifest_file() {
     scratch.write(
         "omnia.toml",
         format!(
-            "[[guest]]\nsource.path = \"requester.wasm\"\ncommand = true\n\n\
-             [[guest]]\nsource.package = \"{ECHOER_PACKAGE}\"\n\n\
+            "[[guest]]\nsource.path = \"requester.wasm\"\ncommand = true\ngrants = \"all\"\n\n\
+             [[guest]]\nsource.package = \"{ECHOER_PACKAGE}\"\ngrants = \"all\"\n\n\
              [[mount]]\nname = \"code\"\npath = \"code\"\n\n\
              [plugins]\nstore = \"store\"\nregistries.path = \"wasm-pkg.toml\"\npaths = [\"code\"]\n"
         ),
@@ -1154,7 +1168,7 @@ async fn home_relative_store() {
     scratch.write(
         "deploy/omnia.toml",
         format!(
-            "[[guest]]\nname = \"requester\"\nsource.path = {:?}\ncommand = true\n\n\
+            "[[guest]]\nname = \"requester\"\nsource.path = {:?}\ncommand = true\ngrants = \"all\"\n\n\
              [[mount]]\nname = \"work\"\npath = \"~/work\"\n\n\
              [plugins]\nstore = \"~/store\"\n",
             test_programs::PLUGINS_LOAD
@@ -1305,8 +1319,8 @@ async fn racing_failure() {
 
     let source = Faulting::default();
     let manifest = path_requester(test_programs::PLUGINS_LOAD)
-        .guest(GuestEntry::package(PACKAGE))
-        .guest(GuestEntry::package(PANICKING));
+        .guest(GuestEntry::package(PACKAGE).grants(Grants::all()))
+        .guest(GuestEntry::package(PANICKING).grants(Grants::all()));
     let mut deployment = deployment(manifest, &[]).await.expect("building deployment");
     deployment.registry_source(source.clone());
     let runtime =

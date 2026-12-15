@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result};
 use omnia::wasmtime_wasi::p2::pipe::MemoryOutputPipe;
 use omnia::{
-    Backends, DeploymentBuilder, ExitStatus, GuestEntry, Host, LevelFilter, Manifest,
+    Backends, DeploymentBuilder, ExitStatus, Grants, GuestEntry, Host, LevelFilter, Manifest,
     ManifestSource, Mode, Mount, Provides, RegistryConfig, Runtime, RuntimeOptions, SourceSpec,
     Stdio, Wiring,
 };
@@ -41,13 +41,13 @@ use super::lock;
 /// to stdout and stderr, and what the host logged, beside the exit status.
 ///
 /// ```no_run
-/// use omnia::{ExitStatus, GuestEntry};
+/// use omnia::{ExitStatus, Grants, GuestEntry};
 /// use omnia_test::host::{Backends, Deployment};
 ///
 /// # async fn example(requester: &'static str, plugin: &'static str) -> anyhow::Result<()> {
 /// let status = Deployment::new()
 ///     .guest("requester", requester)
-///     .entry(GuestEntry::new("plugin", plugin))
+///     .entry(GuestEntry::new("plugin", plugin).grants(Grants::all()))
 ///     .run(Backends::defaults().await, |_| Ok(()))
 ///     .await?;
 /// assert_eq!(status, ExitStatus::SUCCESS);
@@ -77,13 +77,14 @@ impl Deployment {
         Self::default()
     }
 
-    /// Adds a guest under `name` that loads at boot: a component path is
-    /// read when the manifest is built, so it stands in for the bytes a
-    /// `runtime!` embeds.
+    /// Adds an unrestricted guest that loads at boot.
+    ///
+    /// A component path is read when the manifest is built, so it stands
+    /// in for the bytes a `runtime!` embeds.
     #[must_use]
     pub fn guest(mut self, name: impl Into<String>, source: impl Into<SourceSpec>) -> Self {
         self.guests.push(Entry {
-            entry: GuestEntry::new(name, source),
+            entry: GuestEntry::new(name, source).grants(Grants::all()),
             embed: true,
         });
         self

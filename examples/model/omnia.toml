@@ -24,6 +24,7 @@
 name = "model"
 source.path = "../../target/wasm32-wasip3/debug/examples/model_wasm.wasm"
 command = true
+grants = "all"
 
 # Read-only workspace the `model` guest lends through `grants.workspace`.
 # `path` resolves relative to this manifest's directory, so `../..` is the repo

@@ -118,8 +118,14 @@ error: a `match` row takes no inner attribute
 137 |                 #![cfg(test)]
     |                 ^^^^^^^^^^^^^
 
-error: expected square brackets
-   --> tests/ui/runtime_invalid.rs:146:27
+error: guest entry is missing grants: add `grants: { … }` or `grants: all`
+   --> tests/ui/runtime_invalid.rs:146:18
     |
-146 |         plugins: { paths: "code" },
+146 |         guests: [{ path: "app.wasm" }],
+    |                  ^^^^^^^^^^^^^^^^^^^^
+
+error: expected square brackets
+   --> tests/ui/runtime_invalid.rs:152:27
+    |
+152 |         plugins: { paths: "code" },
     |                           ^^^^^^

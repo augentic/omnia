@@ -6,12 +6,20 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use wasip3::filesystem::preopens;
 
-omnia_sdk::command::export!(scenario);
+struct CliGuest;
 
-// `RUST_LOG` always, and `NO_COLOR` when the console is plain
-const SET_BY_RUNTIME: [&str; 2] = ["RUST_LOG", "NO_COLOR"];
+wasip3::cli::command::export!(CliGuest);
 
-async fn scenario() {
+impl wasip3::exports::cli::run::Guest for CliGuest {
+    async fn run() -> Result<(), ()> {
+        scenario();
+        Ok(())
+    }
+}
+
+fn scenario() {
+    const SET_BY_RUNTIME: [&str; 2] = ["RUST_LOG", "NO_COLOR"];
+
     let arguments = wasip3::cli::environment::get_arguments();
     let (pairs, mounts): (Vec<&String>, Vec<&String>) =
         arguments.iter().skip(1).partition(|argument| argument.contains('='));

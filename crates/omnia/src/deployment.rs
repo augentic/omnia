@@ -201,7 +201,7 @@ impl DeploymentBuilder {
         let Some(mut manifest) = self.manifest else {
             bail!("no deployment manifest supplied: pass one to `DeploymentBuilder::manifest`");
         };
-        manifest.validate(manifest::Features::COMPILED)?;
+        let sources = manifest.validate(manifest::Features::COMPILED)?;
         manifest.expand_home()?;
 
         // read once, so a bad configuration fails startup rather than the first load
@@ -263,10 +263,8 @@ impl DeploymentBuilder {
         };
 
         // embedded bytes load now, in parallel; a path or package loads at first use
-        let (embedded, declared): (Vec<Source>, Vec<Source>) = manifest
-            .sources()
-            .into_iter()
-            .partition(|source| matches!(source.spec(), SourceSpec::Bytes(_)));
+        let (embedded, declared): (Vec<Source>, Vec<Source>) =
+            sources.into_iter().partition(|source| matches!(source.spec(), SourceSpec::Bytes(_)));
         let guests =
             futures::future::try_join_all(embedded.iter().map(|source| source.load(&engine)))
                 .await?;
@@ -439,8 +437,7 @@ impl<B: Backends> Deployment<B> {
         let guests = boot.chain(first_use);
         let granted = guests.clone().any(|(_, grants)| !grants.is_all());
         for (id, _) in guests.filter(|(_, grants)| grants.is_all()) {
-            let reach = "guest declares no grants: it reaches every variable, mount, and \
-                         interface of the deployment";
+            let reach = "guest is unrestricted: it reaches everything the deployment grants";
             if granted {
                 tracing::warn!(guest = %id, "{reach}");
             } else {

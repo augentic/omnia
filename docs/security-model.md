@@ -20,7 +20,7 @@ Capability granting happens at two levels. The `hosts:` map in `runtime!` is the
 
 ## Per-guest grants
 
-A deployment's guests share the same native hosts, backends, and mounts, so a guest without grants reaches everything the deployment has. A grants table narrows that for one guest. It is `[guest.grants]` in a manifest, `grants: { .. }` on a `runtime!` guest, and `GuestEntry::grants` in code:
+A declared guest must state what it reaches. Use `[guest.grants]` in a manifest, `grants: { .. }` in `runtime!`, or `GuestEntry::grants` in Rust to narrow its access. To make a guest unrestricted, use `grants = "all"`, `grants: all`, or `Grants::all()` respectively. `run <component>` remains unrestricted.
 
 ```toml
 [[guest]]
@@ -40,7 +40,7 @@ interfaces = [
 ]
 ```
 
-A guest with no table reaches everything, and startup logs its name. In a table, an omitted list grants nothing, `interfaces` included. An `env`, `mounts`, `guests`, or `interfaces` entry is a whole name, or a prefix that ends in `*`. A `hosts` entry is a host name, `*.suffix` for a domain and every host beneath it, or `*` for every host name. A mount name grants read-only access, even if the deployment later makes that mount writable. Only a table with `writable = true` asks for write access.
+Startup logs unrestricted guests by name. In a grants table, an omitted list grants nothing, `interfaces` included. An `env`, `mounts`, `guests`, or `interfaces` entry is a whole name, or a prefix that ends in `*`. A `hosts` entry is a host name, `*.suffix` for a domain and every host beneath it, or `*` for every host name. A mount name grants read-only access, even if the deployment later makes that mount writable. Only a table with `writable = true` asks for write access.
 
 Each list is held where the runtime reaches what it names:
 
@@ -82,7 +82,7 @@ Two further consequences of dynamic loading:
 - **Artifacts are read when they load** — at startup for embedded bytes and `run <component>`, at first use for a manifest file's `source.path` or `source.package`, at every `load` for a path a requester names. A guest path can be substituted between manifest construction and that read; prefer immutable or content-addressed artifact locations, especially for `.bin`, and pin a `digest` on any entry whose file could change under you.
 - **Startup cost is unbounded by the runtime.** Nothing caps the manifest's guest count or artifact sizes; compilation cost at startup is bounded only by what the manifest names — another reason the manifest is an operator-privilege input.
 
-The runtime prepares relays for a guest's imports when it admits that guest. A guest without grants may call any guest that exports what it imports, so what it reaches is bounded by which guests the deployment runs — the operator's choice of components. A guest under grants imports a linked interface only when its `interfaces` list names the package, and calls only the guests its `guests` list names. The relay checks the target a call names before the call, and before that target loads, so a refused call loads nothing. The relay never touches `wasi:`, `omnia:`, or a package a linked host declares (`Host::packages`), so no guest can stand in for a host capability.
+The runtime prepares relays for a guest's imports when it admits that guest. An unrestricted guest may call any guest that exports what it imports. A guest with a grants table imports a linked interface only when its `interfaces` list names the package, and calls only the guests its `guests` list names. The relay checks the target before the call and before that target loads. The relay never touches `wasi:`, `omnia:`, or a package a linked host declares (`Host::packages`), so no guest can stand in for a host capability.
 
 ## Guest-requested plugin loading (`omnia:plugins/loader`)
 
@@ -148,7 +148,7 @@ Mounts are the only filesystem doorway ([details](guides/multi-guest-deployments
 - Scoped: the preopen is rooted at the mounted directory. Paths cannot traverse above it.
 - Fixed at startup: each mount's path is canonicalised and its directory opened once, and every guest's preopen is that open directory. Moving or relinking a mount's path on the host while guests run changes nothing they see.
 - Never beneath a writable mount: a mount at or beneath a writable mount's directory fails startup, told by `(device, inode)` rather than by path, whatever its own permission. A guest writing through the writable mount could rename, remove, or link anything there. Read-only mounts nest freely.
-- Per guest: a guest without grants sees every mount with the deployment's access. A guest with grants sees only the mounts its `mounts` list names, read-only unless it asks for write access. To share a writable directory, mount it once, name it plainly for readers and set `writable = true` in the writers' grants. A second, read-only mount of the same directory is refused.
+- Per guest: an unrestricted guest sees every mount with the deployment's access. A guest with a grants table sees only the mounts its `mounts` list names, read-only unless it asks for write access. To share a writable directory, mount it once, name it plainly for readers and set `writable = true` in the writers' grants. A second, read-only mount of the same directory is refused.
 
 ## Model completions: lending, not granting ambient access
 
@@ -165,7 +165,6 @@ The net effect: a prompt-injected or misbehaving model session is confined to th
 
 Honest limits, so you can layer the right controls on top:
 
-- **Grants are opt-in.** A guest without a grants table reaches everything the deployment has, and no setting makes a table mandatory. Startup logs each such guest, at `warn` once any guest declares grants, so an operator sees what is unconstrained. It also logs a deployment that declares no `[plugins.grants]`, whose guests loaded at run time reach whatever their loader does.
 - **A declared load runs under its entry, not the loader.** A guest whose `interfaces` reach `omnia:plugins` may load any declared guest its `guests` name, and that guest runs under its own entry's grants, however they compare with the loader's. A `path` or `release` load is held to the loader: a `path` lies beneath one of its `mounts`, and the guest admitted runs within its grants. A `release` the deployment routes is fetched from its route, whatever the loader's grants say. Only a `registry` the load names is held to the loader's `hosts`, at every hop of its fetch.
 - **`hosts` holds names, not where they lead.** A list matches plain host names, and `*` matches every one. It refuses a host spelled as an address, but not a name that resolves to an internal address, such as `localhost`, a cloud metadata host name, or a granted name whose DNS record is rebound. It names no port. Hold ports and resolved addresses at the infrastructure layer (network policies, egress proxies).
 - **What an `omnia:vcs` backend's programs reach is the backend's to hold.** A backend holds each local address a `clone`, `fetch`, or `push` dials to the guest's mounts, as it checks the address before anything runs. A backend that runs a program at a place, as `git` does, also reaches whatever that program reads there, and a link a guest lays beneath a writable mount leads such a program out unless the backend bounds it. Each backend says which it does, as [`omnia-git`](https://github.com/augentic/omnia-backends/tree/main/crates/git#trust) does. Where a backend does not bound its programs, leave `omnia:vcs` out of the `interfaces` of a guest whose reach must stay within its mounts.
@@ -192,7 +191,7 @@ Beyond these limits, known vulnerabilities that are not yet fixed are the open i
 - [ ] Set a `default_registry`, or route every namespace, in any deployment whose loader-importing components are not the operator's own; a namespace routed nowhere is fetched from whichever `registry` the load names
 - [ ] Link only the interfaces each deployment's guests need
 - [ ] Give each guest that calls out a `hosts` list naming only the hosts it needs, and hold ports and the addresses names resolve to in network policy
-- [ ] Declare `[guest.grants]` for each guest you do not author, naming its packages one by one rather than by prefix, since a declared load runs a guest under its own grants; declare `[plugins.grants]` wherever a loader admits code by path or release; the startup log names each guest that reaches everything, and a loader without `[plugins.grants]`
+- [ ] State grants for every declared guest. Use a grants table for any guest you do not author, naming its packages one by one rather than by prefix. Set `[plugins.grants]` to narrow guests loaded by path or release further than their loader's own grants.
 - [ ] Name in each such guest's `guests` only the guests it calls or loads, since a callee runs under its own grants
 - [ ] Mount the minimum directory set, read-only unless writes are required
 - [ ] Inherit only the host variables guests read (`[env] inherit`), and serve through `omnia:config` only the ones `CONFIG_KEYS` names; `*` in either hands every guest the whole process environment, credentials included

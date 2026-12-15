@@ -6,8 +6,8 @@ use std::sync::atomic::Ordering;
 
 use omnia::wasmtime::component::Linker;
 use omnia::{
-    DeploymentBuilder, Digest, ExitStatus, Grants, Host, HostCtx, Manifest, ManifestSource, Mount,
-    PluginsConfig, Provides, RegistryConfig, Runtime, SourceSpec, StoreCtx,
+    DeploymentBuilder, Digest, ExitStatus, Grants, GuestEntry, Host, HostCtx, Manifest,
+    ManifestSource, Mount, PluginsConfig, Provides, RegistryConfig, Runtime, SourceSpec, StoreCtx,
 };
 
 trait TagClient: Send + Sync + 'static {
@@ -397,8 +397,8 @@ mod embedded_guests {
     omnia::runtime!({
         mode: command,
         guests: [
-            { path: "../Cargo.toml", command: true },
-            { path: concat!(env!("CARGO_MANIFEST_DIR"), "/README.md") },
+            { path: "../Cargo.toml", command: true, grants: all },
+            { path: concat!(env!("CARGO_MANIFEST_DIR"), "/README.md"), grants: all },
         ],
         plugins: { store: "store" },
     });
@@ -446,6 +446,7 @@ mod deployment_keys {
             { name: "target:mock", path: "runtime.rs", grants: {} },
             {
                 package: "acme:tool@1.2.3",
+                grants: all,
                 digest: "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 routes: {
                     http: ["/", concat!("/", "api")],
@@ -456,6 +457,7 @@ mod deployment_keys {
             {
                 name: "pinned",
                 package: "acme:tool@2.0.0",
+                grants: all,
                 digest: "sha256:E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855",
             },
         ],
@@ -506,6 +508,69 @@ fn connect_options() {
         .expect("run_with succeeds");
     assert_eq!(status, ExitStatus::SUCCESS);
     assert_eq!(connect_options::OPT_CONNECTS.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn guest_without_grants() {
+    let text = format!(
+        "[[guest]]\nname = \"reach\"\nsource.path = {:?}\ncommand = true\n",
+        test_programs::GRANTS_REACH
+    );
+    let missing: Manifest = toml::from_str(&text).expect("the declaration parses");
+    let Err(error) = DeploymentBuilder::new().manifest(missing).build::<()>().await else {
+        panic!("a declared guest must state its grants");
+    };
+    let error = error.to_string();
+    for expected in ["guest `reach`", "[guest.grants]", "grants = \"all\""] {
+        assert!(error.contains(expected), "{error}");
+    }
+
+    let explicit = toml::from_str(&(text + "grants = \"all\"\n")).expect("explicit all parses");
+    assert_unrestricted_reach(explicit).await;
+}
+
+#[tokio::test]
+async fn programmatic_guest_without_grants() {
+    let manifest = Manifest::new().guest(GuestEntry::new("rust-guest", "unused.wasm"));
+    let Err(error) = DeploymentBuilder::new().manifest(manifest).build::<()>().await else {
+        panic!("a Rust guest must state its grants");
+    };
+    let error = error.to_string();
+    assert!(
+        error.contains("guest `rust-guest`") && error.contains("GuestEntry::grants"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn from_wasm_unrestricted() {
+    let manifest = Manifest::from_wasm(test_programs::GRANTS_REACH).expect("reading grants guest");
+    assert_unrestricted_reach(manifest).await;
+}
+
+async fn assert_unrestricted_reach(manifest: Manifest) {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let manifest = manifest
+        .mounts([("src", "src"), ("tests", "tests")].map(|(name, path)| Mount {
+            name: name.to_owned(),
+            path: root.join(path),
+            writable: false,
+        }))
+        .inherit(["CARGO_MANIFEST_DIR", "CARGO_PKG_NAME"]);
+    let mut args = ["CARGO_MANIFEST_DIR", "CARGO_PKG_NAME"]
+        .map(|name| format!("{name}={}", std::env::var(name).expect("Cargo sets the variable")))
+        .to_vec();
+    args.extend(["src".to_owned(), "tests".to_owned()]);
+    let deployment = DeploymentBuilder::new()
+        .mode(omnia::Mode::Command)
+        .manifest(manifest)
+        .args(args)
+        .build::<()>()
+        .await
+        .expect("build");
+    let runtime = deployment.assemble(()).await.expect("boot");
+    assert_eq!(runtime.run_command().await.expect("guest runs"), ExitStatus::SUCCESS);
+    runtime.shutdown();
 }
 
 // The builder reads no `OMNIA_MANIFEST`; only the generated `main` honors it.
@@ -581,7 +646,7 @@ fn inline_deployment() {
     assert_eq!(cargo.name, "Cargo");
     assert!(cargo.command);
     assert_eq!(cargo.source, SourceSpec::from(include_bytes!("../Cargo.toml").as_slice()));
-    assert_eq!(cargo.grants, Grants::all());
+    assert_eq!(cargo.grants, Some(Grants::all()));
 
     assert_eq!(readme.name, "README");
     assert!(!readme.command);
@@ -591,7 +656,7 @@ fn inline_deployment() {
             include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/README.md")).as_slice()
         )
     );
-    assert_eq!(readme.grants, Grants::all());
+    assert_eq!(readme.grants, Some(Grants::all()));
 
     // a `plugins` block with no `grants` runs its guests under all of them
     assert_eq!(
@@ -614,22 +679,25 @@ fn inline_deployment() {
     assert_eq!(specify.source, SourceSpec::from(include_bytes!("../Cargo.toml").as_slice()));
     assert_eq!(
         specify.grants,
-        Grants::none()
-            .env(["SPECIFY_*"])
-            .mounts(["store", "project"])
-            .hosts(["api.example.com", "*.cdn.example.com"])
-            .guests(["target:*"])
-            .interfaces(["wasi:*", "omnia:otel"])
+        Some(
+            Grants::none()
+                .env(["SPECIFY_*"])
+                .mounts(["store", "project"])
+                .hosts(["api.example.com", "*.cdn.example.com"])
+                .guests(["target:*"])
+                .interfaces(["wasi:*", "omnia:otel"])
+        )
     );
 
     assert_eq!(mock.name, "target:mock");
     assert!(!mock.command);
     assert_eq!(mock.source, SourceSpec::from(include_bytes!("runtime.rs").as_slice()));
-    assert_eq!(mock.grants, Grants::none());
+    assert_eq!(mock.grants, Some(Grants::none()));
 
     // a `package` guest with a `digest` and a route list per trigger, named
     // by its reference; and a named package pinned in uppercase hex
     assert_eq!(tool.name, "acme:tool", "the reference without its version");
+    assert_eq!(tool.grants, Some(Grants::all()));
     assert_eq!(tool.digest, Some(Digest::of(b"")), "the empty input's digest, as written");
     assert!(matches!(&tool.source, SourceSpec::Package(package) if package == "acme:tool@1.2.3"));
     assert_eq!(tool.routes.http, ["/", "/api"], "a macro-valued pattern lands as its value");

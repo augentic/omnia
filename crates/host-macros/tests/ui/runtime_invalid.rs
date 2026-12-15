@@ -141,6 +141,12 @@ mod case_match_inner_attr {
     });
 }
 
+mod case_guest_without_grants {
+    omnia_host_macros::runtime!({
+        guests: [{ path: "app.wasm" }],
+    });
+}
+
 mod case_plugins_paths_not_list {
     omnia_host_macros::runtime!({
         plugins: { paths: "code" },
