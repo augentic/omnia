@@ -381,7 +381,8 @@ async fn plugins_refused() {
 async fn mounted_path() {
     let scratch = scratch();
     stage_file(&scratch, "adapters/plugin.wasm", test_programs::LINK_ECHOER);
-    let manifest = requester(test_programs::PLUGINS_LOAD).mounts([scratch.mount(false)]);
+    let manifest =
+        requester(test_programs::PLUGINS_LOAD).mounts([scratch.mount(false)]).plugin_paths(["."]);
     let runtime =
         boot(manifest, &["path", "./adapters/plugin.wasm"]).await.expect("assembling runtime");
     let status = runtime.run_command().await.expect("deployment runs");
@@ -393,10 +394,43 @@ async fn mounted_path() {
     );
     runtime.shutdown();
 
-    let manifest = requester(test_programs::PLUGINS_LOAD).mounts([scratch.mount_as("code", false)]);
+    let manifest = requester(test_programs::PLUGINS_LOAD)
+        .mounts([scratch.mount_as("code", false)])
+        .plugin_paths(["code"]);
     let status =
         run(manifest, &["path", "code/adapters/plugin.wasm"]).await.expect("deployment runs");
     assert_eq!(status, ExitStatus::SUCCESS, "a named mount is addressed by its name");
+}
+
+#[tokio::test]
+async fn unnamed_mount() {
+    let (code, docs) = (scratch(), scratch());
+    stage_file(&code, "docs/plugin.wasm", test_programs::LINK_ECHOER);
+    stage_file(&docs, "plugin.wasm", test_programs::LINK_ECHOER);
+    let manifest = |wasm| {
+        requester(wasm).mounts([code.mount_as("code", false), docs.mount_as("code/docs", false)])
+    };
+    let detail = "mount `code/docs`, which the deployment does not name in `plugins.paths`";
+    let rows: [&[&str]; 2] = [
+        &["path", "code/docs/plugin.wasm", "denied", detail],
+        &["path", "code/docs/absent.wasm", "denied", detail],
+    ];
+    let refused = manifest(test_programs::PLUGINS_REFUSED);
+    for manifest in [
+        refused.clone(),
+        refused.clone().plugin_paths(std::iter::empty::<&str>()),
+        refused.plugin_paths(["code"]),
+    ] {
+        let runtime = boot(manifest, &rows.join(&"--")).await.expect("assembling runtime");
+        let status = runtime.run_command().await.expect("deployment runs");
+        assert_eq!(status, ExitStatus::SUCCESS, "the selected mount is denied before file lookup");
+        assert_eq!(runtime.registry().len(), 1, "only the requester loaded");
+        runtime.shutdown();
+    }
+
+    let manifest = manifest(test_programs::PLUGINS_LOAD).plugin_paths(["code/docs"]);
+    let status = run(manifest, &["path", "code/docs/plugin.wasm"]).await.expect("deployment runs");
+    assert_eq!(status, ExitStatus::SUCCESS, "naming the selected mount allows the load");
 }
 
 // A path whose stem is an active guest attests it when the bytes are the
@@ -409,7 +443,8 @@ async fn active_stem() {
     let echoer = std::fs::read(test_programs::LINK_ECHOER).expect("reading the echoer");
     let manifest = requester(test_programs::PLUGINS_LOAD)
         .guest(GuestEntry::new("echoer", echoer))
-        .mounts([scratch.mount(false)]);
+        .mounts([scratch.mount(false)])
+        .plugin_paths(["."]);
     let digest = digest_of(test_programs::LINK_ECHOER).to_string();
     let status = run(manifest, &["path", "echoer.wasm", &digest]).await.expect("deployment runs");
     assert_eq!(status, ExitStatus::SUCCESS, "the requester's assertions all held");
@@ -430,6 +465,7 @@ async fn squatted_name() {
         .guest(GuestEntry::new("plugin", test_programs::LINK_ECHOER))
         .guest(GuestEntry::new(ECHOER_NAME, test_programs::LINK_ECHOER))
         .mounts([scratch.mount(false)])
+        .plugin_paths(["."])
         .registries(RegistryConfig::contents(local_registry_toml(scratch.path())));
     let rows: [&[&str]; 3] = [
         &["path", "plugin.wasm", "denied", "declares"],
@@ -503,7 +539,9 @@ async fn named_locations() {
         &["path", "plugin.wasm", "invalid", "is not 64 hex characters", &not_hex],
         &["path", "plugin.wasm", "invalid", "is not 64 hex characters", &not_ascii],
     ];
-    let manifest = requester(test_programs::PLUGINS_REFUSED).mounts([scratch.mount(false)]);
+    let manifest = requester(test_programs::PLUGINS_REFUSED)
+        .mounts([scratch.mount(false)])
+        .plugin_paths(["."]);
     let runtime = boot(manifest, &rows.join(&"--")).await.expect("assembling runtime");
     let status = runtime.run_command().await.expect("deployment runs");
     assert_eq!(status, ExitStatus::SUCCESS, "the requester's assertions all held");
@@ -519,7 +557,8 @@ async fn named_locations() {
     let echoer = std::fs::read(test_programs::LINK_ECHOER).expect("reading the echoer");
     let manifest = requester(test_programs::PLUGINS_REFUSED)
         .guest(GuestEntry::new("echoer", echoer))
-        .mounts([scratch.mount(false)]);
+        .mounts([scratch.mount(false)])
+        .plugin_paths(["."]);
     let active = format!(
         "found={} current={}",
         Digest::of(&impostor),
@@ -560,6 +599,21 @@ async fn writable_mount() {
         .await
         .expect("deployment runs");
     assert_eq!(status, ExitStatus::SUCCESS, "a writable mount named by prefix serves no load");
+
+    let manifest = requester(test_programs::PLUGINS_REFUSED).mounts([code.mount_as("code", false)]);
+    let overridden = manifest.clone().mounts([scratch.mount_as("code", true)]);
+    for (manifest, entry, expected) in
+        [(overridden, "code", "names a writable mount"), (manifest, "co*", "names no mount")]
+    {
+        let Err(error) = boot(manifest.plugin_paths([entry]), &[]).await else {
+            panic!("invalid path mount `{entry}` is refused at startup");
+        };
+        let detail = format!("{error:#}");
+        assert!(
+            detail.contains(&format!("`plugins.paths` entry `{entry}` {expected}")),
+            "{detail}"
+        );
+    }
 }
 
 // A loading guest whose grants reach the writable `.` read-only still loads
@@ -591,7 +645,9 @@ async fn escaping_link() {
     std::os::unix::fs::symlink(&target, scratch.path().join("plugin.wasm"))
         .expect("linking outside the mount");
 
-    let manifest = requester(test_programs::PLUGINS_REFUSED).mounts([scratch.mount(false)]);
+    let manifest = requester(test_programs::PLUGINS_REFUSED)
+        .mounts([scratch.mount(false)])
+        .plugin_paths(["."]);
     let runtime = boot(manifest, &["path", "plugin.wasm", "denied", "led outside"])
         .await
         .expect("assembling runtime");
@@ -616,12 +672,15 @@ async fn overlapping_mounts() {
     };
 
     let manifest = path_requester(test_programs::PLUGINS_LOAD).mounts([scratch.mount(false), out]);
-    let Err(error) = boot(manifest, &[]).await else {
+    let Err(error) = boot(manifest.clone().plugin_paths(["."]), &[]).await else {
         panic!("the overlap is refused");
     };
     let detail = format!("{error:#}");
-    assert!(detail.contains("writable mount"), "{detail}");
-    assert!(detail.contains("read-only mount"), "{detail}");
+    assert!(detail.contains("writable mount `out`"), "{detail}");
+    assert!(detail.contains("read-only mount `.`"), "{detail}");
+
+    let runtime = boot(manifest, &[]).await.expect("the unnamed mount can contain writable state");
+    runtime.shutdown();
 }
 
 // Malformed `registries` TOML fails assembly, not the first load.
@@ -713,11 +772,11 @@ async fn plugins_host_only() {
         Registered::Active(own),
         "the requester loaded at boot under its file stem"
     );
-    let error = Plugins::install(&runtime, Grants::none().mounts(["dta"]))
+    let error = Plugins::install(&runtime, Grants::none().mounts(["dta"]), &[])
         .expect_err("the grants name a mount the deployment lacks");
     assert!(format!("{error:#}").contains("`mounts` entry `dta`"), "{error:#}");
     let error =
-        Plugins::install(&runtime, Grants::all()).expect_err("the loader is installed once");
+        Plugins::install(&runtime, Grants::all(), &[]).expect_err("the loader is installed once");
     assert!(format!("{error:#}").contains("installs exactly once"), "{error:#}");
 
     let status = runtime.run_command().await.expect("deployment runs");
@@ -764,6 +823,7 @@ async fn plugins_grants() {
         .guest(GuestEntry::new("plugin", test_programs::LINK_ECHOER))
         .guest(GuestEntry::new("secret", test_programs::LINK_ECHOER))
         .mounts([store.mount_as("store", false), vault.mount_as("vault", false)])
+        .plugin_paths(["store", "vault"])
         .plugin_grants(loaded);
     let runtime = boot(manifest, &[]).await.expect("assembling runtime");
     let status = runtime.run_command().await.expect("deployment runs");
@@ -804,6 +864,7 @@ async fn plugins_writer() {
         let manifest = Manifest::new()
             .guest(requester)
             .mounts([code.mount_as("code", false), data.mount_as("data", true)])
+            .plugin_paths(["code"])
             .plugin_grants(grants(plugins));
         let runtime =
             boot(manifest, &["path", "code/writer.wasm"]).await.expect("assembling runtime");
@@ -832,7 +893,8 @@ async fn plugins_reload_with_other_grants() {
             code.mount_as("code", false),
             first.mount_as("first", false),
             second.mount_as("second", false),
-        ]);
+        ])
+        .plugin_paths(["code"]);
     let runtime =
         boot(manifest, &["path", "code/reporter.wasm"]).await.expect("assembling runtime");
     let plugins = runtime.extensions().get::<Plugins>().expect("the loader is installed");
@@ -937,7 +999,9 @@ async fn racing_paths() {
     let scratch = scratch();
     stage_file(&scratch, "a/plugin.wasm", test_programs::LINK_ECHOER);
     scratch.write("b/plugin.wasm", changed_echoer(b"racing"));
-    let manifest = path_requester(test_programs::PLUGINS_LOAD).mounts([scratch.mount(false)]);
+    let manifest = path_requester(test_programs::PLUGINS_LOAD)
+        .mounts([scratch.mount(false)])
+        .plugin_paths(["."]);
     let runtime = boot(manifest, &[]).await.expect("assembling runtime");
 
     let [first, second] = race(&runtime, ["./a/plugin.wasm", "./a/plugin.wasm"]).await;
@@ -1046,7 +1110,7 @@ async fn manifest_file() {
             "[[guest]]\nsource.path = \"requester.wasm\"\ncommand = true\n\n\
              [[guest]]\nsource.package = \"{ECHOER_PACKAGE}\"\n\n\
              [[mount]]\nname = \"code\"\npath = \"code\"\n\n\
-             [plugins]\nstore = \"store\"\nregistries.path = \"wasm-pkg.toml\"\n"
+             [plugins]\nstore = \"store\"\nregistries.path = \"wasm-pkg.toml\"\npaths = [\"code\"]\n"
         ),
     );
 
@@ -1055,6 +1119,7 @@ async fn manifest_file() {
     assert_eq!(names, ["requester", ECHOER_NAME]);
     assert_eq!(manifest.mounts[0].path, scratch.path().join("code"));
     assert!(!manifest.mounts[0].writable, "a mount is read-only unless it says otherwise");
+    assert_eq!(manifest.plugins.as_ref().expect("plugins table").paths, ["code"]);
 
     let status = run(manifest, &["declared", ECHOER_NAME]).await.expect("deployment runs");
     assert_eq!(status, ExitStatus::SUCCESS, "the requester's assertions all held");

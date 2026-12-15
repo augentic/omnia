@@ -44,7 +44,7 @@ The runtime is built with `mode: server`, and its command line carries arguments
 
 ### `no guest ... is declared by this deployment`
 
-A guest called `omnia:plugins/loader.load` with a `declared` name the manifest does not declare. A `declared` load names only `[[guest]]` entries (the macro's `guests:`); add one for the name — a manifest file's entry loads at that first `load` — or, for a component the deployment does not declare, have the guest name its `path` beneath a read-only mount or its `release` instead. A runtime built without omnia's `loader` feature has no loader at all: a guest importing it fails at instantiation, and a manifest declaring `plugins` or a `source.package` guest is refused at startup until the feature is enabled.
+A guest called `omnia:plugins/loader.load` with a `declared` name the manifest does not declare. Add a `[[guest]]` entry (the macro's `guests:`), or load the component by release or by path from a read-only mount named in `plugins.paths`. A runtime built without omnia's `loader` feature has no loader: a guest importing it fails at instantiation, and a manifest declaring `plugins` or a `source.package` guest is refused at startup until the feature is enabled.
 
 ### `no registry routes ...`
 
@@ -68,7 +68,11 @@ A guest called `omnia:plugins/loader.load`, and its grants table's `guests` list
 
 ### `path ... is beneath the writable mount ...`
 
-A guest named a component `path` beneath a mount the deployment marks `writable`. A component loads from a read-only mount alone — what a guest can write, it cannot run. Mount the code directory read-only and keep the guest's state under a mount of its own; the two may not share or nest directories (`writable mount ... shares its directory with the read-only mount ...` at startup, judged by directory identity, so a bind mount or firmlink of the code directory counts as it).
+A guest named a component `path` beneath a mount the deployment marks `writable`. Mount the code directory read-only and name it in `plugins.paths`. Keep writable state outside that directory. Startup refuses the overlap based on directory identity, not path spelling.
+
+### `path ... is beneath mount ..., which the deployment does not name in plugins.paths`
+
+The loader selected a mount the guest reaches, but the deployment did not list it as a source of code. If the directory is meant to supply components, add its exact mount name to `paths` under `[plugins]`, or to `plugins: { paths: [...] }` in the runtime macro. If a more specific mount was selected, naming its parent does not allow the load.
 
 ### `the ... mount ... lies at or beneath the writable mount ...: a guest writing through ... could rearrange it`
 

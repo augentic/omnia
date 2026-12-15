@@ -23,6 +23,7 @@ Unreleased
 
 ### Changed
 
+- **A guest loads by path only from a mount the deployment names.** List the read-only mount names in `[plugins] paths`, in `runtime!` as `plugins: { paths: [...] }`, or with `Manifest::plugin_paths`. With no names listed, no path loads are allowed. Writable mounts can sit inside unnamed read-only mounts. Declared guests and release loads are unchanged. Rust `PluginsConfig` struct literals must include `paths` or use `..PluginsConfig::default()` ([#684](https://github.com/augentic/omnia/issues/684)).
 - A guest's mounts and inherited variables are resolved at admission and shared by its invocations. Host API changes ([#679](https://github.com/augentic/omnia/issues/679)):
   - `StoreCtx::mounts() -> Arc<Reach>` and `omnia_wasi_vcs::Place::mounts() -> &Reach` replace the invocation's `MountRegistry` with resolved guest access. `Reach::entries() -> &[ReachedMount]` retains `name`, `host_path` and `dir` field access and the current `writable()` method. `ReachedMount::deployment_writable()` exposes the deployment's setting separately.
   - `MountRegistry::entries() -> &[Arc<omnia_core::Mount>]` shares deployment entries instead of returning `&[omnia_core::Mount]`. `Runtime::mounts()` still returns the deployment registry. `Runtime::reach() -> Arc<Reach>` provides its shared unrestricted guest list for host-side loading. `Reach` and `ReachedMount` are re-exported by `omnia`.

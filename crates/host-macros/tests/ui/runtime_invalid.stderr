@@ -1,10 +1,10 @@
-error: `plugins:` block is empty; name a `store`, a `registries` configuration, or `grants`
+error: `plugins:` block is empty; set `store`, `registries`, `paths`, or `grants`
  --> tests/ui/runtime_invalid.rs:3:18
   |
 3 |         plugins: {},
   |                  ^^
 
-error: unknown plugins key `cache`; expected `store`, `registries`, or `grants`
+error: unknown plugins key `cache`; expected `store`, `registries`, `paths`, or `grants`
  --> tests/ui/runtime_invalid.rs:9:20
   |
 9 |         plugins: { cache: "store" },
@@ -117,3 +117,9 @@ error: a `match` row takes no inner attribute
     |
 137 |                 #![cfg(test)]
     |                 ^^^^^^^^^^^^^
+
+error: expected square brackets
+   --> tests/ui/runtime_invalid.rs:146:27
+    |
+146 |         plugins: { paths: "code" },
+    |                           ^^^^^^

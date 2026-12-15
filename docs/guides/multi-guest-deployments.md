@@ -107,7 +107,7 @@ The [`model`](../../examples/model/) example lends a mounted workspace to a mode
 
 Mounts are fixed at startup. Each mount's path is canonicalised and its directory opened once, and every guest's preopen is that open directory, so moving or relinking the path while guests run changes nothing they see. A mount at or beneath a writable mount's directory is refused at startup, whatever its own permission, because a guest writing through the writable mount could rearrange it. Read-only mounts may nest.
 
-A read-only mount is also where the guest loader (`omnia:plugins/loader`, behind the `loader` feature) reads a component a guest whose grants reach the mount names by path; a writable mount never is, and a writable mount that shares or nests a read-only mount's directory is refused at startup. Mount code read-only and give state a mount of its own — see the [security model](../security-model.md#guest-requested-plugin-loading-omniapluginsloader).
+A guest can load a component by path only from a read-only mount its grants reach and the deployment names. Put code in a mount of its own and list its name under `[plugins]` as `paths = ["code"]`, or in `runtime!` as `plugins: { paths: ["code"] }`. Leave the list out if no guest loads by path. Keep writable state outside any mount named in the list. See the [security model](../security-model.md#guest-requested-plugin-loading-omniapluginsloader).
 
 ## Guests calling guests
 

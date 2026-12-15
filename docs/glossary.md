@@ -54,7 +54,7 @@ The runtime's map from each opaque guest identity (`GuestId`) to a pre-instantia
 
 A host directory opened at startup and exposed under a guest-visible name through `wasi:filesystem` preopens (`[[mount]]` in the manifest, the macro's `mounts:` list, or `--mount` on the CLI). A mount is read-only unless the deployment marks it writable. A guest with [grants](#grants) must also ask to write it. The same access applies to its preopen, `omnia:vcs`, and the workspaces it lends a model.
 
-A mount at or beneath a writable mount's directory is refused at startup, so only read-only mounts nest. A read-only mount is also a root the [guest loader](#guest-loader) reads a component from when a guest whose grants reach it names a path beneath it; a writable mount never is, even to a guest that reaches it read-only, and one that shares or nests a read-only mount's directory is refused at startup. Mounts dedup by name, last wins, before any directory opens — how a test overlays a binary's `.` root.
+A mount at or beneath a writable mount's directory is refused at startup. A writable mount may sit inside a read-only mount unless that mount is named in `plugins.paths` for the [guest loader](#guest-loader). Mounts dedup by name, last wins, before any directory opens.
 
 ### Dispatch (host-mediated)
 
@@ -78,7 +78,15 @@ Omnia's off-by-default `loader` cargo feature: the [guest loader](#guest-loader)
 
 ### Guest loader
 
-The `omnia:plugins` host capability: a guest names a source — `declared(name)`, one of the deployment's guests; `path(p)`, a component beneath one of its read-only [mounts](#mount); `release(reference, registry?)`, an exact package release — and the host acquires the bytes inside the deployment's grant (its guest list, the mounts the loading guest's [grants](#grants) reach, its package store, its `registries` routing) and admits them through the runtime's one admission body (`Runtime::admit_bytes`), which verifies them against the digest and seats them under the name the source derives (the declared name, the file stem, the reference without its version), returning a typed handle carrying the name, the content digest, and the names the component exports. A guest loaded by path or release runs under the deployment's `[plugins.grants]` within the loading guest's grants. A `declared` name is one more first use of the runtime's guest seam, so a [first-use guest](#first-use-guest) loads there exactly as a route would load it, under its own entry's grants, and one already active is attested. A path or release whose name is active under the same bytes and grants is attested too. A failed load answers one case: `not-found` for an undeclared name, a missing file, or a release nothing routes or holds; `denied` for a path beneath a writable mount or a mount the loading guest's grants do not reach, a name the deployment declares, a name active under other grants, or a component importing a package its grants do not reach; `invalid` for a malformed request or bytes that miss the deployment's pin; `unsupported`, `unavailable`, or `other`. Bytes that miss the load's own digest, or a name active under other bytes, answer a `conflict` instead. Component bytes never cross the interface, and the requester gains no lifecycle authority. Ships behind omnia's `loader` feature; linked at assembly for every deployment alike, reachable only from worlds that import it. The requester surface, `plugins::load` over the generated `Source`, `Plugin`, and `Conflict` records, ships in `omnia-sdk`'s `plugins` module.
+The `omnia:plugins` host capability through which a guest asks the deployment to load another guest. The source is one of:
+
+- `declared(name)`, a guest the deployment declares. It loads at [first use](#first-use-guest) under its own entry's [grants](#grants).
+- `path(p)`, a component beneath a read-only [mount](#mount) the loading guest reaches and the deployment names in `plugins.paths`. With no names listed, no path load is allowed.
+- `release(reference, registry?)`, an exact package release. The deployment's package store and registry routing apply.
+
+A guest loaded by path or release runs under `[plugins.grants]` within the loading guest's grants. The loader returns a handle with the registered name, content digest, and exported names. It never sends component bytes or grants lifecycle authority. A path or release already active under the same bytes and grants is attested. A load whose bytes miss the request's digest, or whose name is active under other bytes, answers a `conflict`. A disallowed mount is `denied`; see the [security model](security-model.md#guest-requested-plugin-loading-omniapluginsloader) for the loader's other checks.
+
+The host is linked at assembly behind omnia's `loader` feature, and only worlds that import it can use it. The requester uses `omnia-sdk`'s `plugins::load`.
 
 ### Package store
 
