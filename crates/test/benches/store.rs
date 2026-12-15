@@ -3,7 +3,7 @@
 //! it, and assembling one host's view of the store.
 //!
 //! The runtime links twelve hosts over the in-memory defaults, for two
-//! guests over one component. One declares no grants. The other's grants
+//! guests over one component. One is unrestricted. The other's grants
 //! narrow the environment and mounts its store is built with. Run with
 //! `cargo bench -p omnia-test --features host --bench store`.
 
@@ -68,7 +68,7 @@ async fn boot(backends: Backends, data: &Scratch) -> Result<Runtime<Backends>> {
     let bytes = std::fs::read(test_programs::LINK_ECHOER)?;
     let grants = Grants::all().env(["CARGO_PKG_*"]).mounts(["data"]);
     let manifest = Manifest::new()
-        .guest(GuestEntry::new("plain", bytes.clone()))
+        .guest(GuestEntry::new("plain", bytes.clone()).grants(Grants::all()))
         .guest(GuestEntry::new("granted", bytes).grants(grants))
         .mounts([data.mount_as("data", false)])
         .inherit(["*"]);

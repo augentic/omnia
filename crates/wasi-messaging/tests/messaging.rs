@@ -108,8 +108,16 @@ fn request_reply() -> SourceSpec {
 fn routed() -> Deployment {
     let absent = std::env::temp_dir().join("omnia-messaging-absent-guest.wasm");
     Deployment::new()
-        .entry(GuestEntry::new("guest", test_programs::MESSAGING_KEYED).route_messaging("orders"))
-        .entry(GuestEntry::new("absent", absent).route_messaging("absent"))
+        .entry(
+            GuestEntry::new("guest", test_programs::MESSAGING_KEYED)
+                .grants(omnia::Grants::all())
+                .route_messaging("orders"),
+        )
+        .entry(
+            GuestEntry::new("absent", absent)
+                .grants(omnia::Grants::all())
+                .route_messaging("absent"),
+        )
 }
 
 fn order(topic: &str) -> Message {
@@ -351,7 +359,11 @@ async fn slow_load() {
     let backends = Backends::defaults().await;
     let mut stream = backends.messaging.subscribe();
     let runtime = Deployment::new()
-        .entry(GuestEntry::package(REPLYING_PACKAGE).route_messaging("deadline"))
+        .entry(
+            GuestEntry::package(REPLYING_PACKAGE)
+                .grants(omnia::Grants::all())
+                .route_messaging("deadline"),
+        )
         .guest_timeout(GUEST_TIMEOUT)
         .boot(backends, |deployment| {
             deployment.registry_source(SlowRegistry { bytes, delay: LOAD });
@@ -416,8 +428,16 @@ async fn stalled_load() {
     let (asked_tx, mut asked_rx) = tokio::sync::mpsc::channel(1);
     let done = Arc::new(AtomicBool::new(false));
     let runtime = Deployment::new()
-        .entry(GuestEntry::package(STALLED_PACKAGE).route_messaging("stalled"))
-        .entry(GuestEntry::new("ready", handle_err()).route_messaging("ready"))
+        .entry(
+            GuestEntry::package(STALLED_PACKAGE)
+                .grants(omnia::Grants::all())
+                .route_messaging("stalled"),
+        )
+        .entry(
+            GuestEntry::new("ready", handle_err())
+                .grants(omnia::Grants::all())
+                .route_messaging("ready"),
+        )
         .options(RuntimeOptions {
             messaging_max_in_flight: Some(1),
             package_timeout: LIMIT,
@@ -496,8 +516,9 @@ async fn routed_miss() {
 #[tokio::test]
 async fn inert() {
     let command = Deployment::new().guest("guest", request_reply());
-    let declared =
-        Deployment::new().entry(GuestEntry::new("guest", test_programs::MESSAGING_KEYED));
+    let declared = Deployment::new().entry(
+        GuestEntry::new("guest", test_programs::MESSAGING_KEYED).grants(omnia::Grants::all()),
+    );
 
     for deployment in [command, declared] {
         let runtime = boot(&deployment, Backends::defaults().await).await;
@@ -512,8 +533,11 @@ async fn inert() {
 #[tokio::test]
 async fn inconsistent_routes() {
     let ambiguous = Deployment::new().guest("a", keyed()).guest("b", handle_err());
-    let misrouted = Deployment::new()
-        .entry(GuestEntry::new("guest", request_reply()).route_messaging("orders"));
+    let misrouted = Deployment::new().entry(
+        GuestEntry::new("guest", request_reply())
+            .grants(omnia::Grants::all())
+            .route_messaging("orders"),
+    );
 
     for (deployment, needle) in [(ambiguous, "2 capable guests"), (misrouted, "does not export")] {
         let runtime = boot(&deployment, Backends::defaults().await).await;
@@ -551,8 +575,9 @@ async fn default_consume() {
     let mut stream = broker.subscribe();
     // embedded bytes load at boot, so the order does not race the guest's
     // first-use load
-    let deployment =
-        Deployment::new().entry(GuestEntry::new("guest", keyed()).route_messaging("orders"));
+    let deployment = Deployment::new().entry(
+        GuestEntry::new("guest", keyed()).grants(omnia::Grants::all()).route_messaging("orders"),
+    );
     let runtime = boot(&deployment, backends).await;
     let consume = broker.consume(Arc::new(handler(&runtime)));
 
@@ -587,8 +612,9 @@ async fn stop_in_flight() {
     let broker = backends.messaging.clone();
     let mut stream = broker.subscribe();
     let guest = std::fs::read(test_programs::MESSAGING_REPLYING).expect("guest bytes");
-    let deployment =
-        Deployment::new().entry(GuestEntry::new("guest", guest).route_messaging("slow"));
+    let deployment = Deployment::new().entry(
+        GuestEntry::new("guest", guest).grants(omnia::Grants::all()).route_messaging("slow"),
+    );
     let runtime = boot(&deployment, backends).await;
     let built = runtime.stores_built();
 

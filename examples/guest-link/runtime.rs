@@ -32,8 +32,14 @@ fn main() -> anyhow::Result<()> {
         })
     };
     let manifest = Manifest::new()
-        .guest(GuestEntry::new("responder", read("guest_link_responder_wasm.wasm")?))
-        .guest(GuestEntry::new("router", read("guest_link_router_wasm.wasm")?));
+        .guest(
+            GuestEntry::new("responder", read("guest_link_responder_wasm.wasm")?)
+                .grants(omnia::Grants::all()),
+        )
+        .guest(
+            GuestEntry::new("router", read("guest_link_router_wasm.wasm")?)
+                .grants(omnia::Grants::all()),
+        );
 
     host::run(DeploymentBuilder::new().manifest(manifest))?;
     Ok(())

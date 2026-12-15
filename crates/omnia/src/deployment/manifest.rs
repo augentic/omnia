@@ -9,7 +9,8 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use omnia_core::{
     Digest, Grants, GuestId, HttpRoutes, PatternRoutes, ResolvedPreopen, Routes, Source, SourceSpec,
 };
-use serde::Deserialize;
+use serde::de::value::MapAccessDeserializer;
+use serde::{Deserialize, de};
 
 // the optional capabilities this build compiled in; a manifest may only
 // declare what the build serves
@@ -77,8 +78,10 @@ impl Manifest {
         Ok(manifest)
     }
 
-    /// Create a single-guest manifest from a component file, read now and
-    /// named by the file's stem, so the guest loads at boot.
+    /// Create a single-guest manifest from a component file.
+    ///
+    /// The guest takes the file's stem as its name, loads at boot, and
+    /// reaches everything the deployment grants.
     ///
     /// # Errors
     ///
@@ -88,7 +91,7 @@ impl Manifest {
         let bytes =
             fs::read(path).with_context(|| format!("reading component {}", path.display()))?;
         let name = GuestId::from_path(&path.to_string_lossy());
-        Ok(Self::new().guest(GuestEntry::new(name.as_str(), bytes)))
+        Ok(Self::new().guest(GuestEntry::new(name.as_str(), bytes).grants(Grants::all())))
     }
 
     /// Append a guest.
@@ -141,9 +144,7 @@ impl Manifest {
         self
     }
 
-    // the invariants checked before the registry is built; `features` is what
-    // the manifest may declare
-    pub(super) fn validate(&self, features: Features) -> Result<()> {
+    pub(super) fn validate(&self, features: Features) -> Result<Vec<Source>> {
         let mut names = BTreeSet::new();
         for entry in &self.guests {
             if entry.name.is_empty() {
@@ -174,11 +175,19 @@ impl Manifest {
                 .map_err(|error| anyhow!("`[env] inherit` entry {error}"))?;
         }
         let mounts: Vec<&str> = self.mounts.iter().map(|mount| mount.name.as_str()).collect();
+        let mut sources = Vec::with_capacity(self.guests.len());
         for entry in &self.guests {
-            entry
-                .grants
+            let grants = entry.grants.as_ref().with_context(|| {
+                format!(
+                    "guest `{}` is missing grants: add `[guest.grants]` or set \
+                     `grants = \"all\"` (in Rust, call `GuestEntry::grants`)",
+                    entry.name
+                )
+            })?;
+            grants
                 .validate(&mounts, &self.env.inherit)
                 .with_context(|| format!("guest `{}` has invalid grants", entry.name))?;
+            sources.push(entry.to_source(grants.clone()));
         }
         if let Some(plugins) = &self.plugins {
             plugins
@@ -214,7 +223,7 @@ impl Manifest {
                 );
             }
         }
-        Ok(())
+        Ok(sources)
     }
 
     // A `[[guest]]` that names no guest is named by its file's stem or its
@@ -313,11 +322,6 @@ impl Manifest {
     }
 
     #[must_use]
-    pub(super) fn sources(&self) -> Vec<Source> {
-        self.guests.iter().map(source).collect()
-    }
-
-    #[must_use]
     pub(super) fn routes(&self) -> Routes {
         let pairs = |select: fn(&GuestRoutes) -> &Vec<String>| {
             self.guests.iter().flat_map(move |guest| {
@@ -354,16 +358,6 @@ impl Manifest {
 // assembly rather than against the manifest's directory
 fn is_home_relative(path: &Path) -> bool {
     path.starts_with("~")
-}
-
-// The one resolution from a `[[guest]]` entry to its loadable source.
-fn source(entry: &GuestEntry) -> Source {
-    let source =
-        Source::new(entry.name.as_str(), entry.source.clone()).granted(entry.grants.clone());
-    match entry.digest {
-        Some(digest) => source.pinned(digest),
-        None => source,
-    }
 }
 
 /// The `[env]` table: what of the host's environment guests see.
@@ -515,15 +509,47 @@ pub struct GuestEntry {
     /// output only when pinned.
     #[serde(default)]
     pub digest: Option<Digest>,
-    /// What of the deployment the guest reaches (its `[guest.grants]`
-    /// table); absent, [`Grants::all`].
-    #[serde(default = "Grants::all")]
-    pub grants: Grants,
+    /// What of the deployment the guest reaches.
+    ///
+    /// A manifest uses `[guest.grants]` or `grants = "all"`. A deployment
+    /// cannot be built while this field is [`None`].
+    #[serde(default, deserialize_with = "guest_grants")]
+    pub grants: Option<Grants>,
+}
+
+fn guest_grants<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<Grants>, D::Error> {
+    struct GuestGrants;
+
+    impl<'de> de::Visitor<'de> for GuestGrants {
+        type Value = Grants;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a grants table or the string \"all\"")
+        }
+
+        fn visit_str<E: de::Error>(self, value: &str) -> std::result::Result<Grants, E> {
+            if value == "all" {
+                Ok(Grants::all())
+            } else {
+                Err(E::invalid_value(de::Unexpected::Str(value), &self))
+            }
+        }
+
+        fn visit_map<M: de::MapAccess<'de>>(self, map: M) -> std::result::Result<Grants, M::Error> {
+            Grants::deserialize(MapAccessDeserializer::new(map))
+        }
+    }
+
+    deserializer.deserialize_any(GuestGrants).map(Some)
 }
 
 impl GuestEntry {
     /// Create a named guest from a local component path, embedded component
     /// bytes, or a package reference.
+    ///
+    /// Set its policy with [`Self::grants`] before building the deployment.
     #[must_use]
     pub fn new(name: impl Into<String>, source: impl Into<SourceSpec>) -> Self {
         Self {
@@ -532,15 +558,14 @@ impl GuestEntry {
             routes: GuestRoutes::default(),
             command: false,
             digest: None,
-            grants: Grants::all(),
+            grants: None,
         }
     }
 
     /// Create a guest from component bytes embedded in the host binary, named
     /// by the stem of the file they were read from.
     ///
-    /// The `runtime!` macro's `guests: [{ path: .. }]` lowers to this call,
-    /// `include_bytes!` supplying the bytes.
+    /// Set its policy with [`Self::grants`] before building the deployment.
     #[must_use]
     pub fn embedded(path: &str, bytes: &'static [u8]) -> Self {
         Self::new(GuestId::from_path(path).as_str(), bytes)
@@ -549,8 +574,7 @@ impl GuestEntry {
     /// Create a guest from a package reference, named by the reference
     /// without its version (`acme:tool@1.2.3` is `acme:tool`).
     ///
-    /// The `runtime!` macro's `guests: [{ package: .. }]` lowers to this call
-    /// when the entry sets no `name`.
+    /// Set its policy with [`Self::grants`] before building the deployment.
     #[must_use]
     pub fn package(reference: &str) -> Self {
         Self::new(GuestId::from_package(reference).as_str(), SourceSpec::package(reference))
@@ -591,11 +615,19 @@ impl GuestEntry {
         self
     }
 
-    /// Run the guest under `grants` in place of [`Grants::all`].
+    /// Set the policy the guest runs under.
     #[must_use]
     pub fn grants(mut self, grants: Grants) -> Self {
-        self.grants = grants;
+        self.grants = Some(grants);
         self
+    }
+
+    fn to_source(&self, grants: Grants) -> Source {
+        let source = Source::new(self.name.as_str(), self.source.clone()).granted(grants);
+        match self.digest {
+            Some(digest) => source.pinned(digest),
+            None => source,
+        }
     }
 }
 
@@ -650,14 +682,16 @@ mod tests {
     #[test]
     fn plugins_without_loader() {
         let manifest = Manifest::new()
-            .guest(GuestEntry::new("a", "./a.wasm"))
+            .guest(GuestEntry::new("a", "./a.wasm").grants(Grants::all()))
             .registries("default_registry = \"ghcr.io\"\n");
         let error = manifest
             .validate(Features { loader: false })
             .expect_err("a plugins table needs the loader feature");
         assert!(error.to_string().contains("without the `loader` feature"), "{error}");
 
-        let manifest = Manifest::new().guest(GuestEntry::new("a", "./a.wasm")).store("store");
+        let manifest = Manifest::new()
+            .guest(GuestEntry::new("a", "./a.wasm").grants(Grants::all()))
+            .store("store");
         manifest.validate(Features { loader: false }).expect_err("a store needs it too");
     }
 
@@ -666,8 +700,8 @@ mod tests {
     #[test]
     fn package_without_loader() {
         let manifest = Manifest::new()
-            .guest(GuestEntry::new("app", "./app.wasm"))
-            .guest(GuestEntry::package("acme:tool@1.0.0"));
+            .guest(GuestEntry::new("app", "./app.wasm").grants(Grants::all()))
+            .guest(GuestEntry::package("acme:tool@1.0.0").grants(Grants::all()));
         manifest.validate(Features { loader: true }).expect("a package validates");
         let error = manifest
             .validate(Features { loader: false })
@@ -680,7 +714,7 @@ mod tests {
     fn env_table() {
         let manifest: Manifest = toml::from_str(
             "[env]\ninherit = [\"ORDERS_*\", \"HOME\", \"*\"]\n\n[[guest]]\nname = \
-             \"app\"\nsource.path = \"app.wasm\"\n",
+             \"app\"\nsource.path = \"app.wasm\"\ngrants = \"all\"\n",
         )
         .expect("the table parses");
         assert_eq!(manifest.env.inherit, ["ORDERS_*", "HOME", "*"]);
@@ -741,20 +775,23 @@ mod tests {
             [[guest]]
             name = "open"
             source.path = "open.wasm"
+            grants = "all"
             "#,
         )
         .expect("the tables parse");
         assert_eq!(
             manifest.guests[0].grants,
-            Grants::none()
-                .env(["ORDERS_*"])
-                .mounts(["data"])
-                .hosts(["api.example.com", "*.cdn.example.com"])
-                .guests(["pricing", "acme:*"])
-                .interfaces(["wasi:*", "omnia:otel"])
+            Some(
+                Grants::none()
+                    .env(["ORDERS_*"])
+                    .mounts(["data"])
+                    .hosts(["api.example.com", "*.cdn.example.com"])
+                    .guests(["pricing", "acme:*"])
+                    .interfaces(["wasi:*", "omnia:otel"])
+            )
         );
-        assert_eq!(manifest.guests[1].grants, Grants::none());
-        assert!(manifest.guests[2].grants.is_all(), "no table reaches everything");
+        assert_eq!(manifest.guests[1].grants, Some(Grants::none()));
+        assert_eq!(manifest.guests[2].grants, Some(Grants::all()));
         assert_eq!(
             manifest.plugins.as_ref().map(|plugins| &plugins.grants),
             Some(&Grants::none().mounts(["data"]).interfaces(["wasi:*"]))
@@ -806,7 +843,7 @@ mod tests {
         )
         .expect("the tables parse");
         for guest in &manifest.guests {
-            assert_eq!(guest.grants, Grants::none().mounts(["src"]), "{}", guest.name);
+            assert_eq!(guest.grants, Some(Grants::none().mounts(["src"])), "{}", guest.name);
         }
         assert_eq!(
             manifest.plugins.as_ref().map(|plugins| &plugins.grants),
@@ -851,7 +888,7 @@ mod tests {
         }
 
         let error = Manifest::new()
-            .guest(GuestEntry::new("app", "./app.wasm"))
+            .guest(GuestEntry::new("app", "./app.wasm").grants(Grants::all()))
             .plugin_grants(Grants::none().mounts(["data"]))
             .validate(Features { loader: true })
             .expect_err("the loaded guests' grants are invalid");

@@ -428,7 +428,7 @@ async fn busy_client() {
         )),
     };
     let runtime = Deployment::new()
-        .entry(GuestEntry::package(PACKAGE).route_websocket("busy"))
+        .entry(GuestEntry::package(PACKAGE).grants(omnia::Grants::all()).route_websocket("busy"))
         .options(RuntimeOptions {
             max_concurrent_invocations: Some(2),
             ..RuntimeOptions::default()
@@ -492,7 +492,7 @@ async fn cancelled_handle() {
         )),
     };
     let runtime = Deployment::new()
-        .entry(GuestEntry::package(PACKAGE).route_websocket("busy"))
+        .entry(GuestEntry::package(PACKAGE).grants(omnia::Grants::all()).route_websocket("busy"))
         .boot(Backends::defaults().await.websocket(server), |deployment| {
             deployment.registry_source(registry);
             deployment.host::<WasiWebSocket>()?;
@@ -527,7 +527,11 @@ async fn slow_load() {
     let (server, addr, mut events) = serve(ConnectOptions::default()).await;
     let bytes = std::fs::read(test_programs::WEBSOCKET_ROUTE_ECHO).expect("guest bytes");
     let runtime = Deployment::new()
-        .entry(GuestEntry::package(ROUTE_ECHO_PACKAGE).route_websocket("deadline"))
+        .entry(
+            GuestEntry::package(ROUTE_ECHO_PACKAGE)
+                .grants(omnia::Grants::all())
+                .route_websocket("deadline"),
+        )
         .guest_timeout(GUEST_TIMEOUT)
         .boot(Backends::defaults().await.websocket(server), |deployment| {
             deployment.registry_source(SlowRegistry {
@@ -620,9 +624,12 @@ async fn websocket_route_echo() {
     let deployment = Deployment::new()
         .entry(
             GuestEntry::new("rooms", std::fs::read(guest).expect("guest bytes"))
+                .grants(omnia::Grants::all())
                 .route_websocket("rooms.*"),
         )
-        .entry(GuestEntry::new("clock", guest).route_websocket("clock"));
+        .entry(
+            GuestEntry::new("clock", guest).grants(omnia::Grants::all()).route_websocket("clock"),
+        );
     let runtime = boot(&deployment, Backends::defaults().await.websocket(server)).await;
     let handler = handler(&runtime);
 

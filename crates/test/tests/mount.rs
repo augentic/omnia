@@ -131,7 +131,11 @@ async fn boot(
 ) -> Result<Runtime<Backends>> {
     Deployment::new()
         .mounts(mounts)
-        .entry(GuestEntry::new("held", precompiled(test_programs::MOUNT_HELD)?).command())
+        .entry(
+            GuestEntry::new("held", precompiled(test_programs::MOUNT_HELD)?)
+                .grants(omnia::Grants::all())
+                .command(),
+        )
         .args([contents])
         .boot(Backends::defaults().await, |deployment| {
             deployment.host::<WasiOtel>()?;

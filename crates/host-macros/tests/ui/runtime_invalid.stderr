@@ -117,3 +117,9 @@ error: a `match` row takes no inner attribute
     |
 137 |                 #![cfg(test)]
     |                 ^^^^^^^^^^^^^
+
+error: guest entry is missing grants: add `grants: { … }` or `grants: all`
+   --> tests/ui/runtime_invalid.rs:146:18
+    |
+146 |         guests: [{ path: "app.wasm" }],
+    |                  ^^^^^^^^^^^^^^^^^^^^

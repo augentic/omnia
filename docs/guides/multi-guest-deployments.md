@@ -16,17 +16,19 @@ cargo run --example http-routing -- run --manifest examples/http-routing/omnia.t
 
 The `runtime!` macro can also compile a default deployment into the binary: a path via `manifest:`, or the manifest itself via the inline `guests` / `mounts` / `plugins` keys, where each guest's component is embedded in the binary and carries its own `routes`. That default is used only when the command line supplies no source. See [Composing a Runtime](composing-a-runtime.md#default-manifest-manifest).
 
-A manifest declares guests, mounts, routes, each guest's grants, the package store and registries, and (eventually) transports. Every field is optional except at least one `[[guest]]`. Paths resolve relative to the manifest's own directory.
+A manifest declares guests, mounts, routes, each guest's grants, the package store and registries, and transports. It needs at least one `[[guest]]`, and each guest must state its grants. Paths resolve relative to the manifest's own directory.
 
 ```toml
 [[guest]]
 name = "api"                            # the guest's name; the runtime treats it as a string
 source.path = "./guests/api.wasm"       # raw .wasm (a pre-compiled .bin needs a `digest`)
 routes.http = ["/"]
+grants = "all"
 
 [[guest]]
 source.path = "./guests/admin.wasm"     # no `name`: the file's stem, `admin`, names it
 routes.http = ["/admin"]
+grants = "all"
 ```
 
 A guest's name is its identity: what routes address, what another guest dispatches to, and what a guest's `loader.load("api")` answers with. Leave it out when the file is called what callers dispatch to; give it when the file is not, or when two files share a stem. Names are unique within a deployment.
@@ -40,11 +42,11 @@ The full field reference lives in [Configuration](../reference/configuration.md#
 Everything the TOML expresses can also be assembled in Rust. `omnia::Manifest` is the same schema as a value, with fluent setters for guests, mounts, the store, registries, routes, and grants (`GuestEntry::grants`, and `Manifest::plugin_grants` for a guest loaded at run time). Pass it to the deployment builder (or the `runtime!`-generated `run(builder)`) instead of a file path:
 
 ```rust,ignore
-use omnia::{DeploymentBuilder, GuestEntry, Manifest};
+use omnia::{DeploymentBuilder, Grants, GuestEntry, Manifest};
 
 let manifest = Manifest::new()
-    .guest(GuestEntry::new("api", "./guests/api.wasm").route_http("/"))
-    .guest(GuestEntry::new("admin", "./guests/admin.wasm").route_http("/admin"));
+    .guest(GuestEntry::new("api", "./guests/api.wasm").grants(Grants::all()).route_http("/"))
+    .guest(GuestEntry::new("admin", "./guests/admin.wasm").grants(Grants::all()).route_http("/admin"));
 
 host::run(DeploymentBuilder::new().manifest(manifest))?;
 ```
@@ -71,10 +73,12 @@ A messaging deployment works the same way. The host backend subscribes to topics
 [[guest]]
 source.path = "./guests/orders.wasm"     # exports the messaging handler; named `orders`
 routes.messaging = ["orders.>"]          # orders.created, orders.cancelled, ...
+grants = "all"
 
 [[guest]]
 source.path = "./guests/billing.wasm"    # exports the messaging handler; named `billing`
 routes.messaging = ["invoices.*"]        # exactly one token after `invoices.`
+grants = "all"
 ```
 
 Each matched message starts a fresh instance of the routed guest, exactly like an HTTP request; the first message to match a guest's routes is what loads it. Inside the guest, topic-to-handler matching stays exact — see [Messaging](messaging.md#handling-incoming-messages).
@@ -117,9 +121,12 @@ Two guests can talk without going out over the network. One guest **imports** an
 [[guest]]
 source.path = "./responder.wasm"        # exports example:link/echo
                                         # (named `responder` by its file)
+grants = "all"
+
 [[guest]]
 source.path = "./router.wasm"           # imports example:link/echo
 command = true                          # the run drives `router`, which loads it
+grants = "all"
 ```
 
 The host decides what crosses by package: an interface under `wasi:` or `omnia:`, or in a package a linked host declares (`Host::packages`), is the host's own (WASI, omnia's capability hosts, and an application's own hosts), and every other interface a guest imports is relayed to whichever guest exports it. So `example:link/echo` — a package the guests' author owns — is wired between them without being named anywhere, and a guest package can never collide with the host's.
@@ -128,7 +135,7 @@ When `router` calls `echo`, the host starts a fresh `responder` instance, runs t
 
 A few constraints:
 
-- Dispatch is deployment-wide. A guest without grants that imports an interface can call any guest that exports it, so what it may reach is bounded by which guests the deployment runs. A guest with [grants](#grants-what-each-guest-reaches) imports the interface only when its `interfaces` name the package, and calls only the guests its `guests` name. An import no guest exports is relayed too, so the deployment boots and the call fails. The exporter does not have to be loaded at startup: a manifest file's guest loads when the first call names it (so above, `router`'s first `echo` is what loads `responder`), and a guest registered later — or loaded through `omnia:plugins/loader` — can serve the call too. A runtime built without Omnia's `link` feature leaves such imports unsatisfied, so the deployment fails at boot.
+- Dispatch is deployment-wide. An unrestricted guest can call any guest that exports the interface it imports. A guest with a [grants table](#grants-what-each-guest-reaches) imports the interface only when its `interfaces` name the package, and calls only the guests its `guests` name. An import no guest exports is relayed too, so the deployment boots and the call fails. The exporter does not have to be loaded at startup: a manifest file's guest loads when the first call names it (so above, `router`'s first `echo` is what loads `responder`), and a guest registered later — or loaded through `omnia:plugins/loader` — can serve the call too. A runtime built without Omnia's `link` feature leaves such imports unsatisfied, so the deployment fails at boot.
 - Calls can nest (A calls B calls C) up to `MAX_DISPATCH_DEPTH` (default 8), so accidental recursion cannot run forever.
 - Each call takes an instance from the pool but no slot of the [concurrency gate](../reference/configuration.md#concurrency-gate), so set `MAX_CONCURRENT_INVOCATIONS` below `POOL_MAX_INSTANCES` by the margin [Pool sizing](performance-tuning.md#2-pool-sizing) works out.
 - Today the call stays in-process. Declaring `unix`, `nats`, or `quic` under `[transport]` is rejected at load.
@@ -137,7 +144,7 @@ The [`guest-link`](../../examples/guest-link/) example is a complete caller/call
 
 ## Grants: what each guest reaches
 
-By default a guest reaches the whole deployment: every variable `[env] inherit` passes, every mount, and every capability the runtime links. That suits guests you wrote. When one guest is trusted less than the rest, such as a third-party adapter, give it a grants table, and it reaches only what the table lists:
+Every declared guest must state what it reaches. Use `grants = "all"` for a guest that needs everything the deployment makes available. Use `[guest.grants]` to let a guest, such as a third-party adapter, reach only the entries you list:
 
 ```toml
 [[guest]]
@@ -165,7 +172,7 @@ Once a guest has a table, a list the table leaves out grants nothing, `interface
 - `guests` refuses a link call to a guest outside it before that guest loads, and an `omnia:plugins` load that registers under a name outside it before anything is read.
 - `interfaces` refuses a component that imports code from a package outside it when the guest is admitted, naming every such package at once. Name each package rather than writing `wasi:*`, which would grant `wasi:http`, and with it outbound requests to its `hosts`, to a guest that serves no HTTP.
 
-In Rust, `GuestEntry::grants(Grants::none().mounts(["data"]))` declares a table, and `grants: { .. }` does in `runtime!`. Startup logs each guest without one, so what nothing narrows stays visible. A guest loaded at run time through `omnia:plugins/loader` by path or release runs under `[plugins.grants]` within the grants of the guest that loaded it, or under its loader's grants when the deployment declares none. A declared guest a load names keeps its own table. The [security model](../security-model.md#per-guest-grants) has the full rules.
+In Rust, `.grants(Grants::none().mounts(["data"]))` restricts a `GuestEntry`, and `.grants(Grants::all())` makes it unrestricted. In `runtime!`, use `grants: { .. }` or `grants: all`. Startup logs unrestricted guests, including a component started by `run <component>`. A guest loaded at run time through `omnia:plugins/loader` by path or release runs under `[plugins.grants]` within its loader's grants. If `[plugins.grants]` is omitted it inherits its loader's grants. A declared guest keeps its own grants when loaded by name. See the [security model](../security-model.md#per-guest-grants).
 
 ## How execution scales
 

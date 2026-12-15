@@ -17,8 +17,7 @@ use crate::{egress, names};
 /// entry is a whole name, or a prefix that ends in `*`, so `wasi:*` covers
 /// every package of the `wasi` namespace.
 ///
-/// - [`Grants::all`] reaches everything the deployment has. A guest that
-///   declares no grants runs under it.
+/// - [`Grants::all`] reaches everything the deployment has.
 /// - A declared table starts from [`Grants::none`], so a list it omits
 ///   reaches nothing.
 ///

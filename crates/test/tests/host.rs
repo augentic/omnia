@@ -147,7 +147,7 @@ async fn overlay_mount() {
 
     let deployment = Deployment::from(production_plugins::manifest())
         .guest("requester", test_programs::PLUGINS_LOAD)
-        .entry(GuestEntry::new("plugin", test_programs::LINK_ECHOER))
+        .entry(GuestEntry::new("plugin", test_programs::LINK_ECHOER).grants(Grants::all()))
         .args(["declared", "plugin"])
         .mount(scratch.mount(false));
     let manifest = deployment.manifest().expect("inline base resolves");
@@ -168,7 +168,8 @@ async fn overlay_mount() {
 #[test]
 fn matched_model() {
     let _ = (matched::main, omnia::run_with::<Backends, matched::Hooks>);
-    let guest = omnia::Manifest::new().guest(GuestEntry::new("echo", echo_text()));
+    let guest =
+        omnia::Manifest::new().guest(GuestEntry::new("echo", echo_text()).grants(Grants::all()));
     let status =
         matched::run(omnia::DeploymentBuilder::new().manifest(guest)).expect("deployment runs");
     assert_eq!(status, ExitStatus::SUCCESS);
@@ -311,7 +312,12 @@ async fn pinned_path_guest() {
     let bytes = std::fs::read(test_programs::COMMAND_EXIT_MAP).expect("reading the guest");
     let pinned = |digest: Digest| {
         Deployment::new()
-            .entry(GuestEntry::new("cli", test_programs::COMMAND_EXIT_MAP).digest(digest).command())
+            .entry(
+                GuestEntry::new("cli", test_programs::COMMAND_EXIT_MAP)
+                    .grants(Grants::all())
+                    .digest(digest)
+                    .command(),
+            )
             .args(["ok"])
     };
 
