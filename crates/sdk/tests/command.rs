@@ -16,6 +16,7 @@ use omnia_sdk::command::{
 };
 use omnia_sdk::{Context, Handlers, Metadata, bad_request, not_found};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 use self::support::{Spans, fields};
 
@@ -142,6 +143,26 @@ fn failure_json() {
 }
 
 #[test]
+fn failure_detail() {
+    let error = not_found!("no item 42");
+    let detail = json!({ "checks": [{ "name": "count", "status": "failed" }] });
+    let plain = Failure::from(error.clone());
+    let detailed = Failure::from(error.with_detail(detail.clone()));
+
+    let encoded = Format::Json.encode(&detailed);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&encoded.bytes).expect("decode envelope"),
+        json!({
+            "error": "not_found",
+            "message": "no item 42",
+            "detail": detail,
+            "exit-code": 2
+        })
+    );
+    assert_eq!(Format::Text.encode(&detailed).bytes, Format::Text.encode(&plain).bytes);
+}
+
+#[test]
 fn failure_text() {
     let failure = Failure::from(not_found!("no item 42")).with_hint("run `app list`");
 
@@ -161,6 +182,21 @@ fn failure_from_anyhow() {
 
     let domain = Failure::from(anyhow::Error::from(not_found!("gone")));
     assert_eq!(domain.exit_code(), 2);
+}
+
+#[tokio::test]
+async fn detail_from_anyhow() {
+    async fn handler((): ()) -> Result<Greeting, omnia_sdk::Error> {
+        let error = anyhow::Error::from(not_found!("no item 42").with_detail(json!(42)));
+        Err(error.context("looking up the item").into())
+    }
+
+    let metadata = Metadata::default();
+    let response = Command::new(&metadata, Format::Json).call(handler, ()).await;
+    let body = stderr_json(&response);
+
+    assert_eq!(body["message"], "looking up the item: no item 42");
+    assert_eq!(body["detail"], 42);
 }
 
 #[test]
@@ -496,5 +532,36 @@ mod http_parity {
         assert_eq!(command_body, http_body);
         assert_eq!(command_body.error, "not_found");
         assert_eq!(response.exit, 2);
+    }
+
+    #[tokio::test]
+    async fn handler_error_detail() {
+        async fn detailed_lookup(input: Lookup) -> Result<Greeting, omnia_sdk::Error> {
+            let detail = json!({ "id": input.id });
+            lookup(input).await.map_err(|error| error.with_detail(detail))
+        }
+
+        let router = Handlers::new()
+            .route(
+                "/items",
+                get(async |Query(input): Query<Lookup>| detailed_lookup(input).await.map(Json)),
+            )
+            .command("lookup", detailed_lookup)
+            .into_router();
+
+        let response = router.run(["app", "--format", "json", "lookup", "42"]).await;
+        let mut command_body = stderr_json(&response);
+        command_body.as_object_mut().expect("envelope is an object").remove("exit-code");
+
+        let request =
+            Request::builder().uri("/items?id=42").body(Body::empty()).expect("build request");
+        let http =
+            axum::Router::from(router).oneshot(request).await.expect("router serves request");
+        let bytes = to_bytes(http.into_body(), usize::MAX).await.expect("collect body");
+        let http_body: serde_json::Value =
+            serde_json::from_slice(&bytes).expect("http carries an error body");
+
+        assert_eq!(command_body, http_body);
+        assert_eq!(http_body["detail"], json!({ "id": "42" }));
     }
 }

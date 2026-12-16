@@ -343,12 +343,11 @@ impl Render for String {
     }
 }
 
-/// The failure envelope a command reports: the error, its exit status, and
-/// an optional remedy hint.
+/// A command's failure envelope.
 ///
 /// Its text form ([`Render`]) is `error[<code>]: <message>` and an optional
-/// `hint:` line; its JSON form ([`Serialize`]) is the flat
-/// `{"error","message","exit-code","hint"?}`.
+/// `hint:` line. Its JSON form ([`Serialize`]) is the flat
+/// `{"error","message","detail"?,"exit-code","hint"?}`.
 #[derive(Clone, Debug)]
 pub struct Failure {
     error: crate::Error,
@@ -390,7 +389,8 @@ impl Failure {
 
 impl Render for Failure {
     fn render(&self, out: &mut dyn fmt::Write) -> fmt::Result {
-        let ErrorBody { error, message } = self.body();
+        let error = self.error.code();
+        let message = self.error.description();
         writeln!(out, "error[{error}]: {message}")?;
         if let Some(hint) = self.hint() {
             writeln!(out, "hint: {hint}")?;
@@ -422,7 +422,6 @@ impl Serialize for Failure {
     }
 }
 
-// The flat wire shape: `{"error","message","exit-code","hint"?}`.
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
 struct FailureWire<'a> {
