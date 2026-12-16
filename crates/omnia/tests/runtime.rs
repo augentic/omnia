@@ -573,6 +573,34 @@ async fn assert_unrestricted_reach(manifest: Manifest) {
     runtime.shutdown();
 }
 
+// A store a guest could write through a mount would let it rewrite what the
+// deployment loads, so only a read-only mount over the store builds.
+#[tokio::test]
+async fn store_beneath_mount() {
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("store_beneath_mount");
+    std::fs::create_dir_all(&out).expect("creating the mount");
+    let deployment = |writable: bool| {
+        let manifest = Manifest::new()
+            .guest(GuestEntry::new("app", "./app.wasm").grants(Grants::all()))
+            .mounts([Mount {
+                name: "out".to_owned(),
+                path: out.clone(),
+                writable,
+            }])
+            .store(out.join("store"));
+        DeploymentBuilder::new().manifest(manifest).build::<()>()
+    };
+
+    let Err(err) = deployment(true).await else {
+        panic!("a store beneath a writable mount was accepted");
+    };
+    assert!(
+        format!("{err:#}").contains("lies beneath the writable mount `out`"),
+        "unexpected error: {err:#}"
+    );
+    deployment(false).await.expect("a read-only mount over the store builds");
+}
+
 // The builder reads no `OMNIA_MANIFEST`; only the generated `main` honors it.
 #[test]
 fn no_manifest() {
