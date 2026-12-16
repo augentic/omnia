@@ -173,6 +173,7 @@ impl<B> StoreCtx<B> {
                 })?;
         let mount = Mount::from_open(name, mount.host_path.join(subpath), opened, writable)
             .map_err(|err| Error::other(format!("{err:#}")))?;
+        self.base.dispatcher.check_mount_lend(&target, &mount)?;
         self.base.lends.retain(|lend| lend.strong_count() != 0);
         if self.base.lends.iter().filter_map(Weak::upgrade).any(|lend| {
             lend.target == target

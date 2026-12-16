@@ -85,6 +85,17 @@ world caller {
 
 interface workspace {
     write: async func(target: string, lent: bool);
+    visible: async func(target: string) -> bool;
+    meet: async func(target: string, side: string);
+}
+
+interface workspace-consumer {
+    model: async func(target: string);
+    load: async func(target: string);
+}
+
+interface vcs-workspace {
+    vcs: async func(target: string);
 }
 
 world lender {
@@ -92,5 +103,19 @@ world lender {
 }
 
 world writer {
+    import workspace;
     export workspace;
+}
+
+world lending-integrations {
+    import workspace-consumer;
+    import vcs-workspace;
+}
+
+world workspace-user {
+    export workspace-consumer;
+}
+
+world lent-location {
+    export vcs-workspace;
 }

@@ -92,7 +92,7 @@ impl Mount {
         })
     }
 
-    /// Whether the deployment permits writes to this mount.
+    /// Whether this mount can serve a writable preopen.
     #[must_use]
     pub const fn writable(&self) -> bool {
         matches!(self.access, Access::Writable { .. })
@@ -248,6 +248,7 @@ impl Reach {
                 .map(|mount| ReachedMount {
                     mount: Arc::clone(mount),
                     writable: mount.writable() && grants.allows_mount_write(&mount.name),
+                    lent: false,
                 })
                 .collect(),
         }
@@ -261,21 +262,25 @@ impl Reach {
         }
         let mut entries = self.entries.clone();
         for mount in mounts {
-            if entries
-                .iter()
-                .any(|entry| entry.name == mount.name || entry.identity == mount.identity)
-            {
-                return Err(Error::denied(format!(
-                    "lent mount `{}` duplicates a mount the call already reaches",
-                    mount.name
-                )));
-            }
+            Self::check_lend(&entries, &mount)?;
             entries.push(ReachedMount {
                 writable: mount.writable(),
                 mount,
+                lent: true,
             });
         }
         Ok(Arc::new(Self { entries }))
+    }
+
+    pub(crate) fn check_lend(entries: &[ReachedMount], mount: &Mount) -> Result<(), Error> {
+        if entries.iter().any(|entry| entry.name == mount.name || entry.identity == mount.identity)
+        {
+            return Err(Error::denied(format!(
+                "lent mount `{}` duplicates a mount the target already reaches",
+                mount.name
+            )));
+        }
+        Ok(())
     }
 
     /// The mounts this invocation reaches, standing mounts first.
@@ -315,25 +320,32 @@ impl Reach {
 
 /// One mount with an invocation's effective access.
 ///
-/// Dereferencing exposes the deployment mount's name, path and directory handle.
+/// Dereferencing exposes the mount's name, path and directory handle.
 /// [`writable`](Self::writable) reports guest access, while
 /// [`deployment_writable`](Self::deployment_writable) reports deployment policy.
 #[derive(Clone)]
 pub struct ReachedMount {
     mount: Arc<Mount>,
     writable: bool,
+    lent: bool,
 }
 
 impl ReachedMount {
+    /// Whether the caller lent this mount for the current invocation.
+    #[must_use]
+    pub const fn is_lent(&self) -> bool {
+        self.lent
+    }
+
     /// Whether this guest may write to the mount.
     #[must_use]
     pub const fn writable(&self) -> bool {
         self.writable
     }
 
-    /// Whether the deployment permits writes, even if this guest cannot write.
+    /// Whether the deployment or lend permits writes, regardless of guest grants.
     ///
-    /// The guest loader refuses code from a deployment-writable mount.
+    /// The guest loader refuses code from writable deployment mounts and all lent mounts.
     #[must_use]
     pub fn deployment_writable(&self) -> bool {
         self.mount.writable()

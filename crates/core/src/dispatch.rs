@@ -12,9 +12,10 @@ use futures::FutureExt as _;
 use wasmtime::component::{Val, types};
 
 use crate::chain::{ChainCtx, ChainPolicy};
+use crate::error::Error;
 use crate::host::{Backends, FutureResult};
 use crate::invoke::{FreshCall, call_fresh};
-use crate::mount::Mount;
+use crate::mount::{Mount, Reach};
 use crate::registry::{Guest, GuestId};
 use crate::runtime::Runtime;
 use crate::value::handle_kind;
@@ -123,6 +124,16 @@ pub trait Dispatcher: Send + Sync + 'static {
         args: Vec<Val>,
     ) -> FutureResult<Vec<Val>>;
 
+    /// Check a proposed lend against the target's standing mounts without loading it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::Denied`](crate::ErrorKind::Denied) if the dispatcher
+    /// does not support lending or the name or directory is already reached.
+    fn check_mount_lend(&self, _target: &GuestId, _mount: &Mount) -> Result<(), Error> {
+        Err(Error::denied("this dispatcher does not support lent mounts"))
+    }
+
     /// Call the target with invocation-local directory lends.
     ///
     /// The lends apply only to the callee of this call. Implementations that
@@ -145,6 +156,17 @@ pub trait Dispatcher: Send + Sync + 'static {
 }
 
 impl<B: Backends> Dispatcher for crate::runtime::RuntimeDispatcher<B> {
+    fn check_mount_lend(&self, target: &GuestId, mount: &Mount) -> Result<(), Error> {
+        let runtime = self.runtime();
+        let registry = runtime.registry();
+        if let Some(guest) = registry.get(target) {
+            return Reach::check_lend(guest.resources().mounts.entries(), mount);
+        }
+        registry.declared(target).map_or(Ok(()), |source| {
+            Reach::check_lend(Reach::new(runtime.mounts(), source.grants()).entries(), mount)
+        })
+    }
+
     fn invoke(
         &self, caller: ChainCtx, target: GuestId, interface: Option<String>, func: String,
         args: Vec<Val>,

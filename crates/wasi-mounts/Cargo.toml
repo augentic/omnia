@@ -24,5 +24,7 @@ wasmtime-wasi.workspace = true
 [dev-dependencies]
 omnia = { path = "../omnia", features = ["link"] }
 omnia-test = { workspace = true, default-features = false, features = ["host"] }
+omnia-wasi-model.workspace = true
+omnia-wasi-otel.workspace = true
 test-programs.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
