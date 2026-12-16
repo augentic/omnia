@@ -94,7 +94,9 @@ Messaging is `topic("items.created", item_created)` on the same `Handlers`; topi
 
 ### Errors
 
-An HTTP handler's error is anything `IntoResponse`. An `omnia_sdk::Error` becomes the JSON `ErrorBody` (`{"error","message"}`) at its kind's status, the same envelope the command transport writes to stderr; `?` on an `anyhow::Error` or a `serde_json::Error` converts into it. The macros `bad_request!`, `not_found!`, `conflict!`, `server_error!`, and `bad_gateway!` build an error of their kind under its default code; `Error::bad_request(code, description)` and its siblings name the code, for a specification's own reason code (`"segment_unknown"`). `Error::kind` answers the `ErrorKind` a caller matches on. A domain error with its own wire shape (another status, another content type such as an XML fault) implements `IntoResponse` itself and delegates its host failures to `omnia_sdk::Error::into_response`. A malformed body or query is refused by axum's extractor before the handler runs (`400`, or `415` without `Content-Type: application/json`).
+An HTTP handler's error is anything `IntoResponse`. An `omnia_sdk::Error` becomes the JSON `ErrorBody` (`{"error","message","detail"?}`) at its kind's status. The command failure envelope adds the exit code and optional hint: `{"error","message","detail"?,"exit-code","hint"?}`. Use `Error::with_detail` to attach JSON a client can act on without parsing the message. The field is omitted if nothing was attached. Attach only data the client should see.
+
+`?` on an `anyhow::Error` or a `serde_json::Error` converts it into `omnia_sdk::Error`. The macros `bad_request!`, `not_found!`, `conflict!`, `server_error!`, and `bad_gateway!` build an error of their kind under its default code. `Error::bad_request(code, description)` and its siblings let you name the code, such as `"segment_unknown"`. `Error::kind` returns the `ErrorKind` a caller matches on. A domain error with its own wire shape (another status, another content type such as an XML fault) implements `IntoResponse` itself and delegates its host failures to `omnia_sdk::Error::into_response`. A malformed body or query is refused by axum's extractor before the handler runs (`400`, or `415` without `Content-Type: application/json`).
 
 ## HTTP handlers
 
@@ -297,7 +299,7 @@ A decode or handler error becomes a `Failure` envelope on stderr, in the same `F
 | `Conflict` | `conflict` | 5 | 409 |
 | clap usage error | — | 64 | — |
 
-As text the envelope is `error[<code>]: <message>` followed by `hint: <hint>` when a hint is attached; as JSON it is flat: `{"error","message","exit-code","hint"?}` (the hint key is omitted when absent). `error` and `message` are the transport-neutral `ErrorBody` — `Error::into_response` emits the same two fields as an `application/json` body at its kind's status — so a client reads one discriminant whether it reached the handler over HTTP or a shell. Usage errors exit 64 rather than clap's default 2, so exit 2 always means a `NotFound` envelope.
+As text the envelope is `error[<code>]: <message>` followed by `hint: <hint>` when a hint is attached. As JSON it is flat: `{"error","message","detail"?,"exit-code","hint"?}`. The `detail` and `hint` keys are omitted when absent. The `error`, `message`, and optional `detail` are the same `ErrorBody` that HTTP emits. Usage errors exit 64 rather than clap's default 2, so exit 2 always means a `NotFound` envelope.
 
 - Arguments after `--` on the host command line arrive as the command guest's argv (`args[0]` is the program name, supplied by the runtime). A guest the command calls or loads sees none, so it takes its input in the call.
 - The host runtime must be built with `mode: command` — see [Composing a Runtime](composing-a-runtime.md).

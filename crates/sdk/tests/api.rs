@@ -264,6 +264,22 @@ async fn error_body_json() {
 }
 
 #[test]
+fn error_body_optional_detail() {
+    let legacy = r#"{"error":"not_found","message":"no item 42"}"#;
+    let body: ErrorBody = serde_json::from_str(legacy).expect("decode two-field body");
+    assert_eq!(body.detail, None);
+
+    let explicit_null = serde_json::json!({
+        "error": "not_found",
+        "message": "no item 42",
+        "detail": null
+    });
+    let body: ErrorBody =
+        serde_json::from_value(explicit_null.clone()).expect("decode null detail");
+    assert_eq!(serde_json::to_value(body).expect("encode error body"), explicit_null);
+}
+
+#[test]
 fn error_kinds() {
     use omnia_sdk::RetryClass::{Permanent, Transient};
     use omnia_sdk::{Error, ErrorKind, bad_gateway, bad_request, conflict, server_error};
