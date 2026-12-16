@@ -4,7 +4,7 @@
 
 ## Requirements
 
-- The deployment links `omnia_wasi_mounts::WasiMounts` and enables Omnia's `link` feature. The guest loader is not required.
+- Enable Omnia's `link` feature. Import `omnia_wasi_mounts::WasiMounts` and add `WasiMounts: WasiMounts` to the `hosts:` map in `omnia::runtime!`. With manual wiring, call `deployment.host::<WasiMounts>()?`. Neither an external backend nor the guest loader is required.
 - The lender's `interfaces` grant includes `omnia:mounts` and the linked package it calls. Its `guests` grant reaches the target.
 - The lender holds the root preopen and may ask for write access only if that preopen is writable. The callee needs no new grant to receive the preopen. To use an interface such as `omnia:model`, it still needs that interface in its own grants.
 

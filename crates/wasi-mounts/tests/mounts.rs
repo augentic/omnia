@@ -1,6 +1,6 @@
 //! Directory lending through a real guest-to-guest call.
 
-use omnia::{ExitStatus, Grants, GuestEntry, ManifestSource};
+use omnia::{DeploymentBuilder, ExitStatus, Grants, GuestEntry, ManifestSource};
 use omnia_test::host::{Backends, Deployment, Lent, ScriptedModel, scratch};
 use omnia_wasi_model::WasiModel;
 use omnia_wasi_mounts::WasiMounts;
@@ -13,17 +13,31 @@ use self::{
 
 test_programs::foreach_mounts!();
 
-#[tokio::test]
-async fn mounts_lend_one_call() {
+mod lending_runtime {
+    use omnia_wasi_mounts::WasiMounts;
+    use omnia_wasi_otel::{OtelDefault, WasiOtel};
+
+    omnia::runtime!({
+        mode: command,
+        hosts: {
+            WasiMounts: WasiMounts,
+            WasiOtel: OtelDefault,
+        },
+    });
+}
+
+#[test]
+fn mounts_lend_one_call() {
     let project = scratch();
     std::fs::create_dir(project.path().join("work")).expect("creating working directory");
-    let status = Deployment::new()
+    let manifest = Deployment::new()
         .guest("lender", test_programs::MOUNTS_LEND_ONE_CALL)
         .command("lender")
         .entry(writer("writer", writer_grants().mounts(["project"])))
         .mount(project.mount_as("project", true))
-        .run_host::<WasiMounts, _>(Backends::defaults().await)
-        .await
+        .manifest()
+        .expect("building the lending manifest");
+    let status = lending_runtime::run(DeploymentBuilder::new().manifest(manifest))
         .expect("running lender and writer");
     assert_eq!(status, ExitStatus::SUCCESS);
     assert_eq!(

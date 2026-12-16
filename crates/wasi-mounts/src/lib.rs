@@ -3,9 +3,12 @@
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use omnia_core::{Backends, ErrorKind, Host, MountLend, StoreCtx};
+use omnia_core::{
+    Backends, Connect, ErrorKind, Grants, Host, HostCtx, MountLend, NoOptions, StoreCtx,
+};
 use omnia_wasi_types::{Error, types};
 use wasmtime::component::{Access, Accessor, HasData, Linker, Resource};
+use wasmtime_wasi::ResourceTable;
 use wasmtime_wasi::filesystem::Descriptor;
 
 use self::generated::omnia::mounts::lend;
@@ -37,8 +40,30 @@ mod generated {
 }
 
 /// Host-side service for lending preopens to a guest call.
-#[derive(Debug)]
+///
+/// In `runtime!`, use `WasiMounts: WasiMounts` to link it without an external backend.
+#[derive(Clone, Debug)]
 pub struct WasiMounts;
+
+impl Connect for WasiMounts {
+    type ConnectOptions = NoOptions;
+
+    fn connect_with(_options: NoOptions) -> impl Future<Output = anyhow::Result<Self>> {
+        std::future::ready(Ok(Self))
+    }
+}
+
+// Lending uses the store directly. This empty view lets runtime! wire it as
+// an explicit host without borrowing any backend state.
+impl HasData for WasiMounts {
+    type Data<'a> = ();
+}
+
+impl HostCtx for WasiMounts {
+    type Borrow<'a> = &'a Self;
+
+    fn view<'a>(_host: &'a Self, _table: &'a mut ResourceTable, _grants: &'a Arc<Grants>) {}
+}
 
 struct MountsData<B>(PhantomData<fn() -> B>);
 struct MountsView<'a, B>(&'a mut StoreCtx<B>);
