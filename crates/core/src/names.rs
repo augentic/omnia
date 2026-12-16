@@ -46,17 +46,6 @@ pub fn is_label_prefix(text: &str) -> bool {
     text.is_empty() || is_label(text) || text.strip_suffix('-').is_some_and(is_label)
 }
 
-// the pattern matching exactly the names both match, when any name does
-pub fn narrower<'a>(a: &'a str, b: &'a str) -> Option<&'a str> {
-    if covers(b, a) {
-        Some(a)
-    } else if covers(a, b) {
-        Some(b)
-    } else {
-        None
-    }
-}
-
 pub fn covers(outer: &str, inner: &str) -> bool {
     outer.strip_suffix('*').map_or(outer == inner, |prefix| {
         inner.strip_suffix('*').unwrap_or(inner).starts_with(prefix)
