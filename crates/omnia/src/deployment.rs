@@ -244,23 +244,22 @@ impl DeploymentBuilder {
         // open every preopen once, so a misconfigured mount fails at startup
         let mounts = Arc::new(MountRegistry::open(manifest.preopens())?);
 
+        #[cfg(feature = "loader")]
+        let plugins = manifest.plugins.take().unwrap_or_default();
+
         // W^X: a store a guest could write through a mount loads nothing
         #[cfg(feature = "loader")]
-        let store = match manifest.store_root() {
-            Some(root) => {
-                if let Some((mount, _)) = mounts.beneath(root, omnia_core::Mount::writable)? {
-                    bail!(
-                        "the package store {} lies beneath the writable mount `{}` at {}: a \
-                         guest could rewrite what the deployment loads",
-                        root.display(),
-                        mount.name,
-                        mount.host_path.display()
-                    );
-                }
-                Some(root.to_path_buf())
-            }
-            None => None,
-        };
+        if let Some(root) = plugins.store.as_deref()
+            && let Some((mount, _)) = mounts.beneath(root, omnia_core::Mount::writable)?
+        {
+            bail!(
+                "the package store {} lies beneath the writable mount `{}` at {}: a guest could \
+                 rewrite what the deployment loads",
+                root.display(),
+                mount.name,
+                mount.host_path.display()
+            );
+        }
 
         // embedded bytes load now, in parallel; a path or package loads at first use
         let (embedded, declared): (Vec<Source>, Vec<Source>) =
@@ -268,9 +267,6 @@ impl DeploymentBuilder {
         let guests =
             futures::future::try_join_all(embedded.iter().map(|source| source.load(&engine)))
                 .await?;
-
-        #[cfg(feature = "loader")]
-        let plugins = manifest.plugins.take().unwrap_or_default();
 
         Ok(Deployment {
             name,
@@ -283,12 +279,12 @@ impl DeploymentBuilder {
             #[cfg(feature = "link")]
             host_packages: BTreeSet::new(),
             mounts,
-            args: Arc::new(args),
+            args,
             mode: self.mode,
             command_guest: manifest.command_guest(),
             #[cfg(feature = "loader")]
             loader: Loader {
-                store,
+                store: plugins.store,
                 registry: None,
                 config: registry_config,
                 paths: plugins.paths,
@@ -331,7 +327,7 @@ pub struct Deployment<B: 'static> {
     #[cfg(feature = "link")]
     host_packages: BTreeSet<String>,
     mounts: Arc<MountRegistry>,
-    args: Arc<Vec<String>>,
+    args: Vec<String>,
     mode: Mode,
     command_guest: Option<GuestId>,
     #[cfg(feature = "loader")]
@@ -426,17 +422,37 @@ impl<B: Backends> Deployment<B> {
     pub async fn assemble(self, backends: B) -> Result<Runtime<B>> {
         let deployment = self;
         #[cfg(feature = "loader")]
-        let (deployment, loader) = deployment.with_loader_host()?;
+        let deployment = deployment.with_loader_host()?;
+        let Self {
+            name,
+            engine,
+            linker,
+            options,
+            guests,
+            declared,
+            routes,
+            #[cfg(feature = "link")]
+            host_packages,
+            mounts,
+            args,
+            mode: _,
+            command_guest,
+            #[cfg(feature = "loader")]
+            loader,
+            rust_log,
+            inherit,
+            stdio,
+        } = deployment;
         #[cfg(feature = "loader")]
-        let registry = loader.registry(deployment.options.package_max_bytes)?;
+        let registry = loader.registry(options.package_max_bytes)?;
 
         // name what reaches everything, so an operator sees what grants would
         // narrow, warning once another guest declares some
-        let boot = deployment.guests.iter().map(|guest| (&guest.id, &guest.grants));
-        let first_use = deployment.declared.iter().map(|source| (source.id(), source.grants()));
-        let guests = boot.chain(first_use);
-        let granted = guests.clone().any(|(_, grants)| !grants.is_all());
-        for (id, _) in guests.filter(|(_, grants)| grants.is_all()) {
+        let boot = guests.iter().map(|guest| (&guest.id, &guest.grants));
+        let first_use = declared.iter().map(|source| (source.id(), source.grants()));
+        let every = boot.chain(first_use);
+        let granted = every.clone().any(|(_, grants)| !grants.is_all());
+        for (id, _) in every.filter(|(_, grants)| grants.is_all()) {
             let reach = "guest is unrestricted: it reaches everything the deployment grants";
             if granted {
                 tracing::warn!(guest = %id, "{reach}");
@@ -454,30 +470,30 @@ impl<B: Backends> Deployment<B> {
 
         // host-mediated dispatch only with `link`
         let seam: Arc<dyn LinkSeam<B>> = cfg_select! {
-            feature = "link" => Arc::new(InProcessLinks::new(deployment.host_packages)),
+            feature = "link" => Arc::new(InProcessLinks::new(host_packages)),
             _ => Arc::new(omnia_core::NoLinks),
         };
 
         let runtime = Runtime::from_parts(RuntimeParts {
-            name: Arc::from(deployment.name),
-            engine: deployment.engine,
-            linker: deployment.linker,
-            options: deployment.options,
-            loaded: deployment.guests,
-            declared: deployment.declared,
-            routes: deployment.routes,
+            name: Arc::from(name),
+            engine,
+            linker,
+            options,
+            loaded: guests,
+            declared,
+            routes,
             seam,
-            args: deployment.args.to_vec(),
-            mounts: deployment.mounts,
+            args,
+            mounts,
             backends,
             packages: cfg_select! {
                 feature = "loader" => Some(registry),
                 _ => None,
             },
-            rust_log: deployment.rust_log,
-            inherit: deployment.inherit,
-            stdio: deployment.stdio,
-            command_guest: deployment.command_guest,
+            rust_log,
+            inherit,
+            stdio,
+            command_guest,
         })?;
 
         #[cfg(feature = "loader")]
@@ -487,12 +503,12 @@ impl<B: Backends> Deployment<B> {
     }
 
     // Linked beside WASI so wasmtime wires it only into worlds that import
-    // `omnia:plugins/loader`; `assemble` hands the registry to the runtime.
+    // `omnia:plugins/loader`. A method rather than a statement in `assemble`,
+    // which would then need a `mut` binding that only this feature uses.
     #[cfg(feature = "loader")]
-    fn with_loader_host(mut self) -> Result<(Self, Loader)> {
+    fn with_loader_host(mut self) -> Result<Self> {
         self.host::<WasiPlugins>().context("linking the guest loader host")?;
-        let loader = std::mem::take(&mut self.loader);
-        Ok((self, loader))
+        Ok(self)
     }
 }
 
@@ -508,18 +524,6 @@ cfg_select! {
             paths: Vec<String>,
             // what a guest loaded by path or package runs under, within its loader's
             grants: Grants,
-        }
-
-        impl Default for Loader {
-            fn default() -> Self {
-                Self {
-                    store: None,
-                    registry: None,
-                    config: None,
-                    paths: Vec::new(),
-                    grants: Grants::all(),
-                }
-            }
         }
 
         impl Loader {
