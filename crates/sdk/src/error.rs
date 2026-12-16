@@ -4,7 +4,8 @@ use std::error::Error as StdError;
 use std::iter;
 
 use http::StatusCode;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 use thiserror::Error;
 
 use crate::bindings::imports::omnia::types::types;
@@ -56,6 +57,7 @@ pub struct Error {
     retry_class: RetryClass,
     code: String,
     description: String,
+    detail: Option<Value>,
 }
 
 impl Error {
@@ -69,6 +71,7 @@ impl Error {
             retry_class: kind.retry_class(),
             code: code.into(),
             description: description.into(),
+            detail: None,
         }
     }
 
@@ -148,6 +151,21 @@ impl Error {
     #[must_use]
     pub const fn description(&self) -> &str {
         self.description.as_str()
+    }
+
+    /// Attach client-visible JSON detail to the error.
+    ///
+    /// This replaces any previous detail. Command text is unchanged.
+    #[must_use]
+    pub fn with_detail(mut self, detail: Value) -> Self {
+        self.detail = Some(detail);
+        self
+    }
+
+    /// Return the attached JSON detail, if any.
+    #[must_use]
+    pub const fn detail(&self) -> Option<&Value> {
+        self.detail.as_ref()
     }
 
     pub(crate) fn from_chain(error: &(dyn StdError + 'static)) -> Self {
@@ -378,6 +396,21 @@ pub struct ErrorBody {
 
     /// The human-readable error description.
     pub message: String,
+
+    /// The attached JSON detail, omitted when absent.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_detail",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub detail: Option<Value>,
+}
+
+// Only a missing field means no detail. An explicit null is a JSON value.
+fn deserialize_detail<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(deserializer).map(Some)
 }
 
 impl From<&Error> for ErrorBody {
@@ -385,6 +418,7 @@ impl From<&Error> for ErrorBody {
         Self {
             error: error.code().to_owned(),
             message: error.description().to_owned(),
+            detail: error.detail().cloned(),
         }
     }
 }

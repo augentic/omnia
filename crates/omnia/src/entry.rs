@@ -8,7 +8,7 @@ use std::env;
 use std::ffi::OsString;
 use std::process::ExitCode;
 
-use anyhow::anyhow;
+use anyhow::{Context as _, anyhow};
 
 pub use self::direct::{MainOptions, ManifestSource};
 use self::grammar::{CompilePlan, Plan, PlanError, RunSource};
@@ -33,14 +33,29 @@ where
     B: ConnectAll,
     H: Wiring<B>,
 {
-    match plan(options) {
-        Ok(Planned::Run(plan)) => crate::lifecycle::drive_main::<B, H>(plan.into_builder()).await,
-        Ok(Planned::Compile(plan)) => match compile(plan) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => crate::lifecycle::report(&error),
-        },
-        Err(error) => crate::lifecycle::report(&error),
+    try_main::<B, H>(options).await.unwrap_or_else(|error| report(&error))
+}
+
+async fn try_main<B, H>(options: MainOptions) -> anyhow::Result<ExitCode>
+where
+    B: ConnectAll,
+    H: Wiring<B>,
+{
+    match plan(options)? {
+        Planned::Run(plan) => {
+            let deployment = plan.into_builder().build::<B>().await.context("building runtime")?;
+            crate::run::<B, H>(deployment).await.map(ExitCode::from)
+        }
+        Planned::Compile(plan) => compile(plan).map(|()| ExitCode::SUCCESS),
     }
+}
+
+// The fatal-error path of a generated `main`: the deployment is not up, or
+// never came up, so stderr is the one channel a subscriber may not be on.
+#[expect(clippy::print_stderr, reason = "the fatal-error channel, with or without a subscriber")]
+fn report(error: &anyhow::Error) -> ExitCode {
+    eprintln!("{error:#}");
+    ExitCode::FAILURE
 }
 
 fn plan(options: MainOptions) -> anyhow::Result<Planned> {

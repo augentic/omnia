@@ -154,13 +154,10 @@ impl Router {
     pub fn layer<L>(mut self, layer: L) -> Self
     where
         L: tower::Layer<axum::routing::Route> + Clone + Send + Sync + 'static,
-        L::Service:
-            tower::Service<::http::Request<axum::body::Body>> + Clone + Send + Sync + 'static,
-        <L::Service as tower::Service<::http::Request<axum::body::Body>>>::Response:
-            axum::response::IntoResponse + 'static,
-        <L::Service as tower::Service<::http::Request<axum::body::Body>>>::Error:
-            Into<std::convert::Infallible> + 'static,
-        <L::Service as tower::Service<::http::Request<axum::body::Body>>>::Future: Send + 'static,
+        L::Service: tower::Service<Request> + Clone + Send + Sync + 'static,
+        <L::Service as tower::Service<Request>>::Response: IntoResponse + 'static,
+        <L::Service as tower::Service<Request>>::Error: Into<Infallible> + 'static,
+        <L::Service as tower::Service<Request>>::Future: Send + 'static,
     {
         self.http = self.http.layer(layer);
         self
