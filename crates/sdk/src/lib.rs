@@ -16,6 +16,7 @@ pub mod keyvalue;
 mod lend;
 pub mod messaging;
 pub mod model;
+pub mod mounts;
 pub mod otel;
 pub mod plugins;
 pub mod sql;

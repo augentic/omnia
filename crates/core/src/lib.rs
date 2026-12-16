@@ -30,7 +30,7 @@ pub use {anyhow, tokio, wasmtime, wasmtime_wasi};
 
 pub use self::chain::{ChainCtx, ChainPolicy};
 pub use self::digest::Digest;
-pub use self::dispatch::Dispatcher;
+pub use self::dispatch::{CallMounts, Dispatcher};
 pub use self::egress::host_pattern;
 pub use self::error::{Error, ErrorKind, PoolResource};
 pub use self::extensions::Extensions;
@@ -50,5 +50,5 @@ pub use self::runtime::{
 };
 pub use self::seam::{LinkSeam, NoLinks};
 pub use self::source::{LoadedGuest, RegistrySource, Source, SourceSpec, Verified};
-pub use self::store::{Stdio, StoreCtx};
+pub use self::store::{MountLend, Stdio, StoreCtx};
 pub use self::telemetry::Telemetry;

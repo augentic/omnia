@@ -20,6 +20,7 @@ Reference for the `omnia:*` WIT packages Omnia publishes to the `omnia.host` was
 | `omnia:keyvalue` | `0.1.0` | [`crates/wasi-keyvalue/wit`](../../crates/wasi-keyvalue/wit/keyvalue.wit) |
 | `omnia:messaging` | `0.1.0` | [`crates/wasi-messaging/wit`](../../crates/wasi-messaging/wit/messaging.wit) |
 | `omnia:model` | `0.1.0` | [`crates/wasi-model/wit`](../../crates/wasi-model/wit/model.wit) |
+| [`omnia:mounts`](mounts.md) | `0.1.0` | [`crates/wasi-mounts/wit`](../../crates/wasi-mounts/wit/mounts.wit) |
 | `omnia:otel` | `0.1.0` | [`crates/wasi-otel/wit`](../../crates/wasi-otel/wit/otel.wit) |
 | `omnia:plugins` | `0.1.0` | [`crates/plugin/wit`](../../crates/plugin/wit/plugins.wit) |
 | `omnia:sql` | `0.1.0` | [`crates/wasi-sql/wit`](../../crates/wasi-sql/wit/sql.wit) |
@@ -27,7 +28,7 @@ Reference for the `omnia:*` WIT packages Omnia publishes to the `omnia.host` was
 | `omnia:vcs` | `0.1.0` | [`crates/wasi-vcs/wit`](../../crates/wasi-vcs/wit/vcs.wit) |
 | `omnia:websocket` | `0.1.0` | [`crates/wasi-websocket/wit`](../../crates/wasi-websocket/wit/websocket.wit) |
 
-- Every package but `omnia:types` takes its `error` from `omnia:types/types`. `omnia:model` and `omnia:vcs` also use `wasi:filesystem` and `wasi:clocks` 0.3.2, which `wasi.dev` serves.
+- Every package but `omnia:types` takes its `error` from `omnia:types/types`. `omnia:model`, `omnia:mounts`, and `omnia:vcs` also use `wasi:filesystem` and its dependency `wasi:clocks` at 0.3.2, which `wasi.dev` serves.
 - A package carries its unstable interfaces under their `@unstable` gates. A consumer that enables no feature binds the stable interfaces alone, and one that enables a gate (`--features`, or `--all-features` as every host does) binds that interface too. [WASI Interfaces](wasi-interfaces.md) lists the gates.
 - A release's description is the first paragraph of its package docs. Its license, source, homepage, and authors are its crate's.
 
@@ -39,7 +40,7 @@ Reference for the `omnia:*` WIT packages Omnia publishes to the `omnia.host` was
 { "preferredProtocol": "oci", "oci": { "registry": "ghcr.io", "namespacePrefix": "augentic/" } }
 ```
 
-Route the `omnia` namespace in a wasm-pkg configuration, either `~/.config/wasm-pkg/config.toml` or a file passed with `--config`. A file passed with `--config` gets none of wkg's default routes, so it routes `wasi` too, for the `wasi:*` packages `omnia:model` and `omnia:vcs` use:
+Route the `omnia` namespace in a wasm-pkg configuration, either `~/.config/wasm-pkg/config.toml` or a file passed with `--config`. A file passed with `--config` gets none of wkg's default routes, so it routes `wasi` too, for packages that depend on `wasi:*`:
 
 ```toml
 [namespace_registries]

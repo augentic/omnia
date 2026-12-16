@@ -8,7 +8,7 @@ use anyhow::{Context as _, Result, bail, ensure};
 use omnia_core::wasmtime::component::types::{ComponentExtern, ComponentInstance, ComponentItem};
 use omnia_core::wasmtime::component::{Component, InstancePre, Linker, Type, Val, types};
 use omnia_core::wasmtime::{self, Engine};
-use omnia_core::{ChainCtx, Dispatcher, Grants, GuestId, StoreCtx};
+use omnia_core::{CallMounts, ChainCtx, Dispatcher, Grants, GuestId, StoreCtx};
 
 use super::InProcessLinks;
 
@@ -57,7 +57,7 @@ fn define_relays<B: Send + 'static>(
             interface.func_new_concurrent(func, move |accessor, _, params, results| {
                 let interface_name = Arc::clone(&interface_name);
                 let func_name = Arc::clone(&func_name);
-                let origin = accessor.with(|mut access| Origin::of(access.data_mut()));
+                let origin = accessor.with(|mut access| Origin::of(access.data_mut(), params));
                 Box::pin(async move {
                     relay(origin, &interface_name, &func_name, params, results)
                         .await
@@ -68,7 +68,7 @@ fn define_relays<B: Send + 'static>(
             interface.func_new_async(func, move |store, _, params, results| {
                 let interface_name = Arc::clone(&interface_name);
                 let func_name = Arc::clone(&func_name);
-                let origin = Origin::of(store.data());
+                let origin = Origin::of(store.data(), params);
                 Box::new(async move {
                     relay(origin, &interface_name, &func_name, params, results)
                         .await
@@ -100,15 +100,25 @@ struct Origin {
     grants: Arc<Grants>,
     chain: ChainCtx,
     dispatcher: Arc<dyn Dispatcher>,
+    target: Option<(GuestId, CallMounts)>,
 }
 
 impl Origin {
-    fn of<B>(data: &StoreCtx<B>) -> Self {
+    fn of<B>(data: &StoreCtx<B>, params: &[Val]) -> Self {
+        let target = match params.first() {
+            Some(Val::String(target)) => {
+                let target = GuestId::from(target.as_str());
+                let mounts = data.call_mounts(&target);
+                Some((target, mounts))
+            }
+            _ => None,
+        };
         Self {
             guest: data.guest().clone(),
             grants: data.grants(),
             chain: data.chain(),
             dispatcher: data.dispatcher(),
+            target,
         }
     }
 }
@@ -126,16 +136,16 @@ async fn relay(
         grants,
         chain,
         dispatcher,
+        target,
     } = origin;
 
-    let Some(Val::String(target)) = params.first() else {
+    let Some((target, mounts)) = target else {
         bail!(
             "call to `{interface}/{func}` must carry a leading string identity argument, found \
              {:?}",
             params.first()
         );
     };
-    let target = GuestId::from(target.as_str());
     ensure!(
         grants.allows_guest(target.as_str()),
         "guest `{guest}` may not call `{target}` (call to `{interface}/{func}`): its grants \
@@ -143,7 +153,14 @@ async fn relay(
     );
 
     let out = dispatcher
-        .invoke(chain, target.clone(), Some(interface.to_owned()), func.to_owned(), params.to_vec())
+        .invoke_with_mounts(
+            chain,
+            target.clone(),
+            Some(interface.to_owned()),
+            func.to_owned(),
+            params.to_vec(),
+            mounts,
+        )
         .await?;
     ensure!(
         out.len() == results.len(),
