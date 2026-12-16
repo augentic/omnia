@@ -318,11 +318,6 @@ impl<B: 'static> Registry<B> {
         self.declared.get(id)
     }
 
-    #[must_use]
-    pub(crate) fn is_declared(&self, id: &GuestId) -> bool {
-        self.declared.contains_key(id)
-    }
-
     // identity-sorted by the `BTreeMap`, so per-trigger capability and
     // ambiguity errors are stable across runs
     pub(crate) fn guests(&self) -> impl ExactSizeIterator<Item = Arc<Guest<B>>> {

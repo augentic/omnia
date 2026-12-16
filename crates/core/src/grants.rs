@@ -91,9 +91,8 @@ struct MountGrants {
 
 impl MountGrants {
     fn meet(inner: Option<&Self>, outer: Option<&Self>) -> Option<Self> {
-        let meet_list = |list: fn(&Self) -> &[String]| {
-            meet(inner.map(list), outer.map(list), names::narrower, names::covers)
-        };
+        let meet_list =
+            |list: fn(&Self) -> &[String]| meet(inner.map(list), outer.map(list), names::covers);
         Some(Self {
             reach: meet_list(|mounts| mounts.reach.as_slice())?,
             write: meet_list(|mounts| mounts.write.as_slice())?,
@@ -286,17 +285,12 @@ impl Grants {
     #[must_use]
     pub fn within(&self, outer: &Self) -> Self {
         let meet_names = |inner: &Option<Vec<String>>, outer: &Option<Vec<String>>| {
-            meet(inner.as_deref(), outer.as_deref(), names::narrower, names::covers)
+            meet(inner.as_deref(), outer.as_deref(), names::covers)
         };
         Self {
             env: meet_names(&self.env, &outer.env),
             mounts: MountGrants::meet(self.mounts.as_ref(), outer.mounts.as_ref()),
-            hosts: meet(
-                self.hosts.as_deref(),
-                outer.hosts.as_deref(),
-                egress::narrower_host,
-                egress::covers_host,
-            ),
+            hosts: meet(self.hosts.as_deref(), outer.hosts.as_deref(), egress::covers_host),
             guests: meet_names(&self.guests, &outer.guests),
             interfaces: meet_names(&self.interfaces, &outer.interfaces),
         }
@@ -323,7 +317,8 @@ impl Grants {
     pub fn validate(&self, mounts: &[&str], inherit: &[String]) -> Result<()> {
         for entry in self.env.iter().flatten() {
             crate::env::pattern(entry).map_err(|error| anyhow!("`env` entry {error}"))?;
-            if !inherit.iter().any(|inherited| names::narrower(entry, inherited).is_some()) {
+            if !inherit.iter().any(|inherited| narrower(names::covers, entry, inherited).is_some())
+            {
                 bail!("`env` entry `{entry}` reaches no variable the deployment inherits");
             }
         }
@@ -378,15 +373,15 @@ fn allows(list: Option<&[String]>, name: &str) -> bool {
 // two patterns meet in the narrower of them, or not at all, so the meeting of
 // two lists is exact
 fn meet(
-    inner: Option<&[String]>, outer: Option<&[String]>,
-    narrower: for<'a> fn(&'a str, &'a str) -> Option<&'a str>, covers: fn(&str, &str) -> bool,
+    inner: Option<&[String]>, outer: Option<&[String]>, covers: fn(&str, &str) -> bool,
 ) -> Option<Vec<String>> {
     let met: Vec<&str> = match (inner, outer) {
         (None, None) => return None,
         (Some(list), None) | (None, Some(list)) => list.iter().map(String::as_str).collect(),
-        (Some(inner), Some(outer)) => {
-            inner.iter().flat_map(|a| outer.iter().filter_map(move |b| narrower(a, b))).collect()
-        }
+        (Some(inner), Some(outer)) => inner
+            .iter()
+            .flat_map(|a| outer.iter().filter_map(move |b| narrower(covers, a, b)))
+            .collect(),
     };
     let mut list = None;
     add(
@@ -396,6 +391,17 @@ fn meet(
             .filter(|entry| !met.iter().any(|other| other != entry && covers(other, entry))),
     );
     list
+}
+
+// the pattern matching exactly what both match, when anything matches both
+fn narrower<'a>(covers: fn(&str, &str) -> bool, a: &'a str, b: &'a str) -> Option<&'a str> {
+    if covers(b, a) {
+        Some(a)
+    } else if covers(a, b) {
+        Some(b)
+    } else {
+        None
+    }
 }
 
 // `*`, a guest name, or a prefix of one that ends in `*`, with no other `*`

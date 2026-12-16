@@ -61,17 +61,6 @@ pub fn covers_host(outer: &str, inner: &str) -> bool {
         )
 }
 
-// domains nest, so two patterns meet in the narrower of them, or not at all
-pub fn narrower_host<'a>(a: &'a str, b: &'a str) -> Option<&'a str> {
-    if covers_host(b, a) {
-        Some(a)
-    } else if covers_host(a, b) {
-        Some(b)
-    } else {
-        None
-    }
-}
-
 fn at_or_beneath(host: &str, domain: &str) -> bool {
     host.eq_ignore_ascii_case(domain)
         || host.len().checked_sub(domain.len() + 1).is_some_and(|dot| {

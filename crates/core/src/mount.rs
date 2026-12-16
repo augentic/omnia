@@ -184,14 +184,6 @@ impl MountRegistry {
         &self.entries
     }
 
-    /// The deployment mount whose directory identity matches `(dev, ino)`, if any.
-    ///
-    /// This lookup does not restrict the result to a guest's grants.
-    #[must_use]
-    pub fn match_identity(&self, dev: u64, ino: u64) -> Option<&Mount> {
-        self.entries.iter().find(|entry| entry.identity == (dev, ino)).map(AsRef::as_ref)
-    }
-
     /// The nearest mount `keep` admits that `path` lies at or beneath, with
     /// the rest of `path` below that mount's root.
     ///
@@ -211,20 +203,13 @@ impl MountRegistry {
         &self, path: &Path, keep: impl Fn(&Mount) -> bool,
     ) -> Result<Option<(&Mount, PathBuf)>> {
         Ok(Lineage::of(path)?
-            .beneath(&self.entries, |mount| mount.identity, |mount| keep(mount))
+            .beneath(&self.entries, |mount| keep(mount))
             .map(|(mount, rest)| (mount.as_ref(), rest)))
     }
 
-    /// The `(device, inode)` identity of `path`'s nearest existing ancestor
-    /// (`path` itself when it exists) and of every directory above it,
-    /// nearest first. A relative `path` is placed against the current
-    /// directory.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if no ancestor of `path` exists, or one cannot be
-    /// identified.
-    pub fn ancestry(path: &Path) -> Result<Vec<(u64, u64)>> {
+    // the identity of `path`'s nearest existing ancestor and of every
+    // directory above it
+    fn ancestry(path: &Path) -> Result<Vec<(u64, u64)>> {
         Ok(Lineage::of(path)?.dirs.into_iter().map(|(_, identity)| identity).collect())
     }
 }
@@ -284,7 +269,7 @@ impl Reach {
     pub fn beneath(
         &self, path: &Path, keep: impl Fn(&ReachedMount) -> bool,
     ) -> Result<Option<(&ReachedMount, PathBuf)>> {
-        Ok(Lineage::of(path)?.beneath(&self.entries, |mount| mount.identity, keep))
+        Ok(Lineage::of(path)?.beneath(&self.entries, keep))
     }
 }
 
@@ -346,12 +331,11 @@ struct Lineage {
 }
 
 impl Lineage {
-    fn beneath<'a, T>(
-        &self, entries: &'a [T], identity: impl Fn(&T) -> (u64, u64), keep: impl Fn(&T) -> bool,
+    fn beneath<'a, T: Deref<Target = Mount>>(
+        &self, entries: &'a [T], keep: impl Fn(&T) -> bool,
     ) -> Option<(&'a T, PathBuf)> {
         for (dir, id) in &self.dirs {
-            if let Some(mount) = entries.iter().find(|mount| identity(mount) == *id && keep(mount))
-            {
+            if let Some(mount) = entries.iter().find(|mount| mount.identity == *id && keep(mount)) {
                 let rest = self.resolved.strip_prefix(dir).unwrap_or(&self.resolved);
                 return Some((mount, rest.to_path_buf()));
             }
