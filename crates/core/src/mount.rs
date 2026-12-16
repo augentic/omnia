@@ -190,6 +190,9 @@ impl MountRegistry {
     /// and read-only mounts count. The answer describes the directories as
     /// resolved during the check.
     ///
+    /// Only the ancestry of the resolved paths is compared. A separate bind
+    /// mount of a subdirectory can hide its common ancestry.
+    ///
     /// # Errors
     ///
     /// Returns an [`anyhow::Error`] if the directory is invalid or cannot be

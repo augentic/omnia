@@ -183,6 +183,9 @@ impl Place {
     /// Read-only mounts and mounts the guest cannot reach count. This check
     /// grants no access and does not protect against later filesystem changes.
     ///
+    /// A separate bind mount of a subdirectory can hide overlap that is not
+    /// visible along the resolved paths.
+    ///
     /// # Errors
     ///
     /// Returns [`BackendError::Other`] if the input is invalid or the overlap
