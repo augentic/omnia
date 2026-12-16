@@ -396,6 +396,16 @@ path = "programs/mount/held.rs"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "mounts_lend_one_call"
+path = "programs/mounts/lend_one_call.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "mounts_writer"
+path = "programs/mounts/writer.rs"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "otel_axum_handler"
 path = "programs/otel/axum_handler.rs"
 crate-type = ["cdylib"]

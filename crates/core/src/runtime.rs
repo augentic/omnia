@@ -587,6 +587,7 @@ impl<B: Backends> Runtime<B> {
                 dispatcher: Arc::clone(&self.dispatcher),
                 chain,
                 mounts: Arc::clone(&resources.mounts),
+                lends: Vec::new(),
                 extensions: self.inner.extensions.clone(),
             },
             backends: self.inner.backends.clone(),

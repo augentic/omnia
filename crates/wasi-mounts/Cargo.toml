@@ -1,0 +1,28 @@
+[package]
+name = "omnia-wasi-mounts"
+description = "Invocation-local directory lending for Omnia guests"
+readme = "README.md"
+authors.workspace = true
+categories.workspace = true
+edition.workspace = true
+keywords.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+omnia-core.workspace = true
+omnia-wasi-types.workspace = true
+wasmtime.workspace = true
+wasmtime-wasi.workspace = true
+
+[dev-dependencies]
+omnia = { path = "../omnia", features = ["link"] }
+omnia-test = { workspace = true, default-features = false, features = ["host"] }
+test-programs.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }

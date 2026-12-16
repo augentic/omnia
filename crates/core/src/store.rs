@@ -7,15 +7,26 @@
 mod preopens;
 
 use std::fmt;
-use std::sync::Arc;
+use std::io::ErrorKind as IoKind;
+use std::sync::{Arc, Weak};
 
 use anyhow::Result;
 use wasmtime::StoreLimits;
-use wasmtime::component::Linker;
+use wasmtime::component::{Linker, Resource, ResourceTableError};
 use wasmtime_wasi::cli::StdoutStream;
+use wasmtime_wasi::filesystem::Descriptor;
 use wasmtime_wasi::{ResourceTable, WasiCtx, WasiCtxView, WasiView};
 
-use crate::{ChainCtx, Dispatcher, Extensions, Grants, GuestId, HostCtx, Provides, Reach};
+use crate::{
+    CallMounts, ChainCtx, Dispatcher, Error, Extensions, Grants, GuestId, HostCtx, Mount, Provides,
+    Reach, plain_subpath,
+};
+
+/// A directory lend that lives as long as its guest resource.
+pub struct MountLend {
+    target: GuestId,
+    mount: Arc<Mount>,
+}
 
 /// Where every guest's stdout and stderr go when a deployment redirects
 /// them: one shared stream pair, each store opening a fresh writer onto it.
@@ -63,6 +74,9 @@ pub struct StoreBase {
     // the mounts the store's preopens serve, which a lent descriptor is
     // matched back to by directory identity
     pub(crate) mounts: Arc<Reach>,
+    // The resource table owns the lends. A call snapshots the mounts, not the
+    // handles that determine which lends are still live.
+    pub(crate) lends: Vec<Weak<MountLend>>,
     pub(crate) extensions: Extensions,
 }
 
@@ -111,11 +125,93 @@ impl<B> StoreCtx<B> {
 
     /// The current invocation's resolved mount access.
     ///
-    /// Shared with the guest's other invocations. A lent filesystem descriptor
-    /// is matched against this list, not the deployment's complete registry.
+    /// Includes standing mounts and any mounts lent to this particular call.
+    /// A filesystem descriptor is matched against this list.
     #[must_use]
     pub fn mounts(&self) -> Arc<Reach> {
         Arc::clone(&self.base.mounts)
+    }
+
+    /// Lend a directory beneath a held preopen to calls from this invocation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] if the guest cannot call the target, the mount does
+    /// not grant the requested access, or the directory cannot be opened.
+    pub fn lend_mount(
+        &mut self, root: &Resource<Descriptor>, subpath: &str, target: GuestId, name: String,
+        writable: bool,
+    ) -> Result<Resource<Arc<MountLend>>, Error> {
+        if !self.base.grants.allows_guest(target.as_str()) {
+            return Err(Error::denied(format!("the lender's grants do not reach `{target}`")));
+        }
+        if !plain_subpath(&name) || name.contains('/') {
+            return Err(Error::invalid("the lent mount name must be a single path component"));
+        }
+        if !subpath.is_empty() && !plain_subpath(subpath) {
+            return Err(Error::invalid("the lent subpath must be a plain relative path"));
+        }
+        let descriptor = self.base.table.get(root).map_err(|err| Error::other(err.to_string()))?;
+        let Descriptor::Dir(dir) = descriptor else {
+            return Err(Error::denied("the lend root must be a directory"));
+        };
+        let mount = self
+            .base
+            .mounts
+            .lookup(&dir.dir)
+            .map_err(|err| Error::other(err.to_string()))?
+            .ok_or_else(|| Error::denied("the lend root must be a reached mount"))?;
+        if writable && !mount.writable() {
+            return Err(Error::denied("the lend root is read-only"));
+        }
+        let opened =
+            if subpath.is_empty() { mount.dir.try_clone() } else { mount.dir.open_dir(subpath) }
+                .map_err(|err| match err.kind() {
+                    IoKind::NotFound | IoKind::NotADirectory => Error::not_found(err.to_string()),
+                    IoKind::PermissionDenied => Error::denied(err.to_string()),
+                    _ => Error::other(err.to_string()),
+                })?;
+        let mount = Mount::from_open(name, mount.host_path.join(subpath), opened, writable)
+            .map_err(|err| Error::other(format!("{err:#}")))?;
+        self.base.lends.retain(|lend| lend.strong_count() != 0);
+        if self.base.lends.iter().filter_map(Weak::upgrade).any(|lend| {
+            lend.target == target
+                && (lend.mount.name == mount.name || lend.mount.identity == mount.identity)
+        }) {
+            return Err(Error::denied("the target already has a lend of this name or directory"));
+        }
+        let lend = Arc::new(MountLend {
+            target,
+            mount: Arc::new(mount),
+        });
+        self.base.lends.push(Arc::downgrade(&lend));
+        self.base.table.push(lend).map_err(|err| Error::other(err.to_string()))
+    }
+
+    /// End a lend for subsequent calls.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ResourceTableError`] when the resource cannot be removed.
+    pub fn drop_mount_lend(
+        &mut self, lend: Resource<Arc<MountLend>>,
+    ) -> Result<(), ResourceTableError> {
+        self.base.table.delete(lend)?;
+        Ok(())
+    }
+
+    /// Snapshot this invocation's live lends for `target`.
+    #[must_use]
+    pub fn call_mounts(&self, target: &GuestId) -> CallMounts {
+        CallMounts(
+            self.base
+                .lends
+                .iter()
+                .filter_map(Weak::upgrade)
+                .filter(|lend| lend.target == *target)
+                .map(|lend| Arc::clone(&lend.mount))
+                .collect(),
+        )
     }
 
     /// A handle to the store's host->guest dispatcher, for host-mediated
@@ -143,10 +239,9 @@ impl<B> StoreCtx<B> {
 impl<B: Send + 'static> StoreCtx<B> {
     /// Link the WASI interfaces every guest imports into `linker`.
     ///
-    /// Each store's `wasi:filesystem` preopens are the directories its
-    /// [`mounts`](Self::mounts) opened at startup. A store never reopens a
-    /// mount's path, so a guest that replaces a mount's directory on the host
-    /// cannot redirect what the next store preopens.
+    /// Each store's `wasi:filesystem` preopens use the open directories in its
+    /// [`mounts`](Self::mounts). Moving or replacing their paths does not
+    /// redirect a preopen.
     ///
     /// # Errors
     ///

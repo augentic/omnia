@@ -82,3 +82,15 @@ world anonymous {
 world caller {
     import ops;
 }
+
+interface workspace {
+    write: async func(target: string, lent: bool);
+}
+
+world lender {
+    import workspace;
+}
+
+world writer {
+    export workspace;
+}

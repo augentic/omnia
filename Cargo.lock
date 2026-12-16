@@ -2566,6 +2566,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "omnia-wasi-mounts"
+version = "0.40.0"
+dependencies = [
+ "anyhow",
+ "omnia",
+ "omnia-core",
+ "omnia-test",
+ "omnia-wasi-types",
+ "test-programs",
+ "tokio",
+ "wasmtime",
+ "wasmtime-wasi",
+]
+
+[[package]]
 name = "omnia-wasi-otel"
 version = "0.40.0"
 dependencies = [
