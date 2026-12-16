@@ -21,7 +21,6 @@ pub fn is_host(interface: &str) -> bool {
     ["wasi:", "omnia:"].iter().any(|namespace| interface.starts_with(namespace))
 }
 
-#[derive(Default)]
 pub struct InProcessLinks {
     host_packages: BTreeSet<String>,
 }

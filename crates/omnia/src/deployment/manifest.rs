@@ -285,19 +285,13 @@ impl Manifest {
     // `~/` alone, never `~user/`, so a deployment names the operator's home
     // without knowing it
     pub(super) fn expand_home(&mut self) -> Result<()> {
-        let mut home = None;
-        let mut expand = |path: &mut PathBuf| -> Result<()> {
+        let expand = |path: &mut PathBuf| -> Result<()> {
             let Ok(rest) = path.strip_prefix("~") else {
                 return Ok(());
             };
-            let home =
-                match &home {
-                    Some(home) => home,
-                    None => home.insert(std::env::var_os("HOME").map(PathBuf::from).with_context(
-                        || format!("expanding `{}`: HOME is unset", path.display()),
-                    )?),
-                };
-            *path = home.join(rest);
+            let home = std::env::var_os("HOME")
+                .with_context(|| format!("expanding `{}`: HOME is unset", path.display()))?;
+            *path = PathBuf::from(home).join(rest);
             Ok(())
         };
         for mount in &mut self.mounts {
@@ -322,12 +316,6 @@ impl Manifest {
                 RegistryConfig::Contents(contents) => Ok(contents.to_string()),
             })
             .transpose()
-    }
-
-    #[cfg(feature = "loader")]
-    #[must_use]
-    pub(super) fn store_root(&self) -> Option<&Path> {
-        self.plugins.as_ref().and_then(|plugins| plugins.store.as_deref())
     }
 
     #[must_use]

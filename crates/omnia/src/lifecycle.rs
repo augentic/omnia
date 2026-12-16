@@ -1,14 +1,12 @@
 //! Deployment lifecycle: [`ConnectAll`], [`Wiring`], [`run`], and [`run_with`].
 
-use std::future::Future;
 use std::pin::pin;
-use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
 use omnia_core::{Backends, ExitStatus, LevelFilter, Runtime, WeakRuntime, telemetry};
 
-use crate::{Deployment, DeploymentBuilder};
+use crate::Deployment;
 
 /// A backend bundle that connects itself from the environment, for the
 /// generated `main` to thread into [`Runtime`].
@@ -86,31 +84,7 @@ pub trait Wiring<B: Backends> {
     fn link(deployment: &mut Deployment<B>) -> Result<()>;
 
     /// Run every declared long-lived trigger server concurrently.
-    fn serve(runtime: &Runtime<B>) -> impl std::future::Future<Output = Result<()>> + Send;
-}
-
-pub async fn drive_main<B, H>(builder: DeploymentBuilder) -> ExitCode
-where
-    B: ConnectAll,
-    H: Wiring<B>,
-{
-    match async {
-        let deployment = builder.build::<B>().await.context("building runtime")?;
-        run::<B, H>(deployment).await
-    }
-    .await
-    {
-        Ok(status) => status.into(),
-        Err(error) => report(&error),
-    }
-}
-
-// The fatal-error path of a generated `main`: the deployment is not up, or
-// never came up, so stderr is the one channel a subscriber may not be on.
-#[expect(clippy::print_stderr, reason = "the fatal-error channel, with or without a subscriber")]
-pub fn report(error: &anyhow::Error) -> ExitCode {
-    eprintln!("{error:#}");
-    ExitCode::FAILURE
+    fn serve(runtime: &Runtime<B>) -> impl Future<Output = Result<()>> + Send;
 }
 
 /// Connect backends, bootstrap the runtime, then run command mode or every trigger server.
