@@ -196,10 +196,11 @@ impl Program {
             .expect("globals augmented on command");
         let (name, sub_matches) = matches.subcommand().expect("subcommand_required is enabled");
         let entry = self.commands.routes.get(name).expect("matched subcommand is registered");
-        let mut projector = Command::new(metadata, globals.format);
-        if let Some(hint) = &self.hint {
-            projector.hint = Some(Arc::clone(hint));
-        }
+        let projector = Command {
+            metadata,
+            format: globals.format,
+            hint: self.hint.clone(),
+        };
         let span = tracing::info_span!(
             "handler",
             request_id = metadata.request_id.as_deref(),
@@ -259,6 +260,7 @@ impl Handlers {
         I: clap::Args + Send + 'static,
         M: 'static,
     {
+        // `I` may rename the command it augments, so the name is checked as given
         let name = name.into();
         assert!(!name.is_empty(), "command name cannot be empty");
         let command = I::augment_args(clap::Command::new(name));

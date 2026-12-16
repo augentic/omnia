@@ -491,6 +491,38 @@ fn duplicate_command() {
     let _handlers = Handlers::new().command("greet", greet).command("greet", greet);
 }
 
+// The name is checked as given, before the input's grammar can replace it.
+#[test]
+#[should_panic(expected = "command name cannot be empty")]
+fn empty_name() {
+    struct Renamed;
+
+    impl clap::FromArgMatches for Renamed {
+        fn from_arg_matches(_matches: &clap::ArgMatches) -> Result<Self, clap::Error> {
+            Ok(Self)
+        }
+
+        fn update_from_arg_matches(
+            &mut self, _matches: &clap::ArgMatches,
+        ) -> Result<(), clap::Error> {
+            Ok(())
+        }
+    }
+
+    impl Args for Renamed {
+        fn augment_args(command: clap::Command) -> clap::Command {
+            command.name("renamed")
+        }
+
+        fn augment_args_for_update(command: clap::Command) -> clap::Command {
+            Self::augment_args(command)
+        }
+    }
+
+    let _handlers =
+        Handlers::new().command("", |_input: Renamed| ready(Ok::<_, omnia_sdk::Error>(())));
+}
+
 #[cfg(feature = "http")]
 mod http_parity {
     use axum::Json;
