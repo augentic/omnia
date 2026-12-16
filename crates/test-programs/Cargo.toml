@@ -396,6 +396,41 @@ path = "programs/mount/held.rs"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "mounts_lend_concurrent"
+path = "programs/mounts/lend_concurrent.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "mounts_lend_denied"
+path = "programs/mounts/lend_denied.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "mounts_lend_integrations"
+path = "programs/mounts/lend_integrations.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "mounts_lend_one_call"
+path = "programs/mounts/lend_one_call.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "mounts_lend_other_callers"
+path = "programs/mounts/lend_other_callers.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "mounts_workspace_user"
+path = "programs/mounts/workspace_user.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "mounts_writer"
+path = "programs/mounts/writer.rs"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "otel_axum_handler"
 path = "programs/otel/axum_handler.rs"
 crate-type = ["cdylib"]
@@ -553,6 +588,11 @@ crate-type = ["cdylib"]
 [[example]]
 name = "vcs_grants"
 path = "programs/vcs/grants.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "vcs_lent_location"
+path = "programs/vcs/lent_location.rs"
 crate-type = ["cdylib"]
 
 [[example]]

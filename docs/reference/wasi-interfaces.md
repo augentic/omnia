@@ -18,6 +18,7 @@ Every capability Omnia exposes to guests, its interface crate, the zero-config d
 | Observability | `wasi-otel` | `WasiOtel` | `OtelDefault` — sends guest telemetry to the host's collector (`OTEL_EXPORTER_OTLP_ENDPOINT`), and drops it when none is set | — |
 | WebSockets | `wasi-websocket` | `WasiWebSocket` † | `WebSocketDefault` — tungstenite server (`WEBSOCKET_ADDR`, default `0.0.0.0:8081`) | — |
 | Model completions | `wasi-model` | `WasiModel` | `ModelDefault` — deterministic echo, serving the models `MODEL_NAMES` declares (default `default`); what an echo cannot honour, such as a schema format, is `unsupported` | `omnia-genai`, `omnia-cursor` |
+| [Directory lending](mounts.md) | `wasi-mounts` | `WasiMounts` | `WasiMounts` (no external backend) | — |
 | Version control | `wasi-vcs` | `WasiVcs` | — none | `omnia-git` |
 
 † Trigger host: runs a server and drives guest instances per inbound request. All other hosts only serve guest-initiated calls.

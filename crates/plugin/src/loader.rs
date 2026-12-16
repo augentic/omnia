@@ -246,6 +246,12 @@ impl Plugins {
                 )),
             });
         };
+        if root.is_lent() {
+            return Err(Error::denied(format!(
+                "path `{path}` is beneath lent mount `{}`; a component loads from a standing mount alone",
+                root.name
+            )));
+        }
         if root.deployment_writable() {
             return Err(Error::denied(format!(
                 "path `{path}` is beneath the writable mount `{}`; a component loads from a \

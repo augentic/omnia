@@ -5,24 +5,37 @@
 //! counts against the caller's dispatch chain and runs on a fresh instance of
 //! its target.
 
+use std::sync::Arc;
+
 use anyhow::{Context as _, Result, bail};
 use futures::FutureExt as _;
 use wasmtime::component::{Val, types};
 
 use crate::chain::{ChainCtx, ChainPolicy};
+use crate::error::Error;
 use crate::host::{Backends, FutureResult};
 use crate::invoke::{FreshCall, call_fresh};
+use crate::mount::{Mount, Reach};
 use crate::registry::{Guest, GuestId};
 use crate::runtime::Runtime;
 use crate::value::handle_kind;
+
+/// The snapshot of mounts lent to one guest call.
+#[derive(Default)]
+pub struct CallMounts(pub(crate) Vec<Arc<Mount>>);
+
+struct DispatchScope {
+    root: bool,
+    mounts: CallMounts,
+}
 
 // A host binding's call and a link import's both take this path. The depth
 // bound is checked before the target loads, so a refused call loads nothing.
 // A root call waits for a slot of the gate, which frees once the callee's
 // store has dropped.
-pub async fn dispatch<B>(
+async fn dispatch<B>(
     runtime: &Runtime<B>, caller: &ChainCtx, target: &GuestId, interface: Option<&str>, func: &str,
-    args: Vec<Val>, root: bool,
+    args: Vec<Val>, scope: DispatchScope,
 ) -> Result<Vec<Val>>
 where
     B: Backends,
@@ -64,13 +77,15 @@ where
     };
 
     let bound = (!ctx.uncapped).then_some(policy.timeout);
+    let mounts = guest.resources().mounts.with_mounts(scope.mounts.0)?;
     let call = FreshCall {
         runtime: runtime.clone(),
         guest,
         export: func_idx,
         results: func_ty.results().count(),
+        mounts,
     };
-    let slot = if root {
+    let slot = if scope.root {
         Some(runtime.slot().await)
     } else {
         runtime.warn_unsized_gate();
@@ -108,17 +123,68 @@ pub trait Dispatcher: Send + Sync + 'static {
         &self, caller: ChainCtx, target: GuestId, interface: Option<String>, func: String,
         args: Vec<Val>,
     ) -> FutureResult<Vec<Val>>;
+
+    /// Check a proposed lend against the target's standing mounts without loading it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::Denied`](crate::ErrorKind::Denied) if the dispatcher
+    /// does not support lending or the name or directory is already reached.
+    fn check_mount_lend(&self, _target: &GuestId, _mount: &Mount) -> Result<(), Error> {
+        Err(Error::denied("this dispatcher does not support lent mounts"))
+    }
+
+    /// Call the target with invocation-local directory lends.
+    ///
+    /// The lends apply only to the callee of this call. Implementations that
+    /// do not support lends can still dispatch calls with no lends.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::invoke`] or a dispatch error if the
+    /// mounts cannot be attached to the call.
+    fn invoke_with_mounts(
+        &self, caller: ChainCtx, target: GuestId, interface: Option<String>, func: String,
+        args: Vec<Val>, mounts: CallMounts,
+    ) -> FutureResult<Vec<Val>> {
+        if mounts.0.is_empty() {
+            self.invoke(caller, target, interface, func, args)
+        } else {
+            async { bail!("this dispatcher does not support lent mounts") }.boxed()
+        }
+    }
 }
 
 impl<B: Backends> Dispatcher for crate::runtime::RuntimeDispatcher<B> {
+    fn check_mount_lend(&self, target: &GuestId, mount: &Mount) -> Result<(), Error> {
+        let runtime = self.runtime();
+        let registry = runtime.registry();
+        if let Some(guest) = registry.get(target) {
+            return Reach::check_lend(guest.resources().mounts.entries(), mount);
+        }
+        registry.declared(target).map_or(Ok(()), |source| {
+            Reach::check_lend(Reach::new(runtime.mounts(), source.grants()).entries(), mount)
+        })
+    }
+
     fn invoke(
         &self, caller: ChainCtx, target: GuestId, interface: Option<String>, func: String,
         args: Vec<Val>,
     ) -> FutureResult<Vec<Val>> {
+        self.invoke_with_mounts(caller, target, interface, func, args, CallMounts::default())
+    }
+
+    fn invoke_with_mounts(
+        &self, caller: ChainCtx, target: GuestId, interface: Option<String>, func: String,
+        args: Vec<Val>, mounts: CallMounts,
+    ) -> FutureResult<Vec<Val>> {
         let runtime = self.runtime();
-        let root = self.root();
+        let scope = DispatchScope {
+            root: self.root(),
+            mounts,
+        };
         async move {
-            dispatch(&runtime, &caller, &target, interface.as_deref(), &func, args, root).await
+            dispatch(&runtime, &caller, &target, interface.as_deref(), &func, args, scope).await
         }
         .boxed()
     }

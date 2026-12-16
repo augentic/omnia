@@ -38,7 +38,7 @@ A ceiling one party sets on what another may reach. Omnia sets one at two levels
 
 - **Per guest**, a deployment's `omnia::Grants`: a manifest's `[guest.grants]`, the macro's `grants:`, or `GuestEntry::grants`. Its lists narrow the deployment for one guest:
   - `env`, the inherited host variables the guest sees;
-  - `mounts`, the [mounts](#mount) preopened into it, and the ones a path it loads may lie beneath. A name grants read-only access. A table such as `{ name = "out", writable = true }` also asks for write access;
+  - `mounts`, the standing [mounts](#mount) preopened into it, and the ones a path it loads may lie beneath. A name grants read-only access. A table such as `{ name = "out", writable = true }` also asks for write access;
   - `hosts`, the host names its outbound `wasi:http` requests, its model workers' egress, and the registries it names to the [guest loader](#guest-loader) may reach;
   - `guests`, the guests it may call over a link or load through the [guest loader](#guest-loader), by name;
   - `interfaces`, the packages it may import code from, checked when it is admitted.
@@ -56,9 +56,13 @@ A host directory opened at startup and exposed under a guest-visible name throug
 
 A mount at or beneath a writable mount's directory is refused at startup. A writable mount may sit inside a read-only mount unless that mount is named in `plugins.paths` for the [guest loader](#guest-loader). Mounts dedup by name, last wins, before any directory opens.
 
+A [lent mount](reference/mounts.md) is an additional preopen for one invocation. Its caller opened it beneath a preopen it holds and granted no more access than it has.
+
 ### Dispatch (host-mediated)
 
 Guest-to-guest calls carried through the host: a guest imports an interface the [namespace rule](#namespace-rule) leaves to guests, and the host routes each call to the guest its leading string argument names. Nothing declares the seam — the [namespace rule](#namespace-rule) decides what crosses. A caller under [grants](#grants) reaches only the guests its `guests` list names. Nesting is bounded by `MAX_DISPATCH_DEPTH`. The call goes through the calling store's `Dispatcher`, the one a host binding calls a guest through, and runs the target's export of the same name on a fresh instance.
+
+A link call adds the caller's [live directory lends](reference/mounts.md#call-lifetime) for that target to the fresh instance. Dropping a lend affects later calls, not calls already in flight.
 
 ### Namespace rule
 

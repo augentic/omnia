@@ -16,6 +16,8 @@ use cap_std::fs::{Dir, MetadataExt as _};
 use futures::FutureExt as _;
 use omnia::{ExitStatus, Grants, GuestEntry, Mount};
 use omnia_test::host::{Backends, Deployment, Run, scratch};
+use omnia_wasi_mounts::WasiMounts;
+use omnia_wasi_otel::WasiOtel;
 use omnia_wasi_vcs::{
     Change, ChangeKind, CloneOptions, Conflict, Error, FutureResult, LogEntry, Merged, Place,
     Precondition, Rule, VcsClient, WasiVcs,
@@ -80,6 +82,7 @@ struct Recorder {
     mounts: Arc<Mutex<Vec<String>>>,
     remotes: Arc<BTreeMap<String, PathBuf>>,
     bookmarks: Arc<Mutex<BTreeMap<String, String>>>,
+    lent_location: bool,
 }
 
 // the bookmarks the backend keeps a table of, absent until `label` sets them
@@ -286,6 +289,15 @@ impl VcsClient for Recorder {
     }
 
     fn init(&self, at: Place) -> FutureResult<()> {
+        if self.lent_location {
+            self.record("init lent location".to_owned());
+            return async move {
+                let origin = at.locate(Path::new("origin"), true)?;
+                origin.dir().write("marker", "held")?;
+                Ok(())
+            }
+            .boxed();
+        }
         self.record(format!("init {}", held(&at)));
         let name = named(&at);
         async move {
@@ -650,6 +662,37 @@ async fn vcs_workspace() {
             format!("fetched {clone} moved emery/rev"),
         ]
     );
+}
+
+#[tokio::test]
+async fn vcs_lent_location() {
+    let project = scratch();
+    for path in ["work/origin", "replacement/origin"] {
+        fs::create_dir_all(project.path().join(path)).expect("creating local addresses");
+    }
+    let recorder = Recorder {
+        lent_location: true,
+        ..Recorder::default()
+    };
+    let status = Deployment::new()
+        .guest("lender", test_programs::MOUNTS_LEND_INTEGRATIONS)
+        .command("lender")
+        .entry(
+            GuestEntry::new("consumer", test_programs::VCS_LENT_LOCATION)
+                .grants(Grants::none().mounts(["project"]).interfaces(["wasi:*", "omnia:vcs"])),
+        )
+        .mount(project.mount_as("project", true))
+        .args(["vcs"])
+        .run(Backends::defaults().await.vcs(recorder.clone()), |deployment| {
+            deployment.host::<WasiMounts>()?.host::<WasiVcs>()?.host::<WasiOtel>()?;
+            Ok(())
+        })
+        .await
+        .expect("running VCS with a renamed lend");
+    assert_eq!(status, ExitStatus::SUCCESS);
+    assert_eq!(recorder.calls(), ["init lent location"]);
+    assert_eq!(project.read("held/origin/marker").as_deref(), Some(&b"held"[..]));
+    assert_eq!(project.read("work/origin/marker"), None);
 }
 
 #[tokio::test]

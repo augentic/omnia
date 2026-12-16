@@ -1,0 +1,28 @@
+/// Directories lent to a guest for calls from one invocation.
+package omnia:mounts@0.1.0;
+
+/// Lend a named preopen to a guest called by this invocation.
+interface lend {
+  use omnia:types/types@0.1.0.{error};
+  use wasi:filesystem/types@0.3.2.{descriptor};
+
+  /// A directory lent to calls started while this resource is held.
+  resource lending;
+
+  /// Lend a directory beneath `root`, or `root` itself if `subpath` is empty.
+  ///
+  /// `root` must name a preopen the lender holds. `subpath` is a plain relative
+  /// path. `name` is one path component. The lender must be allowed to call
+  /// `target` and may lend write access only if its preopen grants it.
+  lend: async func(
+    root: borrow<descriptor>,
+    subpath: string,
+    target: string,
+    name: string,
+    writable: bool,
+  ) -> result<lending, error>;
+}
+
+world imports {
+  import lend;
+}

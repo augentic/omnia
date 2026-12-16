@@ -11,6 +11,7 @@ use wasmtime::component::{ComponentExportIndex, Val};
 use crate::chain::ChainCtx;
 use crate::error::Error;
 use crate::host::Backends;
+use crate::mount::Reach;
 use crate::registry::Guest;
 use crate::runtime::{Runtime, Slot};
 use crate::store::StoreCtx;
@@ -21,6 +22,7 @@ pub struct FreshCall<B: 'static> {
     pub guest: Arc<Guest<B>>,
     pub export: ComponentExportIndex,
     pub results: usize,
+    pub mounts: Arc<Reach>,
 }
 
 // The callee's store carries `ctx`, so nested hops count against the same
@@ -39,9 +41,12 @@ pub async fn call_fresh<B: Backends>(
             guest,
             export,
             results,
+            mounts,
         } = call;
+        let mut ctx = runtime.store_ctx(&guest, ctx, None);
+        ctx.base.mounts = mounts;
         let mut callee = Callee {
-            store: runtime.build_store(runtime.store_ctx(&guest, ctx, None)),
+            store: runtime.build_store(ctx),
             _slot: slot,
         };
         let instance = guest

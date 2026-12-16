@@ -36,6 +36,7 @@ pub struct Place {
     dir: Arc<Dir>,
     path: PathBuf,
     writable: bool,
+    lent: bool,
     mounts: Arc<Reach>,
 }
 
@@ -64,6 +65,7 @@ impl Place {
                 dir: Arc::clone(&mount.dir),
                 path: mount.host_path.clone(),
                 writable: mount.writable(),
+                lent: mount.is_lent(),
                 mounts: Arc::clone(registry),
             });
         }
@@ -77,6 +79,7 @@ impl Place {
             dir: Arc::new(dir),
             path: mount.host_path.join(subpath),
             writable: mount.writable(),
+            lent: mount.is_lent(),
             mounts: Arc::clone(registry),
         })
     }
@@ -87,9 +90,10 @@ impl Place {
     /// A backend locates each directory a call reaches beyond the place
     /// itself, a local address included, before anything reads it.
     ///
-    /// - A relative `path` is joined to this place's [`path`](Self::path).
-    /// - `path` is placed by directory identity, so a symlink that leads out
-    ///   of the mounts places it outside them.
+    /// - At a lent place, a relative `path` is opened beneath the held
+    ///   directory. Renaming the place does not redirect the lookup.
+    /// - Other paths are placed by directory identity. Relative paths at
+    ///   standing places are joined to this place's [`path`](Self::path).
     /// - With `write`, `path` must lie beneath a writable mount.
     /// - The directory is opened through its mount's handle, so a symlink
     ///   swapped in meanwhile cannot lead the open out.
@@ -105,6 +109,18 @@ impl Place {
     /// - [`BackendError::Other`] when `path` cannot be placed.
     pub fn locate(&self, path: &Path, write: bool) -> Result<Self, BackendError> {
         let shown = path.display();
+        if self.lent && path.is_relative() {
+            if write && !self.writable {
+                return Err(BackendError::Denied(format!("{shown} lies beneath a read-only lend")));
+            }
+            return Ok(Self {
+                dir: locate_dir(&self.dir, path, path)?,
+                path: self.path.join(path),
+                writable: self.writable,
+                lent: true,
+                mounts: Arc::clone(&self.mounts),
+            });
+        }
         let joined = self.path.join(path);
         let unplaced =
             |err: anyhow::Error| BackendError::Other(format!("placing {shown}: {err:#}"));
@@ -118,24 +134,11 @@ impl Place {
         };
 
         // the directory itself, opened through the mount's handle
-        let (dir, path) = if rest.as_os_str().is_empty() {
-            (Arc::clone(&mount.dir), mount.host_path.clone())
-        } else {
-            let dir = mount.dir.open_dir(&rest).map_err(|err| match err.kind() {
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => {
-                    BackendError::NotFound(format!("{shown} holds no directory"))
-                }
-                io::ErrorKind::PermissionDenied => {
-                    BackendError::Denied(format!("{shown} leads out of its mount"))
-                }
-                _ => BackendError::Other(format!("opening {shown}: {err}")),
-            })?;
-            (Arc::new(dir), mount.host_path.join(&rest))
-        };
         Ok(Self {
-            dir,
-            path,
+            dir: locate_dir(&mount.dir, &rest, path)?,
+            path: mount.host_path.join(rest),
             writable: mount.writable(),
+            lent: mount.is_lent(),
             mounts: Arc::clone(&self.mounts),
         })
     }
@@ -171,6 +174,22 @@ impl Place {
     pub fn mounts(&self) -> &Reach {
         &self.mounts
     }
+}
+
+fn locate_dir(root: &Arc<Dir>, path: &Path, requested: &Path) -> Result<Arc<Dir>, BackendError> {
+    if path.as_os_str().is_empty() {
+        return Ok(Arc::clone(root));
+    }
+    let shown = requested.display();
+    root.open_dir(path).map(Arc::new).map_err(|err| match err.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => {
+            BackendError::NotFound(format!("{shown} holds no directory"))
+        }
+        io::ErrorKind::PermissionDenied => {
+            BackendError::Denied(format!("{shown} leads out of its mount"))
+        }
+        _ => BackendError::Other(format!("opening {shown}: {err}")),
+    })
 }
 
 impl fmt::Debug for Place {

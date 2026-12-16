@@ -29,6 +29,8 @@ cap-std.workspace = true
 futures.workspace = true
 omnia = { path = "../omnia" }
 omnia-test = { path = "../test", default-features = false, features = ["host"] }
+omnia-wasi-mounts = { path = "../wasi-mounts" }
+omnia-wasi-otel.workspace = true
 parking_lot.workspace = true
 test-programs.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }

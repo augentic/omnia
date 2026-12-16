@@ -14,6 +14,7 @@ Unreleased
 
 ### Added
 
+- `omnia:mounts@0.1.0` and `omnia_sdk::mounts` let a caller lend a named directory to a linked guest without changing its standing grants. The callee sees the preopen on calls started while the lend lives ([#678](https://github.com/augentic/omnia/issues/678)).
 - Guest errors can attach JSON with `omnia_sdk::Error::with_detail`. The `detail` field appears in command JSON and HTTP error bodies only when attached. Command text is unchanged. Rust callers that construct or exhaustively destructure `ErrorBody` must account for its new field ([#668](https://github.com/augentic/omnia/issues/668)).
 - A guest can ask to write a mount with `{ name = "out", writable = true }` in `[guest.grants]` or `[plugins.grants]`, `{ name: "out", writable: true }` in `runtime!`, or `Grants::writable_mounts` in Rust. The deployment must also make the mount writable. The same access applies to the guest's preopen, `omnia:vcs` and the workspaces it lends a model ([#639](https://github.com/augentic/omnia/issues/639), [#682](https://github.com/augentic/omnia/issues/682)).
 - `omnia_wasi_websocket::Endpoint::handled` acknowledges an incoming event after processing. The default releases events from the built-in server, so a backend that wraps it need not override the method, and does nothing for other backends ([#557](https://github.com/augentic/omnia/issues/557)).
