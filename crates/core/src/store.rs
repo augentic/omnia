@@ -136,8 +136,13 @@ impl<B> StoreCtx<B> {
     ///
     /// # Errors
     ///
-    /// Returns [`Error`] if the guest cannot call the target, the mount does
-    /// not grant the requested access, or the directory cannot be opened.
+    /// - [`Denied`](crate::ErrorKind::Denied) if the guest cannot call the target,
+    ///   the directory or requested access is not granted, or the lend duplicates
+    ///   a mount by name or directory.
+    /// - [`Invalid`](crate::ErrorKind::Invalid) if the name or subpath is malformed.
+    /// - [`NotFound`](crate::ErrorKind::NotFound) if the subpath does not name a directory.
+    /// - [`Other`](crate::ErrorKind::Other) if the host cannot access the resource table
+    ///   or otherwise cannot open or inspect the directory.
     pub fn lend_mount(
         &mut self, root: &Resource<Descriptor>, subpath: &str, target: GuestId, name: String,
         writable: bool,

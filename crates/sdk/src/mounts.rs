@@ -14,8 +14,15 @@ use crate::{Error, Result};
 ///
 /// # Errors
 ///
-/// Returns [`Error`] if no preopen answers `path`, the lender lacks the
-/// requested access, or the host refuses the lend.
+/// Returns [`ErrorKind::ServerError`](crate::ErrorKind::ServerError) with one
+/// of these [`Error::code`] values:
+///
+/// - `denied` if no preopen answers `path`, the lender lacks the requested
+///   access or cannot call the target, or the lend duplicates a mount by name
+///   or directory.
+/// - `invalid` if the mount name or subpath is malformed.
+/// - `not-found` if the subpath does not name a directory.
+/// - `other` if the host otherwise cannot open, inspect or retain the directory.
 pub async fn lend_directory(
     path: &str, target: &str, name: &str, writable: bool,
 ) -> Result<Lending> {
