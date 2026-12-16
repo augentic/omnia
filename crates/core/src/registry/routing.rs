@@ -22,18 +22,6 @@ use wasmtime::component::InstancePre;
 use super::{GuestId, Registry};
 use crate::store::StoreCtx;
 
-/// A per-trigger route table resolving a routing key to a target identity.
-pub trait Resolver {
-    /// Resolve a routing key (a path, topic, ...) to a target guest identity.
-    fn resolve(&self, key: &str) -> Option<&GuestId>;
-
-    /// Iterate the identities every route in the table targets.
-    fn targets(&self) -> impl Iterator<Item = &GuestId>;
-
-    /// Returns `true` when the table holds no routes.
-    fn is_empty(&self) -> bool;
-}
-
 /// Match-and-order policy that distinguishes the route tables.
 pub trait MatchStrategy {
     /// Whether `key` matches route `pattern`.
@@ -122,9 +110,7 @@ impl<M: MatchStrategy> RouteTable<M> {
             strategy: PhantomData,
         }
     }
-}
 
-impl<M: MatchStrategy> Resolver for RouteTable<M> {
     fn resolve(&self, key: &str) -> Option<&GuestId> {
         self.entries.iter().find(|(pattern, _)| M::matches(key, pattern)).map(|(_, id)| id)
     }
@@ -133,7 +119,7 @@ impl<M: MatchStrategy> Resolver for RouteTable<M> {
         self.entries.iter().map(|(_, id)| id)
     }
 
-    fn is_empty(&self) -> bool {
+    const fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 }
@@ -206,7 +192,7 @@ enum Route<R> {
     Inert,
 }
 
-impl<R: Resolver> TriggerRouter<R> {
+impl<M: MatchStrategy> TriggerRouter<RouteTable<M>> {
     /// Probe every registered guest for the trigger's handler — a guest is
     /// *capable* exactly when `probe` succeeds — then route the trigger over
     /// the capable set, the registry's declared identities, and the
@@ -224,7 +210,7 @@ impl<R: Resolver> TriggerRouter<R> {
     /// handler nor is declared, or two or more guests export it with no
     /// routes.
     pub fn build<B, I, E, F>(
-        registry: &Registry<B>, trigger: &str, table: R, mut probe: F,
+        registry: &Registry<B>, trigger: &str, table: RouteTable<M>, mut probe: F,
     ) -> Result<Self>
     where
         F: FnMut(&InstancePre<StoreCtx<B>>) -> Result<I, E>,
@@ -237,7 +223,7 @@ impl<R: Resolver> TriggerRouter<R> {
 
         if !table.is_empty() {
             for target in table.targets() {
-                if !capable.contains(target) && !registry.is_declared(target) {
+                if !capable.contains(target) && registry.declared(target).is_none() {
                     bail!(
                         "route for trigger `{trigger}` names `{target}`, which does not export \
                          the `{trigger}` handler"

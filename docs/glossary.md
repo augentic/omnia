@@ -120,7 +120,7 @@ What serves one `omnia:*` interface to a guest: the [WASI host](#host) for the i
 
 ### Failure envelope
 
-What a command reports on stderr when a verb fails: the `Failure` type wrapping an `omnia_sdk::Error` plus an optional remedy hint. As text, `error[<code>]: <message>` then `hint: <hint>`; as JSON, flat `{"error","message","exit-code","hint"?}`. Its `error` and `message` are the transport-neutral `ErrorBody` that `Error::into_response` also emits as a JSON body, so one discriminant identifies a failure over HTTP and over a shell.
+What a command reports on stderr when a verb fails: the `Failure` type wrapping an `omnia_sdk::Error` plus an optional remedy hint. As text, `error[<code>]: <message>` followed by `hint: <hint>` when attached. As JSON, flat `{"error","message","detail"?,"exit-code","hint"?}`. The `error`, `message`, and optional `detail` make up the transport-neutral `ErrorBody` that `Error::into_response` also emits.
 
 ### Exit map
 

@@ -79,11 +79,7 @@ impl Container {
     ///
     /// The host's failure, under its code.
     pub async fn read(&self, name: &str) -> Result<Option<Bytes>> {
-        let content = self.get(name.to_owned(), None).await?;
-        Ok(match content {
-            Some(content) => Some(content.read().await?),
-            None => None,
-        })
+        self.read_part(name, None).await
     }
 
     /// The bytes `range` spans in the object `name`, or `None` when it is
@@ -96,12 +92,7 @@ impl Container {
     ///
     /// The host's failure, under its code.
     pub async fn read_range(&self, name: &str, range: Range<u64>) -> Result<Option<Bytes>> {
-        let range = ByteRange::Span((range.start, range.end));
-        let content = self.get(name.to_owned(), Some(range)).await?;
-        Ok(match content {
-            Some(content) => Some(content.read().await?),
-            None => None,
-        })
+        self.read_part(name, Some(ByteRange::Span((range.start, range.end)))).await
     }
 
     /// Store `data` as the object `name`, replacing any object there.
@@ -161,6 +152,14 @@ impl Container {
     /// The host's failure, under its code.
     pub async fn remove(&self, name: &str) -> Result<()> {
         unconditional(self.delete(name.to_owned(), None).await?)
+    }
+
+    async fn read_part(&self, name: &str, range: Option<ByteRange>) -> Result<Option<Bytes>> {
+        let content = self.get(name.to_owned(), range).await?;
+        Ok(match content {
+            Some(content) => Some(content.read().await?),
+            None => None,
+        })
     }
 }
 

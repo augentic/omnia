@@ -136,18 +136,9 @@ where
     M: 'static,
 {
     fn dispatch(&self, event: Event) -> DispatchFuture {
-        let metadata = Metadata {
-            deadline: event
-                .deadline
-                .and_then(|millis| UNIX_EPOCH.checked_add(Duration::from_millis(millis))),
-            ..Metadata::from_lookup(|name| {
-                event
-                    .metadata
-                    .iter()
-                    .find(|(key, _)| key.eq_ignore_ascii_case(name))
-                    .map(|(_, value)| value.clone())
-            })
-        };
+        let deadline =
+            event.deadline.and_then(|millis| UNIX_EPOCH.checked_add(Duration::from_millis(millis)));
+        let metadata = Metadata::from_pairs(&event.metadata, deadline);
         let span = tracing::info_span!(
             "handler",
             request_id = metadata.request_id.as_deref(),

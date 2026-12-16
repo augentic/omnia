@@ -100,14 +100,13 @@ impl Tree {
             return Err(invalid(message));
         }
 
-        let is_null = |value: &&ScalarValue| matches!(value, ScalarValue::Null);
         let mut tests = Vec::with_capacity(2);
-        if values.iter().any(|value| is_null(&value)) {
+        if values.contains(&ScalarValue::Null) {
             tests.push(Self::leaf(field, Test::Null, negated));
         }
         let values = values
             .iter()
-            .filter(|value| !is_null(value))
+            .filter(|value| !matches!(value, ScalarValue::Null))
             .map(|value| Value::of(field, value))
             .collect::<Result<Vec<_>>>()?;
         if !values.is_empty() {

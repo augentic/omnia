@@ -233,17 +233,12 @@ impl HttpCache {
 
     async fn write_entry(&self, key: &str, etag: &str, response: &Response<Bytes>, max_age: u64) {
         tracing::debug!("caching response for etag `{etag}`");
-        let bytes = match serialize(response) {
-            Ok(bytes) => bytes,
-            Err(e) => {
-                tracing::warn!(
-                    "caching response for etag `{etag}` failed, returning it uncached: {e:#}"
-                );
-                return;
-            }
-        };
         let ttl = Some(Duration::from_secs(max_age));
-        if let Err(e) = self.bucket.write(key, &bytes, ttl).await {
+        let stored = match serialize(response) {
+            Ok(bytes) => self.bucket.write(key, &bytes, ttl).await.map_err(Into::into),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = stored {
             tracing::warn!(
                 "caching response for etag `{etag}` failed, returning it uncached: {e:#}"
             );

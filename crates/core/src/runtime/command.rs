@@ -27,12 +27,11 @@ use crate::registry::{Guest, GuestId};
 /// without a guest exit code.
 pub async fn drive<B: Backends>(runtime: &Runtime<B>) -> Result<ExitStatus> {
     if let Some(id) = runtime.command_guest() {
-        let id = id.clone();
         let guest = runtime
-            .guest(&id)
+            .guest(id)
             .await
             .with_context(|| format!("resolving the command guest `{id}`"))?;
-        return run_guest(runtime, &id, &guest).await;
+        return run_guest(runtime, id, &guest).await;
     }
 
     let commands: Vec<Arc<Guest<B>>> = runtime

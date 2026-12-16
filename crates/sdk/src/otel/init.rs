@@ -50,7 +50,7 @@ pub async fn scope<F: Future>(inner: impl FnOnce() -> F) -> F::Output {
 /// Export failures are logged, not propagated. Telemetry must not affect
 /// application logic. Safe to call when telemetry was never initialized.
 pub async fn flush() {
-    let Some(telemetry) = telemetry() else { return };
+    let Some(Some(telemetry)) = TELEMETRY.get() else { return };
     tracer::export(&telemetry.spans).await;
     meter::export(&telemetry.meters).await;
 }
@@ -102,8 +102,4 @@ fn metric(meta: &Metadata<'_>) -> bool {
 #[expect(clippy::print_stderr, reason = "the subscriber that would carry this failed to install")]
 fn report(err: &anyhow::Error) {
     eprintln!("initialization issue: {err:#}");
-}
-
-fn telemetry() -> Option<&'static Telemetry> {
-    TELEMETRY.get()?.as_ref()
 }

@@ -315,16 +315,7 @@ where
     R: Fn(F::Output) -> crate::Result<Option<Message>> + Send + Sync + 'static,
 {
     fn dispatch<'a>(&'a self, delivery: &'a Delivery) -> DispatchFuture<'a> {
-        let metadata = Metadata {
-            deadline: delivery.deadline,
-            ..Metadata::from_lookup(|name| {
-                delivery
-                    .metadata
-                    .iter()
-                    .find(|(key, _)| key.eq_ignore_ascii_case(name))
-                    .map(|(_, value)| value.clone())
-            })
-        };
+        let metadata = Metadata::from_pairs(&delivery.metadata, delivery.deadline);
         let span = tracing::info_span!(
             "handler",
             request_id = metadata.request_id.as_deref(),
