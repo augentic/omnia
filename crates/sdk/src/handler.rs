@@ -62,6 +62,20 @@ impl Metadata {
             }),
         }
     }
+
+    // a transport's metadata pairs, matched by name without case, with the
+    // deadline the transport carries beside them
+    pub(crate) fn from_pairs(pairs: &[(String, String)], deadline: Option<SystemTime>) -> Self {
+        Self {
+            deadline,
+            ..Self::from_lookup(|name| {
+                pairs
+                    .iter()
+                    .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                    .map(|(_, value)| value.clone())
+            })
+        }
+    }
 }
 
 // A fresh request id: 32 lowercase hex chars from 128 bits of the platform's

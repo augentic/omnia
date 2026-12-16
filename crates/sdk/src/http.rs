@@ -39,9 +39,7 @@ use wasip3::http_compat::{http_from_wasi_response, http_into_wasi_request};
 
 pub use self::request::{RequestBuilder, delete, get, patch, post, put};
 #[cfg(feature = "http")]
-pub use self::server::serve;
-#[cfg(feature = "http")]
-pub use self::server::trace;
+pub use self::server::{serve, trace};
 use crate::{Error, Result};
 
 /// Send `request` through the host's outbound client and return the response.
