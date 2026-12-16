@@ -15,7 +15,9 @@ use wasmtime::component::Linker;
 use wasmtime_wasi::cli::StdoutStream;
 use wasmtime_wasi::{ResourceTable, WasiCtx, WasiCtxView, WasiView};
 
-use crate::{ChainCtx, Dispatcher, Extensions, Grants, GuestId, HostCtx, Provides, Reach};
+use crate::{
+    ChainCtx, Dispatcher, Extensions, Grants, GuestId, HostCtx, MountRegistry, Provides, Reach,
+};
 
 /// Where every guest's stdout and stderr go when a deployment redirects
 /// them: one shared stream pair, each store opening a fresh writer onto it.
@@ -63,6 +65,7 @@ pub struct StoreBase {
     // the mounts the store's preopens serve, which a lent descriptor is
     // matched back to by directory identity
     pub(crate) mounts: Arc<Reach>,
+    pub(crate) deployment_mounts: Arc<MountRegistry>,
     pub(crate) extensions: Extensions,
 }
 
@@ -116,6 +119,14 @@ impl<B> StoreCtx<B> {
     #[must_use]
     pub fn mounts(&self) -> Arc<Reach> {
         Arc::clone(&self.base.mounts)
+    }
+
+    /// The deployment's mount registry, independent of the current guest's grants.
+    ///
+    /// Use [`mounts`](Self::mounts) to authorize guest filesystem access.
+    #[must_use]
+    pub fn deployment_mounts(&self) -> Arc<MountRegistry> {
+        Arc::clone(&self.base.deployment_mounts)
     }
 
     /// A handle to the store's host->guest dispatcher, for host-mediated

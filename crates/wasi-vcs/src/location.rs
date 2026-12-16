@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::{fmt, io};
 
 use cap_std::fs::Dir;
-use omnia_core::{Reach, plain_subpath};
+use omnia_core::{MountRegistry, Reach, plain_subpath};
 use wasmtime_wasi::filesystem::Descriptor;
 
 use super::generated::omnia::vcs::types::{Error, Location};
@@ -37,18 +37,20 @@ pub struct Place {
     path: PathBuf,
     writable: bool,
     mounts: Arc<Reach>,
+    deployment_mounts: Arc<MountRegistry>,
 }
 
 impl Place {
     // Resolve a lent location into the place beneath its mount.
     pub(crate) fn resolve(
-        descriptor: &Descriptor, registry: &Arc<Reach>, location: &Location, intent: Intent,
+        descriptor: &Descriptor, reach: Arc<Reach>, deployment_mounts: Arc<MountRegistry>,
+        location: &Location, intent: Intent,
     ) -> Result<Self, Error> {
         let Descriptor::Dir(root) = descriptor else {
             return Err(Error::Denied("a location root must be a directory".to_owned()));
         };
 
-        let mount = registry
+        let mount = reach
             .lookup(&root.dir)
             .map_err(|err| Error::Other(format!("reading a location root's metadata: {err}")))?;
         let Some(mount) = mount else {
@@ -64,7 +66,8 @@ impl Place {
                 dir: Arc::clone(&mount.dir),
                 path: mount.host_path.clone(),
                 writable: mount.writable(),
-                mounts: Arc::clone(registry),
+                mounts: reach,
+                deployment_mounts,
             });
         }
         if !plain_subpath(subpath) {
@@ -77,7 +80,8 @@ impl Place {
             dir: Arc::new(dir),
             path: mount.host_path.join(subpath),
             writable: mount.writable(),
-            mounts: Arc::clone(registry),
+            mounts: reach,
+            deployment_mounts,
         })
     }
 
@@ -137,6 +141,7 @@ impl Place {
             path,
             writable: mount.writable(),
             mounts: Arc::clone(&self.mounts),
+            deployment_mounts: Arc::clone(&self.deployment_mounts),
         })
     }
 
@@ -170,6 +175,22 @@ impl Place {
     #[must_use]
     pub fn mounts(&self) -> &Reach {
         &self.mounts
+    }
+
+    /// Whether a host directory is at, beneath, or above any deployment mount.
+    ///
+    /// Pass an absolute path to an existing directory. Symlinks are followed.
+    /// Read-only mounts and mounts the guest cannot reach count. This check
+    /// grants no access and does not protect against later filesystem changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BackendError::Other`] if the input is invalid or the overlap
+    /// cannot be determined.
+    pub fn overlaps_deployment_mounts(&self, directory: &Path) -> Result<bool, BackendError> {
+        self.deployment_mounts.overlaps(directory).map_err(|err| {
+            BackendError::Other(format!("checking deployment mount overlap: {err:#}"))
+        })
     }
 }
 

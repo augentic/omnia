@@ -33,8 +33,9 @@ impl WorkspaceHandle {
     ) -> Result<Self, Error> {
         accessor.with(|mut access| {
             let mounts = access.data_mut().mounts();
+            let deployment_mounts = access.data_mut().deployment_mounts();
             let descriptor = access.get().table.get(&location.root)?;
-            let place = Place::resolve(descriptor, &mounts, location, intent)?;
+            let place = Place::resolve(descriptor, mounts, deployment_mounts, location, intent)?;
             Ok(Self {
                 place,
                 removed: false,

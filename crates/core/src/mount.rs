@@ -184,6 +184,38 @@ impl MountRegistry {
         &self.entries
     }
 
+    /// Whether a host directory is at, beneath, or above any deployment mount.
+    ///
+    /// The directory must be absolute and already exist. Symlinks are followed,
+    /// and read-only mounts count. The answer describes the directories as
+    /// resolved during the check.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`anyhow::Error`] if the directory is invalid or cannot be
+    /// resolved, or a mount's ancestry is needed but its startup directory
+    /// can no longer be identified at its recorded path.
+    pub fn overlaps(&self, directory: &Path) -> Result<bool> {
+        let lineage = Lineage::directory(directory)?;
+        if self.entries.iter().any(|mount| lineage.contains(mount.identity)) {
+            return Ok(true);
+        }
+
+        let identity = lineage.dirs[0].1;
+        for mount in &self.entries {
+            let ancestry = Lineage::directory(&mount.host_path).with_context(|| {
+                format!("resolving mount `{}` at {}", mount.name, mount.host_path.display())
+            })?;
+            if ancestry.dirs[0].1 != mount.identity {
+                bail!("mount `{}` no longer names its startup directory", mount.name);
+            }
+            if ancestry.contains(identity) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// The nearest mount `keep` admits that `path` lies at or beneath, with
     /// the rest of `path` below that mount's root.
     ///
@@ -331,6 +363,10 @@ struct Lineage {
 }
 
 impl Lineage {
+    fn contains(&self, identity: (u64, u64)) -> bool {
+        self.dirs.iter().any(|(_, id)| *id == identity)
+    }
+
     fn beneath<'a, T: Deref<Target = Mount>>(
         &self, entries: &'a [T], keep: impl Fn(&T) -> bool,
     ) -> Option<(&'a T, PathBuf)> {
@@ -352,6 +388,25 @@ impl Lineage {
             .with_context(|| format!("no ancestor of {} exists", absolute.display()))?;
         let canonical =
             existing.canonicalize().with_context(|| format!("resolving {}", existing.display()))?;
+        let below = absolute.strip_prefix(existing).unwrap_or_else(|_| Path::new(""));
+        Self::canonical(canonical, below)
+    }
+
+    fn directory(path: &Path) -> Result<Self> {
+        if !path.is_absolute() {
+            bail!("{} is not an absolute path", path.display());
+        }
+        let canonical =
+            path.canonicalize().with_context(|| format!("resolving {}", path.display()))?;
+        let meta = std::fs::metadata(&canonical)
+            .with_context(|| format!("identifying {}", canonical.display()))?;
+        if !meta.is_dir() {
+            bail!("{} is not a directory", path.display());
+        }
+        Self::canonical(canonical, Path::new(""))
+    }
+
+    fn canonical(canonical: PathBuf, below: &Path) -> Result<Self> {
         let dirs = canonical
             .ancestors()
             .map(|dir| {
@@ -360,7 +415,6 @@ impl Lineage {
                 Ok((dir.to_path_buf(), (meta.dev(), meta.ino())))
             })
             .collect::<Result<_>>()?;
-        let below = absolute.strip_prefix(existing).unwrap_or_else(|_| Path::new(""));
         let resolved = below.components().fold(canonical, |mut resolved, part| {
             resolved.push(part);
             resolved

@@ -14,7 +14,7 @@ use anyhow::anyhow;
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, MetadataExt as _};
 use futures::FutureExt as _;
-use omnia::{ExitStatus, Grants, GuestEntry, Mount};
+use omnia::{ExitStatus, Grants, GuestEntry, ManifestSource, Mount, ReachedMount};
 use omnia_test::host::{Backends, Deployment, Run, scratch};
 use omnia_wasi_vcs::{
     Change, ChangeKind, CloneOptions, Conflict, Error, FutureResult, LogEntry, Merged, Place,
@@ -80,6 +80,7 @@ struct Recorder {
     mounts: Arc<Mutex<Vec<String>>>,
     remotes: Arc<BTreeMap<String, PathBuf>>,
     bookmarks: Arc<Mutex<BTreeMap<String, String>>>,
+    deployment_mount_probe: Option<DeploymentMountProbe>,
 }
 
 // the bookmarks the backend keeps a table of, absent until `label` sets them
@@ -223,6 +224,9 @@ impl VcsClient for Recorder {
 
     fn head(&self, at: Place) -> FutureResult<String> {
         self.record(format!("head {}", held(&at)));
+        if let Some(probe) = &self.deployment_mount_probe {
+            probe.check(&at);
+        }
         let name = named(&at);
         async move {
             match name.as_str() {
@@ -519,6 +523,97 @@ async fn vcs_grants() {
     assert_eq!(recorder.grants(), vec![grants; 4]);
     assert_eq!(recorder.mounts(), vec!["."; 4]);
     assert!(!recorder.calls().iter().any(|call| call.starts_with("located")));
+}
+
+#[derive(Clone, Debug)]
+struct DeploymentMountProbe {
+    base: PathBuf,
+    reaches_shared: bool,
+}
+
+impl DeploymentMountProbe {
+    fn check(&self, at: &Place) {
+        let volume = self.base.join("../volume");
+        let shared = volume.join("shared").canonicalize().expect("resolving the backend path");
+        let mount = at.mounts().entries().iter().find(|mount| mount.name == "shared");
+        assert_eq!(mount.map(ReachedMount::writable), self.reaches_shared.then_some(false));
+        let located = at.locate(&shared, false);
+        if self.reaches_shared {
+            assert_eq!(located.expect("locating the granted mount").path(), shared);
+        } else {
+            assert!(matches!(located, Err(Error::Denied(_))), "{located:?}");
+        }
+
+        assert!(at.overlaps_deployment_mounts(&shared).expect("checking equal directories"));
+        if !self.reaches_shared {
+            let derived = at.locate(Path::new("repo"), false).expect("locating the project repo");
+            assert!(derived.overlaps_deployment_mounts(&shared).expect("checking a derived place"));
+            for (path, overlaps) in [
+                (volume, true),
+                (shared.join("nested"), true),
+                (shared.with_file_name("shared-backup"), false),
+                #[cfg(unix)]
+                (self.base.join("alias"), true),
+            ] {
+                assert_eq!(
+                    at.overlaps_deployment_mounts(&path).expect("checking directory ancestry"),
+                    overlaps,
+                    "{}",
+                    path.display()
+                );
+            }
+            for path in [
+                Path::new("../volume/shared").to_path_buf(),
+                shared.join("missing"),
+                shared.join("nested/file"),
+            ] {
+                assert!(
+                    matches!(at.overlaps_deployment_mounts(&path), Err(Error::Other(_))),
+                    "{}",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn vcs_deployment_mount_overlap() {
+    let scratch = scratch();
+    scratch.write("config/omnia.toml", "[[mount]]\nname = 'shared'\npath = '../volume/shared'\n");
+    scratch.write("volume/shared/nested/file", "");
+    fs::create_dir(scratch.path().join("volume/shared-backup")).expect("creating disjoint sibling");
+    let base = scratch.path().join("backend");
+    fs::create_dir(&base).expect("creating the backend base");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("../volume/shared", base.join("alias")).expect("linking the alias");
+    let project = scratch.path().join("project");
+    fs::create_dir_all(project.join("repo")).expect("creating the project repo");
+    let deployment = Deployment::from(ManifestSource::Path(
+        scratch.path().join("config/omnia.toml"),
+    ))
+    .mount(Mount {
+        name: ".".to_owned(),
+        path: project.clone(),
+        writable: true,
+    });
+
+    for reaches_shared in [false, true] {
+        let mounts: &[&str] = if reaches_shared { &[".", "shared"] } else { &["."] };
+        let grants = Grants::none().mounts(mounts.iter().copied()).interfaces(["*"]);
+        let guest = GuestEntry::new("guest", test_programs::VCS_DEPLOYMENT_MOUNT_OVERLAP)
+            .command()
+            .grants(grants);
+        let recorder = Recorder {
+            deployment_mount_probe: Some(DeploymentMountProbe {
+                base: base.clone(),
+                reaches_shared,
+            }),
+            ..Recorder::default()
+        };
+        run(&recorder, deployment.clone().entry(guest)).await;
+        assert_eq!(recorder.calls(), [format!("head {}", shown(&project))]);
+    }
 }
 
 #[tokio::test]

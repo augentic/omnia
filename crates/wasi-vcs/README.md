@@ -39,6 +39,10 @@ SDK's `vcs` module binds, over one `VcsClient` per backend.
 
   A backend that runs a program at a place holds what the program reaches
   to the same mounts, or says in its own docs that it does not.
+- A backend can check its private directories with
+  `Place::overlaps_deployment_mounts`. Pass an existing absolute host directory.
+  The check includes every deployment mount, even those the guest cannot reach.
+  It does not authorize access; `Place::locate` still uses only the guest's mounts.
 - A lookup that finds nothing is `none`, not an error. That covers a
   revision, a bookmark, a remote's bookmark, and the `head` of a workspace
   with no commits.
