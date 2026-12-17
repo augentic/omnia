@@ -14,6 +14,7 @@ Unreleased
 
 ### Added
 
+- A backend can keep directories from every guest. A host lists them in `Host::private_directories`, and a VCS backend in `VcsClient::private_directories`. Both default to none, so existing hosts and backends are unchanged. Before any guest runs, assembly refuses a mount that shares, contains, or lies beneath one, whether or not a guest holds it, and names both in the error ([#721](https://github.com/augentic/omnia/issues/721)).
 - `omnia:mounts@0.1.0` and `omnia_sdk::mounts` let a caller lend a named directory to a linked guest without changing its standing grants. The callee sees the preopen on calls started while the lend lives ([#678](https://github.com/augentic/omnia/issues/678)).
 - Guest errors can attach JSON with `omnia_sdk::Error::with_detail`. The `detail` field appears in command JSON and HTTP error bodies only when attached. Command text is unchanged. Rust callers that construct or exhaustively destructure `ErrorBody` must account for its new field ([#668](https://github.com/augentic/omnia/issues/668)).
 - A guest can ask to write a mount with `{ name = "out", writable = true }` in `[guest.grants]` or `[plugins.grants]`, `{ name: "out", writable: true }` in `runtime!`, or `Grants::writable_mounts` in Rust. The deployment must also make the mount writable. The same access applies to the guest's preopen, `omnia:vcs` and the workspaces it lends a model ([#639](https://github.com/augentic/omnia/issues/639), [#682](https://github.com/augentic/omnia/issues/682)).

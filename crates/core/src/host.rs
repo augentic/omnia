@@ -4,6 +4,7 @@
 //! default backend type implementing [`Connect`].
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -55,6 +56,22 @@ pub trait Host<B: Backends>: Send + Sync {
     ///
     /// Returns the linking error from the service's generated bindings.
     fn add_to_linker(linker: &mut Linker<StoreCtx<B>>) -> Result<()>;
+
+    /// The directories this host's backend keeps from every guest.
+    ///
+    /// The deployment asks once, at assembly, before any guest runs. It
+    /// refuses to start when a mount shares, contains, or lies beneath one
+    /// of them, whether or not a guest holds that mount. Overlap is judged
+    /// as [`MountRegistry::overlapping`](crate::MountRegistry::overlapping)
+    /// judges it, bind-mount limit included.
+    ///
+    /// - Each must be an existing directory, or assembly fails.
+    /// - A relative path resolves against the process's current directory.
+    /// - A host whose backend keeps none keeps the empty default.
+    #[must_use]
+    fn private_directories(_backends: &mut B) -> Vec<PathBuf> {
+        Vec::new()
+    }
 
     /// Run the host until shutdown.
     ///

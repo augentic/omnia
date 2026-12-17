@@ -11,7 +11,7 @@ use std::ops::Deref;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Result, bail, ensure};
 use cap_fs_ext::MetadataExt as _;
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, Metadata};
@@ -206,6 +206,48 @@ impl MountRegistry {
         Ok(Lineage::of(path)?
             .beneath(&self.entries, |mount| keep(mount))
             .map(|(mount, rest)| (mount.as_ref(), rest)))
+    }
+
+    /// The first registered mount that shares, contains, or lies beneath the
+    /// directory `dir`.
+    ///
+    /// Told by directory identity along each path's ancestry, not by
+    /// spelling, so a symlink or a second path to one directory is that
+    /// directory. A relative `dir` resolves against the current directory.
+    ///
+    /// A bind mount that shows a subdirectory of `dir` at a separate path
+    /// presents as an unrelated directory. A mount opened through that path
+    /// is not found beneath `dir`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`anyhow::Error`] if:
+    ///
+    /// - `dir` does not resolve to an existing directory;
+    /// - a mount's path no longer names the directory opened at startup;
+    /// - an ancestor of either directory cannot be identified.
+    pub fn overlapping(&self, dir: &Path) -> Result<Option<&Mount>> {
+        let resolved =
+            std::fs::canonicalize(dir).with_context(|| format!("resolving {}", dir.display()))?;
+        ensure!(resolved.is_dir(), "{} is not a directory", resolved.display());
+        let lineage = Self::ancestry(&resolved)?;
+        let identity = lineage.first().copied();
+        for mount in &self.entries {
+            let beneath = Self::ancestry(&mount.host_path).with_context(|| {
+                format!("resolving mount `{}` at {}", mount.name, mount.host_path.display())
+            })?;
+            ensure!(
+                beneath.first() == Some(&mount.identity),
+                "mount `{}` at {} no longer names the directory opened at startup",
+                mount.name,
+                mount.host_path.display()
+            );
+            if lineage.contains(&mount.identity) || identity.is_some_and(|id| beneath.contains(&id))
+            {
+                return Ok(Some(mount));
+            }
+        }
+        Ok(None)
     }
 
     // the identity of `path`'s nearest existing ancestor and of every

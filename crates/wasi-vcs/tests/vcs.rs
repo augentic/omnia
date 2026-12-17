@@ -14,10 +14,10 @@ use anyhow::anyhow;
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, MetadataExt as _};
 use futures::FutureExt as _;
-use omnia::{ExitStatus, Grants, GuestEntry, Mount};
-use omnia_test::host::{Backends, Deployment, Run, scratch};
+use omnia::{Connect, ExitStatus, Grants, GuestEntry, ManifestSource, Mount, NoOptions};
+use omnia_test::host::{Backends, Deployment, Run, precompiled, scratch};
 use omnia_wasi_mounts::WasiMounts;
-use omnia_wasi_otel::WasiOtel;
+use omnia_wasi_otel::{OtelDefault, WasiOtel};
 use omnia_wasi_vcs::{
     Change, ChangeKind, CloneOptions, Conflict, Error, FutureResult, LogEntry, Merged, Place,
     Precondition, Rule, VcsClient, WasiVcs,
@@ -27,6 +27,19 @@ use parking_lot::Mutex;
 // Every guest program in `crates/test-programs` must have a matching test
 // here; a new program without one fails to compile.
 test_programs::foreach_vcs!();
+
+// The wiring a production `runtime!` generates, over the scenario backend.
+mod wired {
+    use super::{OtelDefault, Recorder, WasiOtel, WasiVcs};
+
+    omnia::runtime!({
+        mode: command,
+        hosts: {
+            WasiVcs: Recorder,
+            WasiOtel: OtelDefault,
+        },
+    });
+}
 
 // ------------------------------------------------------------------------
 // Harness
@@ -75,6 +88,8 @@ const LONG: usize = 1001;
 // - the bookmarks under `guarded/` are a table, checking each precondition
 //   as `label` moves one, and under `unchecked/` the same table where a
 //   `label` with a precondition is `unsupported`.
+//
+// It keeps the `private` directory, if any, from every guest.
 #[derive(Clone, Debug, Default)]
 struct Recorder {
     calls: Arc<Mutex<Vec<String>>>,
@@ -82,7 +97,17 @@ struct Recorder {
     mounts: Arc<Mutex<Vec<String>>>,
     remotes: Arc<BTreeMap<String, PathBuf>>,
     bookmarks: Arc<Mutex<BTreeMap<String, String>>>,
+    private: Option<PathBuf>,
     lent_location: bool,
+}
+
+// what the generated `main` would connect; a suite hands in its own
+impl Connect for Recorder {
+    type ConnectOptions = NoOptions;
+
+    fn connect_with(_: NoOptions) -> impl Future<Output = anyhow::Result<Self>> {
+        std::future::ready(Ok(Self::default()))
+    }
 }
 
 // the bookmarks the backend keeps a table of, absent until `label` sets them
@@ -99,6 +124,13 @@ fn expected(when: Option<&Precondition>) -> String {
 }
 
 impl Recorder {
+    fn keeping(private: impl Into<PathBuf>) -> Self {
+        Self {
+            private: Some(private.into()),
+            ..Self::default()
+        }
+    }
+
     fn with_remotes<'a>(remotes: impl IntoIterator<Item = (&'a str, PathBuf)>) -> Self {
         let remotes = remotes.into_iter().map(|(name, address)| (name.to_owned(), address));
         Self {
@@ -149,6 +181,46 @@ impl Recorder {
     fn locate_remote(&self, repo: &Place, remote: &str, write: bool) -> Result<(), Error> {
         self.remotes.get(remote).map_or(Ok(()), |address| self.locate(repo, address, write))
     }
+}
+
+fn mount(name: &str, path: &Path, writable: bool) -> Mount {
+    Mount {
+        name: name.to_owned(),
+        path: path.to_path_buf(),
+        writable,
+    }
+}
+
+// `path` spelled relative to the current directory
+fn from_current(path: &Path) -> PathBuf {
+    let current = std::env::current_dir().and_then(fs::canonicalize).expect("current directory");
+    let path = fs::canonicalize(path).expect("resolving the path");
+    let common = current
+        .ancestors()
+        .find(|ancestor| path.starts_with(ancestor))
+        .expect("the paths share a root");
+    let up = current.strip_prefix(common).expect("an ancestor").components().map(|_| "..");
+    up.collect::<PathBuf>().join(path.strip_prefix(common).expect("an ancestor"))
+}
+
+// a guest whose grants hold no mount, compiled once for every boot here
+fn guest() -> GuestEntry {
+    let source = precompiled(test_programs::VCS_READ_ONLY).expect("the guest precompiles");
+    GuestEntry::new("guest", source).command().grants(Grants::none().interfaces(["*"]))
+}
+
+// `deployment` with `guest` booted over `recorder` and shut down, running nothing
+async fn boot(recorder: &Recorder, deployment: Deployment) -> anyhow::Result<()> {
+    let backends = Backends::defaults().await.vcs(recorder.clone());
+    let runtime = deployment
+        .entry(guest())
+        .boot(backends, |deployment| {
+            deployment.host::<WasiVcs>()?.host::<WasiOtel>()?;
+            Ok(())
+        })
+        .await?;
+    runtime.shutdown();
+    Ok(())
 }
 
 fn shown(path: &Path) -> String {
@@ -202,6 +274,10 @@ fn change(path: &str, kind: ChangeKind) -> Change {
 }
 
 impl VcsClient for Recorder {
+    fn private_directories(&self) -> Vec<PathBuf> {
+        self.private.iter().cloned().collect()
+    }
+
     fn resolve(&self, repo: Place, revision: String) -> FutureResult<String> {
         self.record(format!("resolve {} {revision}", held(&repo)));
         async move {
@@ -693,6 +769,112 @@ async fn vcs_lent_location() {
     assert_eq!(recorder.calls(), ["init lent location"]);
     assert_eq!(project.read("held/origin/marker").as_deref(), Some(&b"held"[..]));
     assert_eq!(project.read("work/origin/marker"), None);
+}
+
+// The backend keeps `git` from every guest. A mount overlapping it stops
+// assembly, though the guest's grants hold no mount and nothing runs.
+#[tokio::test]
+async fn vcs_private_directories() {
+    let root = scratch();
+    for dir in ["git/mirrors", "git-x", "data", "conf"] {
+        fs::create_dir_all(root.path().join(dir)).expect("creating the layout");
+    }
+    root.write("file", "not a directory");
+    let at = |relative: &str| root.path().join(relative);
+    let git = at("git");
+
+    // the mount resolves against its manifest's directory, the private
+    // directory against the current one
+    root.write("conf/omnia.toml", "[[mount]]\nname = \"repo\"\npath = \"../git\"\n");
+    let manifest = Deployment::from(ManifestSource::Path(at("conf/omnia.toml")));
+    for (deployment, private, name) in [
+        (Deployment::new().mount(mount("repo", &git, false)), git.clone(), "repo"),
+        (Deployment::new().mount(mount("top", root.path(), true)), git.clone(), "top"),
+        (
+            Deployment::new().mount(mount("mirrors", &at("git/mirrors"), false)),
+            git.clone(),
+            "mirrors",
+        ),
+        (manifest, from_current(&git), "repo"),
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("git", at("alias")).expect("linking `alias`");
+            (
+                Deployment::new().mount(mount("mirrors", &at("git/mirrors"), false)),
+                at("alias"),
+                "mirrors",
+            )
+        },
+    ] {
+        let recorder = Recorder::keeping(&private);
+        let error = boot(&recorder, deployment).await.expect_err("an overlapping mount is refused");
+        let detail = format!("{error:#}");
+        assert!(detail.contains(&format!("the mount `{name}`")), "{detail}");
+        assert!(detail.contains(&format!("overlaps {}", private.display())), "{detail}");
+        if private != git {
+            assert!(detail.contains(&format!("resolved to {}", git.display())), "{detail}");
+        }
+        assert!(detail.contains(std::any::type_name::<WasiVcs>()), "{detail}");
+        assert!(recorder.calls().is_empty(), "no guest ran");
+    }
+
+    // a private directory that is not one stops assembly too
+    for (private, reason) in [
+        (at("absent"), "resolving"),
+        (at("file"), "is not a directory"),
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("absent", at("dangling")).expect("linking `dangling`");
+            (at("dangling"), "resolving")
+        },
+    ] {
+        let deployment = Deployment::new().mount(mount("data", &at("data"), false));
+        let error = boot(&Recorder::keeping(&private), deployment)
+            .await
+            .expect_err("an unresolved private directory is refused");
+        let detail = format!("{error:#}");
+        assert!(detail.contains(&format!("checking {}", private.display())), "{detail}");
+        assert!(detail.contains(reason), "{detail}");
+    }
+
+    // a sibling sharing a text prefix is disjoint, and only the effective
+    // mount of an overridden name counts
+    for deployment in [
+        Deployment::new().mount(mount("repo", &at("git-x"), true)),
+        Deployment::new().mounts([mount("repo", &git, true), mount("repo", &at("data"), true)]),
+    ] {
+        boot(&Recorder::keeping(&git), deployment).await.expect("a disjoint layout boots");
+    }
+
+    // the mount moves under the private directory between build and assembly
+    let data = at("data");
+    let Err(error) = Deployment::new()
+        .entry(guest())
+        .mount(mount("data", &data, false))
+        .boot(Backends::defaults().await.vcs(Recorder::keeping(&git)), |deployment| {
+            deployment.host::<WasiVcs>()?.host::<WasiOtel>()?;
+            fs::rename(&data, git.join("moved"))?;
+            fs::create_dir(&data)?;
+            Ok(())
+        })
+        .await
+    else {
+        panic!("assembly accepted a replacement directory at the mount path");
+    };
+    let detail = format!("{error:#}");
+    assert!(detail.contains("mount `data`"), "{detail}");
+    assert!(detail.contains("directory opened at startup"), "{detail}");
+
+    // the generated wiring asks the bundle it is handed
+    let recorder = Recorder::keeping(&git);
+    let error = Deployment::new()
+        .entry(guest())
+        .mount(mount("repo", &git, false))
+        .run_with::<wired::Hooks, _>(Backends::defaults().await.vcs(recorder.clone()))
+        .await
+        .expect_err("an overlapping mount is refused");
+    assert!(format!("{error:#}").contains("the mount `repo`"), "{error:#}");
+    assert!(recorder.calls().is_empty(), "no guest ran");
 }
 
 #[tokio::test]

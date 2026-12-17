@@ -83,6 +83,8 @@ There is no default backend: nothing in memory stands for a repository. A deploy
 - **Production**: [`omnia-git`](https://github.com/augentic/omnia-backends/tree/main/crates/git) — the operator's `git` binary, one process per operation (see the [Production Backends guide](https://github.com/augentic/omnia/blob/main/docs/guides/production-backends.md)).
 - **Tests**: a scripted `VcsClient` of the suite's own, set with `omnia_test::host::Backends::vcs`; the bundle holds `NoVcs` in the slot until then, so a deployment linking `WasiVcs` over the defaults fails to link.
 
+A backend that keeps directories of its own, such as scratch space or mirrors, lists them in `VcsClient::private_directories`. Return each existing directory, resolved when the backend connects. The default lists none. Before any guest runs, the deployment refuses to start when a mount shares, contains, or lies beneath one of them, whether or not a guest holds that mount. The error names the mount and the directory.
+
 ## Usage
 
 Add this crate to your `Cargo.toml` and name a backend in your runtime configuration:
