@@ -5,7 +5,6 @@ mod manifest;
 #[cfg(feature = "link")]
 use std::collections::BTreeSet;
 use std::env;
-#[cfg(feature = "loader")]
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -278,6 +277,7 @@ impl DeploymentBuilder {
             routes: manifest.routes(),
             #[cfg(feature = "link")]
             host_packages: BTreeSet::new(),
+            private: Vec::new(),
             mounts,
             args,
             mode: self.mode,
@@ -326,6 +326,8 @@ pub struct Deployment<B: 'static> {
     // WIT packages linked hosts serve, left out of the link relay
     #[cfg(feature = "link")]
     host_packages: BTreeSet<String>,
+    // each linked host's private directories, asked of the bundle at assembly
+    private: Vec<Private<B>>,
     mounts: Arc<MountRegistry>,
     args: Vec<String>,
     mode: Mode,
@@ -358,6 +360,10 @@ impl<B: Backends> Deployment<B> {
         H::add_to_linker(&mut self.linker)?;
         #[cfg(feature = "link")]
         self.host_packages.extend(packages.iter().copied().map(str::to_owned));
+        self.private.push(Private {
+            host: std::any::type_name::<H>(),
+            directories: H::private_directories,
+        });
         Ok(self)
     }
 
@@ -396,6 +402,11 @@ impl<B: Backends> Deployment<B> {
     /// declared by linked hosts. Without the feature, those imports are
     /// unresolved and the guest cannot load.
     ///
+    /// Before any guest pre-instantiates, assembly asks each linked host for
+    /// its [private directories](Host::private_directories) over `backends`.
+    /// It refuses a mount that shares, contains, or lies beneath one, whether
+    /// or not a guest holds that mount.
+    ///
     /// The loader host is linked here, beside WASI, whenever omnia is built
     /// with the `loader` feature; wasmtime wires it only into worlds that
     /// import `omnia:plugins/loader`. The grant it serves is the runtime's
@@ -410,16 +421,22 @@ impl<B: Backends> Deployment<B> {
     ///
     /// # Errors
     ///
-    /// Returns an error if the loader host cannot be linked, the registry
-    /// cannot be assembled, or the `registries` configuration does not parse.
-    /// It also fails if `plugins.paths` names an unknown or writable mount,
-    /// or a writable mount shares or lies within a listed mount's directory.
+    /// Returns an [`anyhow::Error`] if the loader host cannot be linked, the
+    /// registry cannot be assembled, or the `registries` configuration does
+    /// not parse.
+    /// It also fails if:
+    ///
+    /// - a host's private directory does not exist, is not a directory, or
+    ///   cannot be compared with the mounts opened at startup;
+    /// - a mount overlaps a host's private directory;
+    /// - `plugins.paths` names an unknown or writable mount, or a writable
+    ///   mount shares or lies within a listed mount's directory.
     #[expect(
         clippy::unused_async,
         clippy::unused_async_trait_impl,
         reason = "embedders and the `runtime!` expansion await assembly"
     )]
-    pub async fn assemble(self, backends: B) -> Result<Runtime<B>> {
+    pub async fn assemble(self, mut backends: B) -> Result<Runtime<B>> {
         let deployment = self;
         #[cfg(feature = "loader")]
         let deployment = deployment.with_loader_host()?;
@@ -433,6 +450,7 @@ impl<B: Backends> Deployment<B> {
             routes,
             #[cfg(feature = "link")]
             host_packages,
+            private,
             mounts,
             args,
             mode: _,
@@ -443,6 +461,9 @@ impl<B: Backends> Deployment<B> {
             inherit,
             stdio,
         } = deployment;
+        for declared in &private {
+            declared.refuse_mounted(&mounts, &mut backends)?;
+        }
         #[cfg(feature = "loader")]
         let registry = loader.registry(options.package_max_bytes)?;
 
@@ -509,6 +530,40 @@ impl<B: Backends> Deployment<B> {
     fn with_loader_host(mut self) -> Result<Self> {
         self.host::<WasiPlugins>().context("linking the guest loader host")?;
         Ok(self)
+    }
+}
+
+// One linked host's private directories, read from the bundle at assembly.
+struct Private<B> {
+    host: &'static str,
+    directories: fn(&mut B) -> Vec<PathBuf>,
+}
+
+impl<B> Private<B> {
+    fn refuse_mounted(&self, mounts: &MountRegistry, backends: &mut B) -> Result<()> {
+        let host = self.host;
+        for dir in (self.directories)(backends) {
+            let shown = dir.display();
+            let mount = mounts.overlapping(&dir).with_context(|| {
+                format!("checking {shown}, which the host `{host}` keeps private from every guest")
+            })?;
+            if let Some(mount) = mount {
+                let resolution = match dir.canonicalize() {
+                    Ok(resolved) if resolved != dir => {
+                        format!(" (resolved to {})", resolved.display())
+                    }
+                    Ok(_) => String::new(),
+                    Err(error) => format!(" (no longer resolves: {error})"),
+                };
+                bail!(
+                    "the mount `{}` ({}) overlaps {shown}{resolution}, which the host `{host}` \
+                     keeps private from every guest: move the mount or the backend's directory",
+                    mount.name,
+                    mount.host_path.display()
+                );
+            }
+        }
+        Ok(())
     }
 }
 

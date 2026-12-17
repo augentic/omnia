@@ -31,6 +31,7 @@ mod generated {
 }
 
 use std::fmt::Debug;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 pub use omnia_core::FutureResult;
@@ -58,15 +59,18 @@ impl<B: Provides<Self>> Host<B> for WasiVcs {
         workspaces::add_to_linker::<_, Self>(linker, StoreCtx::view::<Self>)?;
         Ok(remotes::add_to_linker::<_, Self>(linker, StoreCtx::view::<Self>)?)
     }
+
+    fn private_directories(backends: &mut B) -> Vec<PathBuf> {
+        backends.borrow().private_directories()
+    }
 }
 
 /// Service contract for `omnia:vcs` backends.
 ///
-/// This is implemented by the version-control backend. Each method works
-/// through the [`Place`] a guest's `location` resolved to, so the backend
-/// never sees a descriptor and the guest never sees a path. A place for
-/// `init`, `clone`, or the working copy `add` lays down exists when the
-/// backend runs, empty where nothing stood before.
+/// Each guest operation works through the [`Place`] its `location` resolved
+/// to. The backend never sees a descriptor and the guest never sees a path.
+/// A place for `init`, `clone`, or the working copy `add` lays down exists
+/// when the backend runs, empty where nothing stood before.
 ///
 /// The host serves the `omnia:vcs` interfaces over these methods:
 ///
@@ -121,6 +125,16 @@ impl<B: Provides<Self>> Host<B> for WasiVcs {
 /// The `remotes` operation `clone` is `clone_repo` here, since `clone(&self,
 /// ..)` would shadow [`Clone::clone`] on every backend that is `Clone`.
 pub trait VcsClient: Debug + Send + Sync + 'static {
+    /// The directories the backend keeps from every guest, such as its
+    /// scratch space and mirrors.
+    ///
+    /// [`WasiVcs`] reports them as its [`Host::private_directories`], so the
+    /// deployment refuses to start when a mount overlaps one. The default
+    /// keeps none.
+    fn private_directories(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
     /// The commit `revision` names in the repository at `repo`.
     fn resolve(&self, repo: Place, revision: String) -> FutureResult<String>;
 
