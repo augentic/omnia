@@ -11,13 +11,15 @@ Leave changes uncommitted for maintainer review. Never commit, push, open or clo
 
 When the maintainer invokes [`/merge`](.agents/skills/merge/SKILL.md) or **Merge Changes**, that invocation is explicit authorization for this session and the change identified by the thread. Follow the runbook to commit the change, push its topic branch, open or update its PR, and address in-scope CI or review findings without asking for a second confirmation. Ask if the change or destination is unclear. This authorization does not cover merging the PR, enabling auto-merge, pushing directly to the base branch, force-pushing, or deleting branches.
 
+Leave `RELEASES.md` to the release workflows. Describe user-visible changes, breaking changes and migration steps in the PR summary. Review generated notes on the release branch before publication.
+
 ## Issues
 
 Read [`/define`](.agents/skills/define/SKILL.md) before creating, editing or rewriting an issue. Write for the maintainer first and the implementer second. Use the [Omnia glossary](https://github.com/augentic/omnia/blob/main/docs/glossary.md); the code-comment rules do not apply to issue text.
 
 - An issue labelled `breaking`, `cross-repo` or `security`, or spanning more than one area, is planned locally with the maintainer, never resolved by a cloud agent alone.
 - Until 1.0, file vulnerabilities as public issues labelled `security` and fix them as ordinary bugs. Use a private advisory only when the maintainer chooses to embargo the finding.
-- Name any conflict files the change touches in the issue's Scope: WIT under `crates/*/wit`, `crates/sdk/src/bindings`, `Cargo.lock` and `RELEASES.md`.
+- Name any conflict files the change touches in the issue's Scope: WIT under `crates/*/wit`, `crates/sdk/src/bindings` and `Cargo.lock`.
 
 **Planning with the maintainer:** check the issue's claims against current `main`. Correct stale claims in the body and comment on what changed and why.
 
