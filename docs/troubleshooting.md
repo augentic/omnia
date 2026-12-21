@@ -292,6 +292,8 @@ The cursor backend requires a workspace: the host must mount a directory (`[[mou
 
 ### A pre-compiled `.bin` fails to load
 
+The artifact must be compiled by a runtime with the loading runtime's exact Wasmtime version, patch release included. When it was not, the error names the version the artifact was compiled with (`Module was compiled with incompatible version '…'`). Recompile after any runtime upgrade or `cargo update` that moves Wasmtime.
+
 Compile-affecting options must match between `compile` and `run`: `MAX_FUEL`, `MEMORY_RESERVATION`, `MEMORY_GUARD_SIZE`, `BRANCH_HINTING`, `DEBUG_SYMBOLS`, `GENERATE_ADDRESS_MAP`. The `compile` subcommand reads them from its own environment, and the library compiler takes them as an explicit `CompileOptions` — `CompileOptions::default()` is the runtime's environment defaults — so check what the compile ran under against what the runtime's environment sets, and recompile with the production values or align the runtime's environment with them. The artifact must also be for the runtime's target: a compile that named no `target` produced an artifact for the machine it ran on.
 
 ### `` `compile` needs omnia's `jit` feature, which this runtime was built without ``

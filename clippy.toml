@@ -43,6 +43,8 @@ allowed-duplicate-crates = [
   "wasm-metadata",
   "wasmparser",
   "windows-link",
+  "windows-result",
+  "windows-strings",
   "windows-sys",
   "wit-bindgen",
   "wit-component",
