@@ -25,7 +25,8 @@ pub async fn get(key: &str) -> Result<Option<String>> {
 /// # Errors
 ///
 /// - [`ServerError`](crate::ErrorKind::ServerError) with the code `not-found` when `key`
-///   is unset, or `invalid` when its value does not parse as `T`.
+///   is unset, or `other` when its value does not parse as `T`. Both are
+///   transient, since an operator can fix the setting.
 /// - The host's failure, under its code, when the configuration source does
 ///   not answer.
 pub async fn require<T>(key: &str) -> Result<T>
@@ -40,8 +41,9 @@ where
 ///
 /// # Errors
 ///
-/// - [`ServerError`](crate::ErrorKind::ServerError) with the code `invalid` when the
-///   value does not parse as `T`.
+/// - [`ServerError`](crate::ErrorKind::ServerError) with the code `other` when the
+///   value does not parse as `T`. It is transient, since an operator can fix
+///   the setting.
 /// - The host's failure, under its code, when the configuration source does
 ///   not answer.
 pub async fn parse<T>(key: &str) -> Result<Option<T>>
@@ -54,7 +56,7 @@ where
         .map(|value| {
             value
                 .parse::<T>()
-                .map_err(|err| Error::server_error("invalid", format!("`{key}` is invalid: {err}")))
+                .map_err(|err| Error::server_error("other", format!("`{key}` is invalid: {err}")))
         })
         .transpose()
 }
