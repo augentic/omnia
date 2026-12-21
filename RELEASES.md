@@ -1,6 +1,6 @@
 ## 0.40.0
 
-Unreleased
+Released 2026-12-21
 
 ### Added
 
