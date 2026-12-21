@@ -7,6 +7,7 @@ Unreleased
 Release notes for previous releases can be found on the respective release branches of the repository.
 
 <!-- ARCHIVE_START -->
+* [0.40.x](https://github.com/augentic/omnia/blob/release-0.40.0/RELEASES.md)
 * [0.39.x](https://github.com/augentic/omnia/blob/release-0.39.0/RELEASES.md)
 
 - [0.38.x](https://github.com/augentic/omnia/blob/release-0.38.0/RELEASES.md)
