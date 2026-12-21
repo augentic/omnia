@@ -33,10 +33,12 @@ pub async fn component(engine: &Engine, verified: Verified) -> Result<Component>
 }
 
 // Appended to every pre-compiled deserialization failure: the usual cause is a
-// compile-affecting settings mismatch, not corruption.
-const SETTINGS_HINT: &str = "the artifact must be compiled under the compile-affecting settings \
-                             this runtime runs with (MAX_FUEL, BRANCH_HINTING, \
-                             MEMORY_RESERVATION, MEMORY_GUARD_SIZE)";
+// Wasmtime version or compile-affecting settings mismatch, not corruption.
+// Wasmtime rejects an artifact from any other release, patch releases included.
+const SETTINGS_HINT: &str = "the artifact must be compiled by a runtime with this runtime's exact \
+                             Wasmtime version, under the compile-affecting settings it runs \
+                             with (MAX_FUEL, BRANCH_HINTING, MEMORY_RESERVATION, \
+                             MEMORY_GUARD_SIZE)";
 
 // The base build has no compiler and refuses raw wasm; `jit` adds the compile
 // path ahead of that refusal.
