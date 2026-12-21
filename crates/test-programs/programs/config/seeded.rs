@@ -8,7 +8,7 @@
 //!   entry at a time.
 //! - A struct loads every field from its key, and an `Option` field loads as
 //!   `None` when its key is unset. An unset key fails with the code
-//!   `not-found`, and a value that does not parse with `invalid`.
+//!   `not-found`, and a value that does not parse with `other`.
 
 use std::fmt::Debug;
 
@@ -96,13 +96,13 @@ async fn scenario() {
     assert_eq!(orders.r#type, "order");
     assert_eq!((orders.currency.as_deref(), orders.discount), (Some("nzd"), None));
     expect_code(Unset::load().await, "not-found");
-    expect_code(Mistyped::load().await, "invalid");
+    expect_code(Mistyped::load().await, "other");
 
     // the typed reads it loads through
     assert_eq!(config::parse::<u8>("RETRIES").await.expect("a seeded key"), Some(3));
     assert_eq!(config::parse::<u8>("MISSING").await.expect("an unset key"), None);
     expect_code(config::require::<u8>("MISSING").await, "not-found");
-    expect_code(config::parse::<u8>("ORDERS_REGION").await, "invalid");
+    expect_code(config::parse::<u8>("ORDERS_REGION").await, "other");
 
     // a raw identifier reads its plain column name
     let row = Row {

@@ -163,14 +163,14 @@ impl Delivery {
 /// [`DEFAULT`](crate::messaging::DEFAULT) broker, and a delivery that awaits
 /// no reply drops it.
 ///
-/// What `handle` returns settles the delivery by the failure's
-/// [`RetryClass`](crate::RetryClass), and a failure carries its
-/// [`Error`](crate::Error)'s text as the reason:
+/// What `handle` returns settles the delivery by whether the failure
+/// [`is_permanent`](crate::Error::is_permanent), and a failure carries its
+/// code and description as the reason:
 ///
-/// - A [`Permanent`](crate::RetryClass::Permanent) failure rejects the
-///   delivery, as a message no redelivery handles.
-/// - A [`Transient`](crate::RetryClass::Transient) failure releases it, as a
-///   failure that may pass, and leaves the delay to the backend.
+/// - A permanent failure rejects the delivery, as a message no redelivery
+///   handles.
+/// - A transient failure releases it, as a failure that may pass, and leaves
+///   the delay to the backend.
 ///
 /// A reply the broker does not take fails the delivery the same way.
 ///
@@ -186,7 +186,6 @@ pub async fn handle(
 ) -> Result<(), crate::messaging::types::Settle> {
     use std::time::{Duration, UNIX_EPOCH};
 
-    use crate::RetryClass;
     use crate::messaging::types::{Release, Settle};
 
     let instant = |millis| UNIX_EPOCH.checked_add(Duration::from_millis(millis));
@@ -212,13 +211,14 @@ pub async fn handle(
         deadline: deadline.and_then(instant),
     };
     let settle = |error: crate::Error| {
-        let reason = error.to_string();
-        match error.retry_class() {
-            RetryClass::Permanent => Settle::Reject(reason),
-            RetryClass::Transient => Settle::Release(Release {
+        let reason = format!("{}: {error}", error.code());
+        if error.is_permanent() {
+            Settle::Reject(reason)
+        } else {
+            Settle::Release(Release {
                 reason,
                 delay_ms: None,
-            }),
+            })
         }
     };
     let reply_to = delivery.reply_to.clone();

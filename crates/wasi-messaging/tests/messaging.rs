@@ -766,10 +766,10 @@ async fn messaging_error_codes() {
     assert_eq!(sent, ["not-found", "denied", "invalid", "unsupported", "unavailable", "other"]);
 }
 
-// The SDK settles a handler's failure by its retry class, and the host hands
-// the backend the settlement the guest returned. Of the host's error codes,
-// only `invalid` and `unsupported` fail the same way when the call is made
-// again, so only they reject.
+// The SDK settles a handler's failure by whether it is permanent, and the host
+// hands the backend the settlement the guest returned. Of the host's error
+// codes, only `invalid` and `unsupported` fail the same way when the call is
+// made again, so only they reject, whether the host or the guest raised them.
 #[tokio::test]
 async fn messaging_outcomes() {
     let backends = Backends::defaults().await.messaging(Faulting::default());
@@ -783,12 +783,17 @@ async fn messaging_outcomes() {
     );
     let error = handler.handle(order("pricing")).await.expect_err("an unanswered upstream fails");
     assert!(
-        matches!(&error, HandleError::Released { reason, delay: None } if reason.contains("pricing")),
+        matches!(&error, HandleError::Released { reason, delay: None } if reason == "unavailable: the pricing service did not answer"),
         "unexpected error: {error}"
     );
     let error = handler.handle(order("ledger")).await.expect_err("a refused entry fails");
     assert!(
-        matches!(&error, HandleError::Released { reason, delay: None } if reason.contains("ledger")),
+        matches!(&error, HandleError::Released { reason, delay: None } if reason == "other: the ledger refused the entry"),
+        "unexpected error: {error}"
+    );
+    let error = handler.handle(order("receipts")).await.expect_err("an unencodable receipt fails");
+    assert!(
+        matches!(&error, HandleError::Rejected(reason) if reason == "invalid: the receipt does not encode"),
         "unexpected error: {error}"
     );
 
@@ -806,7 +811,7 @@ async fn messaging_outcomes() {
             HandleError::Released { reason, delay: None } if !rejected => reason,
             _ => panic!("`{code}` settled as {error}"),
         };
-        assert!(reason.contains(code), "`{code}`: unexpected reason: {reason}");
+        assert!(reason.starts_with(&format!("{code}: ")), "`{code}`: unexpected reason: {reason}");
     }
 
     // each relayed order reached the broker on its own topic, and nothing else did
