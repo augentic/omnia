@@ -10,7 +10,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use tracing::Instrument as _;
 
 use crate::websocket::types::{self, Event};
-use crate::{Context, ErrorKind, Handler, Metadata};
+use crate::{Context, Handler, Metadata};
 
 #[doc(hidden)]
 #[macro_export]
@@ -60,22 +60,7 @@ macro_rules! __export_websocket {
 ///   other error is `other`.
 #[crate::otel::instrument(name = "websocket_guest_handle")]
 pub async fn handle(router: &crate::Router, event: Event) -> Result<(), types::Error> {
-    router.websocket.dispatch(event).await.map_err(|error| host_error(&error))
-}
-
-// the host's error class for a handler's error, which the host logs
-fn host_error(error: &crate::Error) -> types::Error {
-    let message = error.description().to_owned();
-    match (error.code(), error.kind()) {
-        ("not-found", _) | (_, ErrorKind::NotFound) => types::Error::NotFound(message),
-        ("denied", _) => types::Error::Denied(message),
-        ("invalid", _) | (_, ErrorKind::BadRequest | ErrorKind::Conflict) => {
-            types::Error::Invalid(message)
-        }
-        ("unsupported", _) => types::Error::Unsupported(message),
-        ("unavailable", _) | (_, ErrorKind::BadGateway) => types::Error::Unavailable(message),
-        _ => types::Error::Other(message),
-    }
+    router.websocket.dispatch(event).await.map_err(crate::Error::into_host)
 }
 
 #[derive(Clone, Default)]

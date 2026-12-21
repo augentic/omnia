@@ -42,9 +42,9 @@ A handler that reads the delivery's metadata takes a `Context` first, as `async 
 
 The guest router matches registered topics exactly; broker subscription patterns remain host configuration (`KAFKA_TOPICS`, `NATS_TOPICS`). `topic` decodes JSON and drops the handler's output. `Router::handle` answers a request route's reply, and reports a failure as an `omnia_sdk::Error`, whose code names it. A payload that does not decode is a `BadRequest` with the code `undecodable`. A delivery with no topic is a `BadRequest` with the code `missing-topic`, and one no route takes is a `NotFound` with the code `unhandled-topic`. A handler's failure takes its class and code from the first `omnia_sdk::Error`, binding error, or typed outcome such as `model::Exhausted` in its source chain, and anything else is a `ServerError`.
 
-What the handler returns settles the delivery. `Ok` accepts it, and a failure crosses as a `Settle` carrying its text as the reason. The failure's `RetryClass` decides which:
+What the handler returns settles the delivery. `Ok` accepts it, and a failure crosses as a `Settle` carrying its code and description as the reason. Whether the failure `is_permanent()` decides which:
 
-- A permanent failure rejects the delivery, as a message no redelivery handles. A bad request, a conflict, and a host call that failed with `invalid` or `unsupported` are permanent. The backend drops or dead-letters the message.
+- A permanent failure rejects the delivery, as a message no redelivery handles. A bad request, a conflict, and an error with the code `invalid` or `unsupported` are permanent, whether a host call or the guest raised it. The backend drops or dead-letters the message.
 - A transient failure releases it, as a failure that may pass. Any other failure is transient, a host call that failed with `not-found`, `denied`, `unavailable`, or `other` included. A backend that redelivers delivers the message again.
 
 The router leaves a release's delay to the backend. A guest that sets one writes the raw export and returns the `Settle` itself.
@@ -79,7 +79,7 @@ Request-reply is optional, and each backend answers a request in its own way:
 
 To run request-reply, bind a backend that serves it (see [Production Backends](production-backends.md)).
 
-`request_with(topic, handler, decode)` takes a decoder as `topic_with` does, and its handler returns the reply `Message`, for a reply with its own content type or key. A reply that does not encode is a `ServerError` with the code `invalid`. It fails in the guest, not at the host, so it is transient and releases the delivery.
+`request_with(topic, handler, decode)` takes a decoder as `topic_with` does, and its handler returns the reply `Message`, for a reply with its own content type or key. A reply that does not encode is a `ServerError` with the code `invalid`, so it is permanent and rejects the delivery.
 
 ## Fan-out and async work
 

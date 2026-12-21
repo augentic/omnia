@@ -21,11 +21,9 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// HTTP [`status`](Self::status) and the process
 /// [`exit_code`](Self::exit_code).
 ///
-/// Its [`retry_class`](Self::retry_class) says whether the failed work can
-/// succeed if done again. A [`BadRequest`](ErrorKind::BadRequest), a
-/// [`Conflict`](ErrorKind::Conflict), and a call the host failed as `invalid`
-/// or `unsupported` are [`Permanent`](RetryClass::Permanent). Any other error
-/// is [`Transient`](RetryClass::Transient).
+/// Whether the failed work can succeed if done again follows from the kind
+/// and code alone, as [`is_permanent`](Self::is_permanent) states. An error
+/// prints as its description.
 ///
 /// A failed capability call is a [`ServerError`](ErrorKind::ServerError)
 /// whose code names the class of failure:
@@ -51,10 +49,9 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// - `diverged`: a remote moved past a push, [`vcs::Diverged`].
 /// - `conflicts` or `pending`: a merge sealed nothing, [`vcs::Unmerged`].
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
-#[error("code: {code}, description: {description}")]
+#[error("{description}")]
 pub struct Error {
     kind: ErrorKind,
-    retry_class: RetryClass,
     code: String,
     description: String,
     detail: Option<Value>,
@@ -68,7 +65,6 @@ impl Error {
     pub fn new(kind: ErrorKind, code: impl Into<String>, description: impl Into<String>) -> Self {
         Self {
             kind,
-            retry_class: kind.retry_class(),
             code: code.into(),
             description: description.into(),
             detail: None,
@@ -135,10 +131,23 @@ impl Error {
         self.kind.exit_code()
     }
 
-    /// Returns the retry class of the error.
+    /// Returns whether doing the failed work again fails the same way.
+    ///
+    /// These are permanent, whoever raised them:
+    ///
+    /// - a [`BadRequest`](ErrorKind::BadRequest);
+    /// - a [`Conflict`](ErrorKind::Conflict);
+    /// - an error with the code `invalid` or `unsupported`.
+    ///
+    /// Any other error is transient.
+    ///
+    /// [`messaging::handle`](crate::messaging::handle) rejects a delivery whose
+    /// handler fails with a permanent error, and releases one that fails with
+    /// a transient error.
     #[must_use]
-    pub const fn retry_class(&self) -> RetryClass {
-        self.retry_class
+    pub fn is_permanent(&self) -> bool {
+        matches!(self.kind, ErrorKind::BadRequest | ErrorKind::Conflict)
+            || matches!(self.code.as_str(), "invalid" | "unsupported")
     }
 
     /// Returns the error code.
@@ -177,12 +186,9 @@ impl Error {
         }
     }
 
-    // An `Error` reads as its own description and a wire error as its
-    // message, since the generated `Display` is the `Debug` form.
+    // A wire error reads as its message, since its generated `Display` is the
+    // `Debug` form.
     fn describe(link: &(dyn StdError + 'static)) -> String {
-        if let Some(error) = link.downcast_ref::<Self>() {
-            return error.description().to_owned();
-        }
         if let Some(error) = link.downcast_ref::<types::Error>() {
             return error.message().to_owned();
         }
@@ -198,26 +204,30 @@ impl Error {
             error.downcast_ref::<T>().cloned().map(Into::into)
         }
 
-        let domain: [fn(&(dyn StdError + 'static)) -> Option<Self>; 7] = [
-            of::<Self>,
-            of::<types::Error>,
-            of::<model::Exhausted>,
-            of::<plugins::Conflict>,
-            of::<vcs::Occupied>,
-            of::<vcs::Diverged>,
-            of::<vcs::Unmerged>,
-        ];
-        domain.iter().find_map(|of| of(error))
+        of::<Self>(error)
+            .or_else(|| of::<types::Error>(error))
+            .or_else(|| of::<model::Exhausted>(error))
+            .or_else(|| of::<plugins::Conflict>(error))
+            .or_else(|| of::<vcs::Occupied>(error))
+            .or_else(|| of::<vcs::Diverged>(error))
+            .or_else(|| of::<vcs::Unmerged>(error))
     }
 
     fn with_description(self, description: String) -> Self {
         Self { description, ..self }
     }
 
-    fn permanent(self) -> Self {
-        Self {
-            retry_class: RetryClass::Permanent,
-            ..self
+    pub(crate) fn into_host(self) -> types::Error {
+        let message = self.description;
+        match (self.code.as_str(), self.kind) {
+            ("not-found", _) | (_, ErrorKind::NotFound) => types::Error::NotFound(message),
+            ("denied", _) => types::Error::Denied(message),
+            ("invalid", _) | (_, ErrorKind::BadRequest | ErrorKind::Conflict) => {
+                types::Error::Invalid(message)
+            }
+            ("unsupported", _) => types::Error::Unsupported(message),
+            ("unavailable", _) | (_, ErrorKind::BadGateway) => types::Error::Unavailable(message),
+            _ => types::Error::Other(message),
         }
     }
 }
@@ -278,27 +288,6 @@ impl ErrorKind {
             Self::Conflict => 5,
         }
     }
-
-    const fn retry_class(self) -> RetryClass {
-        match self {
-            Self::BadRequest | Self::Conflict => RetryClass::Permanent,
-            Self::NotFound | Self::ServerError | Self::BadGateway => RetryClass::Transient,
-        }
-    }
-}
-
-/// Whether the work an [`Error`](struct@Error) failed can succeed if done again.
-///
-/// [`messaging::handle`](crate::messaging::handle) rejects a delivery whose
-/// handler fails with a [`Permanent`](Self::Permanent) error, and releases one
-/// that fails with a [`Transient`](Self::Transient) error.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum RetryClass {
-    /// Doing the work again fails the same way.
-    Permanent,
-
-    /// Doing the work again may succeed.
-    Transient,
 }
 
 impl From<anyhow::Error> for Error {
@@ -324,10 +313,8 @@ impl From<types::Error> for Error {
         match err {
             types::Error::NotFound(message) => Self::server_error("not-found", message),
             types::Error::Denied(message) => Self::server_error("denied", message),
-            types::Error::Invalid(message) => Self::server_error("invalid", message).permanent(),
-            types::Error::Unsupported(message) => {
-                Self::server_error("unsupported", message).permanent()
-            }
+            types::Error::Invalid(message) => Self::server_error("invalid", message),
+            types::Error::Unsupported(message) => Self::server_error("unsupported", message),
             types::Error::Unavailable(message) => Self::bad_gateway("unavailable", message),
             types::Error::Other(message) => Self::server_error("other", message),
         }

@@ -281,34 +281,26 @@ fn error_body_optional_detail() {
 
 #[test]
 fn error_kinds() {
-    use omnia_sdk::RetryClass::{Permanent, Transient};
     use omnia_sdk::{Error, ErrorKind, bad_gateway, bad_request, conflict, server_error};
 
-    for (error, kind, status, exit, code, class) in [
+    for (error, kind, status, exit, code, permanent) in [
         (
             bad_request!("no name"),
             ErrorKind::BadRequest,
             StatusCode::BAD_REQUEST,
             1,
             "bad_request",
-            Permanent,
+            true,
         ),
-        (
-            not_found!("no item"),
-            ErrorKind::NotFound,
-            StatusCode::NOT_FOUND,
-            2,
-            "not_found",
-            Transient,
-        ),
-        (conflict!("taken"), ErrorKind::Conflict, StatusCode::CONFLICT, 5, "conflict", Permanent),
+        (not_found!("no item"), ErrorKind::NotFound, StatusCode::NOT_FOUND, 2, "not_found", false),
+        (conflict!("taken"), ErrorKind::Conflict, StatusCode::CONFLICT, 5, "conflict", true),
         (
             server_error!("full"),
             ErrorKind::ServerError,
             StatusCode::INTERNAL_SERVER_ERROR,
             3,
             "server_error",
-            Transient,
+            false,
         ),
         (
             bad_gateway!("silent"),
@@ -316,19 +308,40 @@ fn error_kinds() {
             StatusCode::BAD_GATEWAY,
             4,
             "bad_gateway",
-            Transient,
+            false,
         ),
     ] {
         assert_eq!(error.kind(), kind, "{error}");
         assert_eq!(error.status(), status, "{error}");
         assert_eq!(error.exit_code(), exit, "{error}");
         assert_eq!(error.code(), code, "{error}");
-        assert_eq!(error.retry_class(), class, "{error}");
+        assert_eq!(error.is_permanent(), permanent, "{error}");
     }
 
     let quota = Error::new(ErrorKind::Conflict, "quota", "3 of 3 spent");
     assert_eq!(quota, Error::conflict("quota", format!("{} of {} spent", 3, 3)));
-    assert_eq!(quota.to_string(), "code: quota, description: 3 of 3 spent");
+    assert_eq!(quota.to_string(), "3 of 3 spent");
+}
+
+#[test]
+fn guest_raised_codes() {
+    use omnia_sdk::Error;
+    use omnia_sdk::websocket::types::Error as Wire;
+
+    for (host, code) in
+        [(Wire::Invalid("x".into()), "invalid"), (Wire::Unsupported("x".into()), "unsupported")]
+    {
+        let (host, guest) = (Error::from(host), Error::server_error(code, "x"));
+        assert_eq!(host, guest, "{code}");
+        assert!(host.is_permanent() && guest.is_permanent(), "{code}");
+    }
+}
+
+#[test]
+fn wrapped_error() {
+    use omnia_sdk::bad_gateway;
+
+    assert_eq!(bad_gateway!(not_found!("no item")).description(), "no item");
 }
 
 async fn save() -> Result<Json<serde_json::Value>, omnia_sdk::Error> {

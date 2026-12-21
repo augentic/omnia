@@ -21,12 +21,12 @@ The `wasi:http` host stamps `x-deadline` on a request when it takes its slot of 
 
 ### Messaging
 
-The messaging host sets each delivery's `deadline`, which the router passes on as `Metadata::deadline`. A failure settles the delivery by the `omnia_sdk::Error`'s retry class, with its text as the reason:
+The messaging host sets each delivery's `deadline`, which the router passes on as `Metadata::deadline`. A failure settles the delivery by whether the `omnia_sdk::Error` is permanent, with its code and description as the reason:
 
-- A permanent failure rejects it, since no redelivery handles it. A `BadRequest`, such as the code `undecodable`, and a `Conflict` are permanent.
+- A permanent failure rejects it, since no redelivery handles it. A `BadRequest`, such as the code `undecodable`, a `Conflict`, and an error with the code `invalid` or `unsupported` are permanent.
 - A transient failure releases it, since it may succeed later. Any other failure is transient.
 
-A provider's error codes reach the settlement through the guest library. A handler that passes up a host error of `invalid` or `unsupported` settles as rejected, since the same guest and backend fail the call again. One that passes up `not-found`, `denied`, `unavailable`, or `other` settles as released, since an upstream may recover or an operator may fix a missing resource, credential, or grant.
+A provider's error codes reach the settlement through the guest library. A handler that passes up a host error of `invalid` or `unsupported` settles as rejected, since the same guest and backend fail the call again, as does a handler that raises either code itself. One that passes up `not-found`, `denied`, `unavailable`, or `other` settles as released, since an upstream may recover or an operator may fix a missing resource, credential, or grant.
 
 A request route's reply goes to the delivery's `reply_to` through the `default` broker before the delivery is accepted, and a reply that fails to send settles it by the same rules. What a backend does with a rejected or released delivery is its own policy.
 

@@ -208,7 +208,7 @@ command::export!(router);
 
 ## Errors
 
-Every transport fails with one `omnia_sdk::Error`: a kind, a code a client matches on, and a description. The kind fixes the HTTP status and the exit code, HTTP and the command line carry the same `{"error": "<code>", "message": "<description>"}` body, and a failed delivery is rejected or released by the error's retry class. The macros `bad_request!`, `not_found!`, `conflict!`, `server_error!`, and `bad_gateway!` build an error under a kind's default code, and `Error::bad_request(code, description)` and its siblings name the code. `?` converts a binding's error, a typed outcome, an `anyhow::Error`, or a `serde_json::Error` into an `Error`. The `Error` docs list the codes a capability call fails with and the outcomes it converts, and `ErrorKind` gives each kind's status, exit code, and default code.
+Every transport fails with one `omnia_sdk::Error`: a kind, a code a client matches on, and a description. The kind fixes the HTTP status and the exit code, HTTP and the command line carry the same `{"error": "<code>", "message": "<description>"}` body, and a failed delivery is rejected or released by whether the error `is_permanent()`. The macros `bad_request!`, `not_found!`, `conflict!`, `server_error!`, and `bad_gateway!` build an error under a kind's default code, and `Error::bad_request(code, description)` and its siblings name the code. `?` converts a binding's error, a typed outcome, an `anyhow::Error`, or a `serde_json::Error` into an `Error`. The `Error` docs list the codes a capability call fails with and the outcomes it converts, and `ErrorKind` gives each kind's status, exit code, and default code.
 
 ## Testing
 
