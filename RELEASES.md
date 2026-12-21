@@ -2,60 +2,41 @@
 
 Unreleased
 
-<!-- Release notes generated using configuration in .github/release.yaml at e6c30010ccb0dbecf558d03a419fe78d8225278d -->
+Omnia 0.40.0 makes guest access explicit, lets linked guests share a directory for a call, and upgrades Wasmtime to 52.0.0 for security fixes.
 
-## What's Changed
-### Other Changes
-* Bump to 0.40.0 by @augentic-releases[bot] in https://github.com/augentic/omnia/pull/634
-* Centralise store hosts shared rules by @andrewweston in https://github.com/augentic/omnia/pull/638
-* Reject unknown deployment mount keys by @keith-chew-gh in https://github.com/augentic/omnia/pull/635
-* Load raw-identifier fields under their plain names by @keith-chew-gh in https://github.com/augentic/omnia/pull/641
-* Report completion commands run by @andrewweston in https://github.com/augentic/omnia/pull/643
-* Guide issues from drafting to a green pull request by @andrewweston in https://github.com/augentic/omnia/pull/644
-* Keep issue writes and implementation evidence tied to reviewed work by @andrewweston in https://github.com/augentic/omnia/pull/647
-* Classify unsupported named registry protocols correctly by @keith-chew-gh in https://github.com/augentic/omnia/pull/649
-* Correct model workspace lend error codes by @keith-chew-gh in https://github.com/augentic/omnia/pull/646
-* Propagate errors reading listed WIT releases by @keith-chew-gh in https://github.com/augentic/omnia/pull/642
-* Preserve operator telemetry resource attributes by @keith-chew-gh in https://github.com/augentic/omnia/pull/648
-* Use toolkit runbooks for agent skills by @andrewweston in https://github.com/augentic/omnia/pull/650
-* Remove the report of a completion worker's commands by @andrewweston in https://github.com/augentic/omnia/pull/652
-* Trim duplicate tests and extra boots in the store-host suites by @andrewweston in https://github.com/augentic/omnia/pull/653
-* Handle WebSocket messages in order per connection by @andrewweston in https://github.com/augentic/omnia/pull/654
-* Name the Merge Changes action correctly in AGENTS.md by @andrewweston in https://github.com/augentic/omnia/pull/655
-* Replace Zed settings with rust-analyzer.toml by @andrewweston in https://github.com/augentic/omnia/pull/656
-* Bound outbound HTTP waits a request leaves unset by @andrewweston in https://github.com/augentic/omnia/pull/657
-* Trim duplicate tests and extra boots in the trigger suites by @andrewweston in https://github.com/augentic/omnia/pull/658
-* Trim duplicate tests in the model, telemetry, identity and vcs suites by @andrewweston in https://github.com/augentic/omnia/pull/659
-* Trim duplicate tests and extra boots in the SDK and harness suites by @andrewweston in https://github.com/augentic/omnia/pull/660
-* Tighten the runtime core's telemetry module by @andrewweston in https://github.com/augentic/omnia/pull/661
-* Tighten the guest loader, facade docs and WIT tooling by @andrewweston in https://github.com/augentic/omnia/pull/666
-* Rebuild the examples on the SDK forms the guides teach by @andrewweston in https://github.com/augentic/omnia/pull/667
-* Rename /draft and /implement, and add quality skill wrappers by @andrewweston in https://github.com/augentic/omnia/pull/669
-* Stop delimited blob listings repeating one page forever by @andrewweston in https://github.com/augentic/omnia/pull/670
-* Refuse request-reply on the in-memory messaging default by @andrewweston in https://github.com/augentic/omnia/pull/671
-* Preserve SQL query metadata within backend limits by @keith-chew-gh in https://github.com/augentic/omnia/pull/672
-* Remove the wasm32 gates from the examples and test guests by @andrewweston in https://github.com/augentic/omnia/pull/674
-* Hold blob reads, copies, and renames to backend byte limits by @andrewweston in https://github.com/augentic/omnia/pull/675
-* Let a guest's grants reach a writable mount read-only by @andrewweston in https://github.com/augentic/omnia/pull/680
-* Make mount grants read-only by default by @andrewweston in https://github.com/augentic/omnia/pull/685
-* Resolve guest mounts and environment at admission by @keith-chew-gh in https://github.com/augentic/omnia/pull/686
-* Require explicit grants for declared guests by @keith-chew-phl in https://github.com/augentic/omnia/pull/716
-* Require named mounts for guest path loads by @keith-chew-phl in https://github.com/augentic/omnia/pull/715
-* Add the simplify skill wrapper by @andrewweston in https://github.com/augentic/omnia/pull/718
-* Simplify grant narrowing, mount lookup and routing in core by @andrewweston in https://github.com/augentic/omnia/pull/720
-* Simplify omnia's entry and deployment assembly by @andrewweston in https://github.com/augentic/omnia/pull/724
-* Let guest errors carry structured JSON by @keith-chew-phl in https://github.com/augentic/omnia/pull/723
-* Simplify the omnia-sdk crate by @andrewweston in https://github.com/augentic/omnia/pull/726
-* Lend directories to linked guests by @keith-chew-phl in https://github.com/augentic/omnia/pull/719
-* Add the review skill wrapper by @andrewweston in https://github.com/augentic/omnia/pull/727
-* Refuse mounts that overlap backend private directories by @andrewweston in https://github.com/augentic/omnia/pull/728
-* Leave release notes to the release workflows by @andrewweston in https://github.com/augentic/omnia/pull/729
-* Upgrade Wasmtime to 52.0.0 by @andrewweston in https://github.com/augentic/omnia/pull/735
+### Upgrading from 0.39
 
-## New Contributors
-* @keith-chew-phl made their first contribution in https://github.com/augentic/omnia/pull/716
+- **Every declared guest needs explicit grants.** Add `[guest.grants]` in TOML, `grants: { … }` in `runtime!`, or `.grants(…)` on `GuestEntry`. To keep unrestricted access, use `grants = "all"`, `grants: all`, or `.grants(Grants::all())`. Direct `run <component>` is unchanged.
+- **Mount grants are read-only by default.** For a guest that writes to `out`, use `mounts = [{ name = "out", writable = true }]` in its grants. The deployment must also make `out` writable. A bare name still allows reads, but writes fail.
+- **Opt in to loading plugins by path.** List the exact read-only mount names in `[plugins]`, for example `paths = ["plugins"]`. Without this list, guests cannot load code by path. Declared guests and registry releases are unaffected.
+- **Rebuild precompiled guests.** Wasmtime 52 fixes a bug that could let a guest abort the host ([RUSTSEC-2026-0691](https://github.com/augentic/omnia/issues/732)). Rerun `omnia compile` whenever the runtime's Wasmtime version changes, including patch upgrades. Existing raw `.wasm` components still work.
 
-**Full Changelog**: https://github.com/augentic/omnia/compare/v0.39.0...v0.40.0
+### New features
+
+- **Lend a directory to a linked guest.** A build tool can now write to an output directory without permanent access to the project. Enable `link`, register `WasiMounts`, and use `omnia_sdk::mounts::lend_directory` (`omnia:mounts@0.1.0`). Dropping the lend stops sharing on subsequent calls.
+- **Return structured errors.** `omnia_sdk::Error::with_detail` adds JSON to HTTP and command error responses without changing status or exit codes. Rust callers that construct or exhaustively match `ErrorBody` must account for the new `detail` field.
+- **Route WebSocket events through the SDK.** Register a handler with `Handlers::websocket` and export the router with `omnia_sdk::websocket::export!`.
+
+### Runtime changes and fixes
+
+- Startup rejects unknown mount keys and mounts that overlap a backend's private directories, even if the mount is read-only.
+- The built-in WebSocket server handles messages in order per connection. Other connections can still make progress. Direct subscribers must call `Endpoint::handled(&event)` after each event. `WebSocketHandler` does this automatically.
+- Outbound HTTP requests now default to 10 seconds for the first byte and 60 seconds between body bytes. Set `HTTP_FIRST_BYTE_TIMEOUT_MS` and `HTTP_BETWEEN_BYTES_TIMEOUT_MS` for slower services. Per-request timeouts take precedence.
+- In-memory messaging now returns `unsupported` for request-reply instead of sending a request and returning a fabricated acknowledgement.
+- Blob reads, copies and renames now respect the backend's byte limit (256 MiB by default). Read larger objects in ranges. Delimited listings no longer repeat a page indefinitely.
+- Omnia preserves `service.namespace` and `service.version` from `OTEL_RESOURCE_ATTRIBUTES`.
+- `Settings` and `FromRow` now look up Rust fields such as `r#type` without the `r#` prefix.
+
+### For host and backend authors
+
+- **SQL queries preserve column names even when no rows match.** Replace `select` and `select_within` with `Connection::query(sql, params, limits)`. Respect the byte limit and return a `ResultSet` with columns and rows. `ScriptedTables::on_query` also takes a `ResultSet`.
+- Omnia resolves mounts and inherited environment variables when it admits a guest. `StoreCtx::mounts` and `Place::mounts` now expose the guest's `Reach`. Pass it to `Plugins::load` and use `mount.writable()` to check write access.
+- When constructing `omnia_wasi_http::ConnectOptions`, set `first_byte_timeout` and `between_bytes_timeout` or use `..ConnectOptions::default()`.
+- Align direct Wasmtime dependencies with version 52. Guests that use `wasip3` types alongside `omnia-sdk` should upgrade `wasip3` to 0.12.
+
+Thanks to @keith-chew-phl for their [first contribution](https://github.com/augentic/omnia/pull/716).
+
+[Full changelog](https://github.com/augentic/omnia/compare/v0.39.0...v0.40.0)
 
 ---
 
