@@ -113,68 +113,68 @@ user-id = 55123
 user-login = "rust-lang-owner"
 
 [[publisher.cranelift-assembler-x64]]
-version = "0.139.0"
-when = "2026-12-21"
+version = "0.139.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.cranelift-assembler-x64-meta]]
-version = "0.139.0"
-when = "2026-12-21"
+version = "0.139.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.cranelift-bforest]]
-version = "0.139.0"
-when = "2026-12-21"
+version = "0.139.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.cranelift-bitset]]
-version = "0.139.0"
-when = "2026-12-21"
+version = "0.139.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.cranelift-codegen]]
-version = "0.139.0"
-when = "2026-12-21"
+version = "0.139.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.cranelift-codegen-meta]]
-version = "0.139.0"
-when = "2026-12-21"
+version = "0.139.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.cranelift-codegen-shared]]
-version = "0.139.0"
-when = "2026-12-21"
+version = "0.139.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.cranelift-control]]
-version = "0.139.0"
-when = "2026-12-21"
+version = "0.139.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.cranelift-entity]]
-version = "0.139.0"
-when = "2026-12-21"
+version = "0.139.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.cranelift-frontend]]
-version = "0.139.0"
-when = "2026-12-21"
+version = "0.139.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.cranelift-isle]]
-version = "0.139.0"
-when = "2026-12-21"
+version = "0.139.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.cranelift-native]]
-version = "0.139.0"
-when = "2026-12-21"
+version = "0.139.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.cranelift-srcgen]]
-version = "0.139.0"
-when = "2026-12-21"
+version = "0.139.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.dyn-clone]]
@@ -412,13 +412,13 @@ user-login = "dtolnay"
 user-name = "David Tolnay"
 
 [[publisher.pulley-interpreter]]
-version = "52.0.0"
-when = "2026-12-21"
+version = "52.0.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.pulley-macros]]
-version = "52.0.0"
-when = "2026-12-21"
+version = "52.0.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.quote]]
@@ -772,63 +772,63 @@ when = "2026-12-02"
 trusted-publisher = "github:bytecodealliance/wasm-tools"
 
 [[publisher.wasmtime]]
-version = "52.0.0"
-when = "2026-12-21"
+version = "52.0.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.wasmtime-environ]]
-version = "52.0.0"
-when = "2026-12-21"
+version = "52.0.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.wasmtime-internal-component-macro]]
-version = "52.0.0"
-when = "2026-12-21"
+version = "52.0.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.wasmtime-internal-component-util]]
-version = "52.0.0"
-when = "2026-12-21"
+version = "52.0.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.wasmtime-internal-core]]
-version = "52.0.0"
-when = "2026-12-21"
+version = "52.0.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.wasmtime-internal-cranelift]]
-version = "52.0.0"
-when = "2026-12-21"
+version = "52.0.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.wasmtime-internal-fiber]]
-version = "52.0.0"
-when = "2026-12-21"
+version = "52.0.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.wasmtime-internal-jit-debug]]
-version = "52.0.0"
-when = "2026-12-21"
+version = "52.0.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.wasmtime-internal-jit-icache-coherence]]
-version = "52.0.0"
-when = "2026-12-21"
+version = "52.0.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.wasmtime-internal-unwinder]]
-version = "52.0.0"
-when = "2026-12-21"
+version = "52.0.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.wasmtime-internal-versioned-export-macros]]
-version = "52.0.0"
-when = "2026-12-21"
+version = "52.0.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.wasmtime-internal-wit-bindgen]]
-version = "52.0.0"
-when = "2026-12-21"
+version = "52.0.1"
+when = "2026-12-22"
 trusted-publisher = "github:bytecodealliance/wasmtime"
 
 [[publisher.wasmtime-wasi]]
