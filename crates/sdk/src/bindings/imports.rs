@@ -45805,7 +45805,7 @@ pub mod omnia {
                 #[inline]
                 unsafe fn drop(_handle: u32) {
                     wasip3::wit_bindgen::rt::extern_wasm! {
-                        #[link(wasm_import_module = "omnia:vcs/workspace@0.1.1")] unsafe
+                        #[link(wasm_import_module = "omnia:vcs/workspace@0.1.0")] unsafe
                         extern "C" { #[link_name = "[resource-drop]workspace"] fn
                         drop(arg0 : i32,); }
                     }
@@ -45859,7 +45859,7 @@ pub mod omnia {
                                 _results: *mut u8,
                             ) -> u32 {
                                 wasip3::wit_bindgen::rt::extern_wasm! {
-                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.1")]
+                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.0")]
                                     unsafe extern "C" { #[link_name =
                                     "[async-lower][method]workspace.resolve"] fn call(arg0 :
                                     i32, arg1 : * mut u8, arg2 : usize, arg3 : * mut u8,) ->
@@ -46125,7 +46125,7 @@ pub mod omnia {
                                 _results: *mut u8,
                             ) -> u32 {
                                 wasip3::wit_bindgen::rt::extern_wasm! {
-                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.1")]
+                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.0")]
                                     unsafe extern "C" { #[link_name =
                                     "[async-lower][method]workspace.read"] fn call(arg0 : * mut
                                     u8, arg1 : * mut u8,) -> i32; }
@@ -46470,7 +46470,7 @@ pub mod omnia {
                                 _results: *mut u8,
                             ) -> u32 {
                                 wasip3::wit_bindgen::rt::extern_wasm! {
-                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.1")]
+                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.0")]
                                     unsafe extern "C" { #[link_name =
                                     "[async-lower][method]workspace.is-ancestor"] fn call(arg0 :
                                     * mut u8, arg1 : * mut u8,) -> i32; }
@@ -46771,7 +46771,7 @@ pub mod omnia {
                                 _results: *mut u8,
                             ) -> u32 {
                                 wasip3::wit_bindgen::rt::extern_wasm! {
-                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.1")]
+                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.0")]
                                     unsafe extern "C" { #[link_name =
                                     "[async-lower][method]workspace.log"] fn call(arg0 : * mut
                                     u8, arg1 : * mut u8,) -> i32; }
@@ -47238,7 +47238,7 @@ pub mod omnia {
                                 _results: *mut u8,
                             ) -> u32 {
                                 wasip3::wit_bindgen::rt::extern_wasm! {
-                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.1")]
+                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.0")]
                                     unsafe extern "C" { #[link_name =
                                     "[async-lower][method]workspace.head"] fn call(arg0 : i32,
                                     arg1 : * mut u8,) -> i32; }
@@ -47488,7 +47488,7 @@ pub mod omnia {
                                 _results: *mut u8,
                             ) -> u32 {
                                 wasip3::wit_bindgen::rt::extern_wasm! {
-                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.1")]
+                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.0")]
                                     unsafe extern "C" { #[link_name =
                                     "[async-lower][method]workspace.status"] fn call(arg0 : *
                                     mut u8, arg1 : * mut u8,) -> i32; }
@@ -47856,7 +47856,7 @@ pub mod omnia {
                                 _results: *mut u8,
                             ) -> u32 {
                                 wasip3::wit_bindgen::rt::extern_wasm! {
-                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.1")]
+                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.0")]
                                     unsafe extern "C" { #[link_name =
                                     "[async-lower][method]workspace.commit"] fn call(arg0 : i32,
                                     arg1 : * mut u8, arg2 : usize, arg3 : * mut u8,) -> i32; }
@@ -48133,7 +48133,7 @@ pub mod omnia {
                                 _results: *mut u8,
                             ) -> u32 {
                                 wasip3::wit_bindgen::rt::extern_wasm! {
-                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.1")]
+                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.0")]
                                     unsafe extern "C" { #[link_name =
                                     "[async-lower][method]workspace.merge"] fn call(arg0 : * mut
                                     u8, arg1 : * mut u8,) -> i32; }
@@ -48625,7 +48625,7 @@ pub mod omnia {
                                 _results: *mut u8,
                             ) -> u32 {
                                 wasip3::wit_bindgen::rt::extern_wasm! {
-                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.1")]
+                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.0")]
                                     unsafe extern "C" { #[link_name =
                                     "[async-lower][method]workspace.bookmark"] fn call(arg0 :
                                     i32, arg1 : * mut u8, arg2 : usize, arg3 : * mut u8,) ->
@@ -48895,7 +48895,7 @@ pub mod omnia {
                                 _results: *mut u8,
                             ) -> u32 {
                                 wasip3::wit_bindgen::rt::extern_wasm! {
-                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.1")]
+                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.0")]
                                     unsafe extern "C" { #[link_name =
                                     "[async-lower][method]workspace.set-bookmark"] fn call(arg0
                                     : * mut u8, arg1 : * mut u8,) -> i32; }
@@ -49339,7 +49339,7 @@ pub mod omnia {
                             _results: *mut u8,
                         ) -> u32 {
                             wasip3::wit_bindgen::rt::extern_wasm! {
-                                #[link(wasm_import_module = "omnia:vcs/workspaces@0.1.1")]
+                                #[link(wasm_import_module = "omnia:vcs/workspaces@0.1.0")]
                                 unsafe extern "C" { #[link_name = "[async-lower]add"] fn
                                 call(arg0 : * mut u8, arg1 : * mut u8,) -> i32; }
                             }
@@ -49662,7 +49662,7 @@ pub mod omnia {
                             _results: *mut u8,
                         ) -> u32 {
                             wasip3::wit_bindgen::rt::extern_wasm! {
-                                #[link(wasm_import_module = "omnia:vcs/workspaces@0.1.1")]
+                                #[link(wasm_import_module = "omnia:vcs/workspaces@0.1.0")]
                                 unsafe extern "C" { #[link_name = "[async-lower]remove"] fn
                                 call(arg0 : i32, arg1 : * mut u8,) -> i32; }
                             }
@@ -49920,7 +49920,7 @@ pub mod omnia {
                             _results: *mut u8,
                         ) -> u32 {
                             wasip3::wit_bindgen::rt::extern_wasm! {
-                                #[link(wasm_import_module = "omnia:vcs/remotes@0.1.1")]
+                                #[link(wasm_import_module = "omnia:vcs/remotes@0.1.0")]
                                 unsafe extern "C" { #[link_name = "[async-lower]clone"] fn
                                 call(arg0 : * mut u8, arg1 : * mut u8,) -> i32; }
                             }
@@ -50244,7 +50244,7 @@ pub mod omnia {
                             _results: *mut u8,
                         ) -> u32 {
                             wasip3::wit_bindgen::rt::extern_wasm! {
-                                #[link(wasm_import_module = "omnia:vcs/remotes@0.1.1")]
+                                #[link(wasm_import_module = "omnia:vcs/remotes@0.1.0")]
                                 unsafe extern "C" { #[link_name = "[async-lower]fetch"] fn
                                 call(arg0 : i32, arg1 : * mut u8, arg2 : usize, arg3 : * mut
                                 u8,) -> i32; }
@@ -50476,7 +50476,7 @@ pub mod omnia {
                             _results: *mut u8,
                         ) -> u32 {
                             wasip3::wit_bindgen::rt::extern_wasm! {
-                                #[link(wasm_import_module = "omnia:vcs/remotes@0.1.1")]
+                                #[link(wasm_import_module = "omnia:vcs/remotes@0.1.0")]
                                 unsafe extern "C" { #[link_name = "[async-lower]bookmark"]
                                 fn call(arg0 : * mut u8, arg1 : * mut u8,) -> i32; }
                             }
@@ -50787,7 +50787,7 @@ pub mod omnia {
                             _results: *mut u8,
                         ) -> u32 {
                             wasip3::wit_bindgen::rt::extern_wasm! {
-                                #[link(wasm_import_module = "omnia:vcs/remotes@0.1.1")]
+                                #[link(wasm_import_module = "omnia:vcs/remotes@0.1.0")]
                                 unsafe extern "C" { #[link_name = "[async-lower]push"] fn
                                 call(arg0 : * mut u8, arg1 : * mut u8,) -> i32; }
                             }
@@ -51121,7 +51121,7 @@ pub mod omnia {
                             _results: *mut u8,
                         ) -> u32 {
                             wasip3::wit_bindgen::rt::extern_wasm! {
-                                #[link(wasm_import_module = "omnia:vcs/store@0.1.1")] unsafe
+                                #[link(wasm_import_module = "omnia:vcs/store@0.1.0")] unsafe
                                 extern "C" { #[link_name = "[async-lower]open"] fn call(arg0
                                 : i32, arg1 : * mut u8, arg2 : usize, arg3 : * mut u8,) ->
                                 i32; }
@@ -51360,7 +51360,7 @@ pub mod omnia {
                             _results: *mut u8,
                         ) -> u32 {
                             wasip3::wit_bindgen::rt::extern_wasm! {
-                                #[link(wasm_import_module = "omnia:vcs/store@0.1.1")] unsafe
+                                #[link(wasm_import_module = "omnia:vcs/store@0.1.0")] unsafe
                                 extern "C" { #[link_name = "[async-lower]init"] fn call(arg0
                                 : i32, arg1 : * mut u8, arg2 : usize, arg3 : * mut u8,) ->
                                 i32; }
@@ -57040,7 +57040,7 @@ store@0.1.0\x05i\x01B\x10\x02\x03\x02\x01\x01\x04\0\x05error\x03\0\0\x02\x03\x02
 \0\x08location\x03\0\x05\x01s\x04\0\x09commit-id\x03\0\x07\x01q\x02\x06absent\0\0\
 \x07matches\x01\x08\0\x04\0\x0cprecondition\x03\0\x09\x01k\x08\x01r\x01\x07curre\
 nt\x0b\x04\0\x08conflict\x03\0\x0c\x01r\x01\x06details\x04\0\x08occupied\x03\0\x0e\
-\x03\0\x15omnia:vcs/types@0.1.1\x05j\x02\x03\0*\x09commit-id\x02\x03\0*\x08confl\
+\x03\0\x15omnia:vcs/types@0.1.0\x05j\x02\x03\0*\x09commit-id\x02\x03\0*\x08confl\
 ict\x02\x03\0*\x05error\x02\x03\0*\x0cprecondition\x01BC\x02\x03\x02\x01k\x04\0\x09\
 commit-id\x03\0\0\x02\x03\x02\x01l\x04\0\x08conflict\x03\0\x02\x02\x03\x02\x01m\x04\
 \0\x05error\x03\0\x04\x02\x03\x02\x01n\x04\0\x0cprecondition\x03\0\x06\x01p}\x01\
@@ -57066,13 +57066,13 @@ od]workspace.commit\x01/\x01p\x1b\x01j\x01\x01\x01\x1e\x01j\x011\x01\x05\x01C\x0
 erge\x013\x01C\x02\x04self\x20\x04names\0\"\x04\0\x1a[method]workspace.bookmark\x01\
 4\x01k\x07\x01j\0\x01\x03\x01j\x016\x01\x05\x01C\x04\x04self\x20\x04names\x08rev\
 isions\x04when5\07\x04\0\x1e[method]workspace.set-bookmark\x018\x03\0\x19omnia:v\
-cs/workspace@0.1.1\x05o\x02\x03\0*\x08location\x02\x03\0*\x08occupied\x02\x03\0+\
+cs/workspace@0.1.0\x05o\x02\x03\0*\x08location\x02\x03\0*\x08occupied\x02\x03\0+\
 \x09workspace\x01B\x11\x02\x03\x02\x01m\x04\0\x05error\x03\0\0\x02\x03\x02\x01p\x04\
 \0\x08location\x03\0\x02\x02\x03\x02\x01q\x04\0\x08occupied\x03\0\x04\x02\x03\x02\
 \x01r\x04\0\x09workspace\x03\0\x06\x01h\x07\x01i\x07\x01j\x01\x09\x01\x05\x01j\x01\
 \x0a\x01\x01\x01C\x03\x09workspace\x08\x02at\x03\x08revisions\0\x0b\x04\0\x03add\
 \x01\x0c\x01j\0\x01\x01\x01C\x01\x09workspace\x08\0\x0d\x04\0\x06remove\x01\x0e\x03\
-\0\x1aomnia:vcs/workspaces@0.1.1\x05s\x01B\x1e\x02\x03\x02\x01k\x04\0\x09commit-\
+\0\x1aomnia:vcs/workspaces@0.1.0\x05s\x01B\x1e\x02\x03\x02\x01k\x04\0\x09commit-\
 id\x03\0\0\x02\x03\x02\x01m\x04\0\x05error\x03\0\x02\x02\x03\x02\x01p\x04\0\x08l\
 ocation\x03\0\x04\x02\x03\x02\x01q\x04\0\x08occupied\x03\0\x06\x02\x03\x02\x01r\x04\
 \0\x09workspace\x03\0\x08\x01k\x01\x01r\x01\x07current\x0a\x04\0\x08diverged\x03\
@@ -57081,12 +57081,12 @@ ocation\x03\0\x04\x02\x03\x02\x01q\x04\0\x08occupied\x03\0\x06\x02\x03\x02\x01r\
 C\x02\x09workspace\x12\x06remotes\0\x13\x04\0\x05fetch\x01\x14\x01j\x01\x0a\x01\x03\
 \x01C\x03\x09workspace\x12\x06remotes\x04names\0\x15\x04\0\x08bookmark\x01\x16\x01\
 j\0\x01\x0c\x01j\x01\x17\x01\x03\x01C\x03\x09workspace\x12\x06remotes\x04names\0\
-\x18\x04\0\x04push\x01\x19\x03\0\x17omnia:vcs/remotes@0.1.1\x05t\x01B\x10\x02\x03\
+\x18\x04\0\x04push\x01\x19\x03\0\x17omnia:vcs/remotes@0.1.0\x05t\x01B\x10\x02\x03\
 \x02\x01m\x04\0\x05error\x03\0\0\x02\x03\x02\x01p\x04\0\x08location\x03\0\x02\x02\
 \x03\x02\x01q\x04\0\x08occupied\x03\0\x04\x02\x03\x02\x01r\x04\0\x09workspace\x03\
 \0\x06\x01i\x07\x01j\x01\x08\x01\x01\x01C\x01\x02at\x03\0\x09\x04\0\x04open\x01\x0a\
 \x01j\x01\x08\x01\x05\x01j\x01\x0b\x01\x01\x01C\x01\x02at\x03\0\x0c\x04\0\x04ini\
-t\x01\x0d\x03\0\x15omnia:vcs/store@0.1.1\x05u\x01B\x19\x02\x03\x02\x01\x01\x04\0\
+t\x01\x0d\x03\0\x15omnia:vcs/store@0.1.0\x05u\x01B\x19\x02\x03\x02\x01\x01\x04\0\
 \x05error\x03\0\0\x02\x03\x02\x01\x02\x04\0\x09timestamp\x03\0\x02\x01s\x04\0\x0d\
 connection-id\x03\0\x04\x01s\x04\0\x05route\x03\0\x06\x01o\x02ss\x01p\x08\x04\0\x08\
 metadata\x03\0\x09\x01p}\x01q\x02\x04text\x01s\0\x06binary\x01\x0b\0\x04\0\x07me\
