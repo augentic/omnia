@@ -42,6 +42,13 @@ SDK's `vcs` module binds, over one `VcsClient` per backend.
 - A lookup that finds nothing is `none`, not an error. That covers a
   revision, a bookmark, a remote's bookmark, and the `head` of a workspace
   with no commits.
+- `workspace.read` reads a plain relative path at a revision, even under
+  a read-only mount. Unlike a read through the working copy, it returns
+  the committed bytes without checkout conversions. A link returns its
+  target, a directory or submodule `other`, and an absent path `none`.
+  An unknown revision is `not-found`. The host refuses an invalid path
+  before calling the backend. The backend refuses a file over the caller's
+  byte limit before reading it. Both refusals are `invalid`.
 - An outcome a guest acts on is a result of its own, not an `error`:
   - `init`, `add`, and `clone` into a place already taken answer
     `occupied`;

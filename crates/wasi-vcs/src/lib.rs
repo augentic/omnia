@@ -40,7 +40,9 @@ use wasmtime::component::Linker;
 
 use self::generated::omnia::vcs::types::Host as TypesHost;
 pub use self::generated::omnia::vcs::types::{Conflict, Precondition};
-pub use self::generated::omnia::vcs::workspace::{Change, ChangeKind, LogEntry, Rule, Strategy};
+pub use self::generated::omnia::vcs::workspace::{
+    Change, ChangeKind, Entry, LogEntry, Rule, Strategy,
+};
 use self::generated::omnia::vcs::{remotes, store, types, workspace, workspaces};
 pub use self::location::Place;
 pub use self::resource::*;
@@ -80,7 +82,8 @@ impl<B: Provides<Self>> Host<B> for WasiVcs {
 ///   working copy with nothing pending.
 /// - `push` calls [`fetched`](Self::fetched) after a push that diverged,
 ///   for the commit its outcome reports.
-/// - A lookup reads [`Error::NotFound`] as finding nothing.
+/// - A lookup reads [`Error::NotFound`] as finding nothing. For
+///   [`read`](Self::read) it means the revision is unknown.
 /// - `set-bookmark` hands its precondition to [`label`](Self::label), and a
 ///   [`Conflict`] it returns reaches the guest as the `conflict` outcome.
 /// - What these methods cannot express fails with `unsupported`: a `log`
@@ -137,6 +140,20 @@ pub trait VcsClient: Debug + Send + Sync + 'static {
 
     /// The commit `revision` names in the repository at `repo`.
     fn resolve(&self, repo: Place, revision: String) -> FutureResult<String>;
+
+    /// Read the [`Entry`] at `path` as committed at `revision`, without a checkout.
+    ///
+    /// Return `None` for an absent path. Never follow links, convert file
+    /// contents or write to the repository. The host checks that `path` is
+    /// a plain relative path.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::NotFound`] when `revision` names no commit.
+    /// - [`Error::Invalid`] before reading a file larger than `limit` bytes.
+    fn read(
+        &self, repo: Place, revision: String, path: String, limit: u64,
+    ) -> FutureResult<Option<Entry>>;
 
     /// Whether `ancestor` is in `descendant`'s history, itself included, in
     /// the repository at `repo`.

@@ -1,6 +1,6 @@
 /// Version control over the repositories and working copies beneath a
 /// guest's mounts.
-package omnia:vcs@0.1.0;
+package omnia:vcs@0.1.1;
 
 /// The types the version control interfaces share.
 ///
@@ -81,12 +81,24 @@ interface types {
 /// Commits and bookmarks belong to the repository, so every workspace of it
 /// sees the same ones.
 ///
-/// A guest reads and writes the files through its own mount, so no call
-/// carries file bytes. A working copy is on a commit, not on a bookmark, so
-/// `commit` moves no bookmark a guest set. A backend may keep a bookmark of
-/// its own that follows the workspace `init` or `clone` made.
+/// A guest reads and writes working-copy files through its own mount.
+/// `read` answers what a commit holds instead.
+///
+/// A working copy is on a commit, not on a bookmark, so `commit` moves
+/// no bookmark a guest set. A backend may keep a bookmark of its own
+/// that follows the workspace `init` or `clone` made.
 interface workspace {
   use types.{commit-id, conflict, error, precondition};
+
+  /// What a commit holds at one path.
+  variant entry {
+    /// A regular file, byte for byte as committed.
+    file(list<u8>),
+    /// A symbolic link, with the target it names.
+    link(string),
+    /// A directory or a submodule.
+    other,
+  }
 
   /// How a path in a working copy differs from the head.
   enum change-kind {
@@ -175,6 +187,18 @@ interface workspace {
     /// chooses between them. A backend may read other spellings of its own,
     /// such as a tag.
     resolve: async func(revision: string) -> result<option<commit-id>, error>;
+
+    /// Read `path` as committed at `revision`, even on a read-only mount.
+    ///
+    /// Nothing is written and no link is followed. No checkout conversion,
+    /// filter, attribute or host setting changes the bytes.
+    ///
+    /// - `path` is a nonempty `/`-separated relative path. An empty
+    ///   segment, `.`, `..` or a backslash is `invalid`.
+    /// - A revision that names no commit fails with `not-found`.
+    /// - An absent path answers `none`.
+    /// - A file larger than `limit` bytes is `invalid`.
+    read: async func(revision: string, path: string, limit: u64) -> result<option<entry>, error>;
 
     /// Whether `ancestor` is in the history of `descendant`. A commit is in
     /// its own history. A revision that names no commit fails with
