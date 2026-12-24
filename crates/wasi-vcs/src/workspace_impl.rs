@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use omnia_core::{Grants, HostView, StoreCtx};
+use omnia_core::{Grants, HostView, StoreCtx, plain_subpath};
 use omnia_wasi_types::page_size;
 use wasmtime::component::{Access, Accessor, Resource};
 
@@ -14,7 +14,7 @@ use crate::generated::omnia::vcs::workspace::{
     self, Host, HostWorkspace, HostWorkspaceWithStore, LogPage, StatusPage, Unmerged,
 };
 use crate::location::Intent;
-use crate::{Error as BackendError, FutureResult, Merged, Place, VcsClient, WasiVcs};
+use crate::{Entry, Error as BackendError, FutureResult, Merged, Place, VcsClient, WasiVcs};
 
 // The host's side of a guest's `workspace` handle: the place it opened.
 // Every call on a handle `remove` marked fails.
@@ -108,6 +108,19 @@ impl<T> HostWorkspaceWithStore<T> for WasiVcs {
     ) -> Result<Option<CommitId>, Error> {
         let workspace = WorkspaceHandle::lookup(accessor, &self_)?;
         found(workspace.call(accessor, |client, place| client.resolve(place, revision)).await)
+    }
+
+    async fn read(
+        accessor: &Accessor<T, Self>, self_: Resource<WorkspaceHandle>, revision: String,
+        path: String, limit: u64,
+    ) -> Result<Option<Entry>, Error> {
+        let workspace = WorkspaceHandle::lookup(accessor, &self_)?;
+        if !plain_subpath(&path) {
+            return Err(Error::Invalid(format!("`{path}` is not a plain relative path")));
+        }
+        Ok(workspace
+            .call(accessor, |client, place| client.read(place, revision, path, limit))
+            .await?)
     }
 
     async fn is_ancestor(

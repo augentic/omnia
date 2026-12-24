@@ -1,5 +1,6 @@
 //! The WIT gate over the tree as committed, and over a new version against a local registry.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -61,10 +62,10 @@ fn additive_patch() {
     assert!(publish.status.success(), "{}", String::from_utf8_lossy(&publish.stderr));
 
     let published = releases(&registry.root);
-    for name in tree_packages() {
+    for (name, version) in tree_packages() {
         assert!(
-            published.iter().any(|release| release == &format!("{name}/0.1.0.wasm")),
-            "missing {name}@0.1.0 in {published:?}"
+            published.contains(&format!("{name}/{version}.wasm")),
+            "missing {name}@{version} in {published:?}"
         );
     }
 }
@@ -186,9 +187,9 @@ fn releases(root: &Path) -> Vec<String> {
     found
 }
 
-fn tree_packages() -> Vec<String> {
+fn tree_packages() -> BTreeMap<String, String> {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates");
-    let mut names = Vec::new();
+    let mut packages = BTreeMap::new();
     for entry in fs::read_dir(&crates).expect("crates") {
         let entry = entry.expect("crate");
         let name = entry.file_name();
@@ -200,24 +201,13 @@ fn tree_packages() -> Vec<String> {
         if !wit.is_dir() {
             continue;
         }
-        for file in fs::read_dir(&wit).expect("wit") {
-            let file = file.expect("wit file");
-            if file.path().extension() != Some("wit".as_ref()) {
-                continue;
-            }
-            let text = fs::read_to_string(file.path()).expect("wit text");
-            for line in text.lines() {
-                let Some(rest) = line.trim().strip_prefix("package omnia:") else {
-                    continue;
-                };
-                names.push(rest.split(['@', ' ', ';']).next().expect("name").to_owned());
-            }
-        }
+        let package =
+            wit_parser::UnresolvedPackageGroup::parse_dir(wit).expect("WIT package").main.name;
+        let version = package.version.expect("published package version");
+        packages.insert(package.name, version.to_string());
     }
-    names.sort();
-    names.dedup();
-    assert!(names.contains(&"types".to_owned()), "{names:?}");
-    assert!(names.contains(&"keyvalue".to_owned()), "{names:?}");
-    assert!(names.contains(&"config".to_owned()), "{names:?}");
-    names
+    for name in ["types", "keyvalue", "config", "vcs"] {
+        assert!(packages.contains_key(name), "{packages:?}");
+    }
+    packages
 }

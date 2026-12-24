@@ -19,8 +19,8 @@ use omnia_test::host::{Backends, Deployment, Run, precompiled, scratch};
 use omnia_wasi_mounts::WasiMounts;
 use omnia_wasi_otel::{OtelDefault, WasiOtel};
 use omnia_wasi_vcs::{
-    Change, ChangeKind, CloneOptions, Conflict, Error, FutureResult, LogEntry, Merged, Place,
-    Precondition, Rule, VcsClient, WasiVcs,
+    Change, ChangeKind, CloneOptions, Conflict, Entry, Error, FutureResult, LogEntry, Merged,
+    Place, Precondition, Rule, VcsClient, WasiVcs,
 };
 use parking_lot::Mutex;
 
@@ -285,6 +285,27 @@ impl VcsClient for Recorder {
                 return Err(Error::NotFound(revision).into());
             }
             Ok(format!("sha:{revision}"))
+        }
+        .boxed()
+    }
+
+    fn read(
+        &self, repo: Place, revision: String, path: String, limit: u64,
+    ) -> FutureResult<Option<Entry>> {
+        assert!(!repo.writable());
+        self.record(format!("read {} {revision} {path} {limit}", held(&repo)));
+        async move {
+            match (revision.as_str(), path.as_str()) {
+                ("unknown", _) => Err(Error::NotFound(revision).into()),
+                ("past", "data/file") if limit < 3 => {
+                    Err(Error::Invalid("over limit".into()).into())
+                }
+                ("past", "data/file") => Ok(Some(Entry::File(b"\xff\0\n".to_vec()))),
+                ("past", "link") => Ok(Some(Entry::Link("data/file".into()))),
+                ("past", "data" | "submodule") => Ok(Some(Entry::Other)),
+                ("past", "missing") => Ok(None),
+                _ => panic!("unexpected read of {path:?} at {revision:?}"),
+            }
         }
         .boxed()
     }
@@ -964,8 +985,7 @@ async fn vcs_locations() {
     assert!(!readonly.path().join("fresh").exists(), "nothing was laid down beneath `ro`");
 }
 
-// The deployment declares `data` writable, and the guest's grants reach it
-// read-only, so only the open and the read, each a `head`, reach the backend.
+// The deployment declares `data` writable, but the guest's grants reach it read-only.
 #[tokio::test]
 async fn vcs_read_only() {
     let data = scratch();
@@ -974,9 +994,22 @@ async fn vcs_read_only() {
     let guest = GuestEntry::new("guest", test_programs::VCS_READ_ONLY).command().grants(grants);
     run(&recorder, Deployment::new().entry(guest).mount(data.mount_as("data", true))).await;
 
-    let head = format!("head {}", shown(data.path()));
-    assert_eq!(recorder.calls(), [head.clone(), head]);
-    assert!(!data.path().join("fresh").exists(), "nothing was laid down beneath `data`");
+    let root = shown(data.path());
+    assert_eq!(
+        recorder.calls(),
+        [
+            format!("head {root}"),
+            format!("head {root}"),
+            format!("read {root} past data/file 3"),
+            format!("read {root} past data/file 2"),
+            format!("read {root} past link 8"),
+            format!("read {root} past data 8"),
+            format!("read {root} past submodule 8"),
+            format!("read {root} past missing 8"),
+            format!("read {root} unknown data/file 8"),
+        ]
+    );
+    assert!(fs::read_dir(data.path()).expect("data mount").next().is_none());
 }
 
 #[tokio::test]

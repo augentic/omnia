@@ -23,7 +23,7 @@ use crate::Result;
 pub use crate::bindings::imports::omnia::vcs::remotes::Diverged;
 pub use crate::bindings::imports::omnia::vcs::types::{CommitId, Occupied};
 pub use crate::bindings::imports::omnia::vcs::workspace::{
-    Change, ChangeKind, LogEntry, Rule, Strategy, Unmerged, Workspace,
+    Change, ChangeKind, Entry, LogEntry, Rule, Strategy, Unmerged, Workspace,
 };
 pub use crate::bindings::imports::omnia::vcs::*;
 use crate::lend::resolve_lend;

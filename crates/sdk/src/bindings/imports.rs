@@ -45534,10 +45534,12 @@ pub mod omnia {
         /// Commits and bookmarks belong to the repository, so every workspace of it
         /// sees the same ones.
         ///
-        /// A guest reads and writes the files through its own mount, so no call
-        /// carries file bytes. A working copy is on a commit, not on a bookmark, so
-        /// `commit` moves no bookmark a guest set. A backend may keep a bookmark of
-        /// its own that follows the workspace `init` or `clone` made.
+        /// A guest reads and writes working-copy files through its own mount.
+        /// `read` answers what a commit holds instead.
+        ///
+        /// A working copy is on a commit, not on a bookmark, so `commit` moves
+        /// no bookmark a guest set. A backend may keep a bookmark of its own
+        /// that follows the workspace `init` or `clone` made.
         #[allow(dead_code, async_fn_in_trait, unused_imports, clippy::all)]
         pub mod workspace {
             #[used]
@@ -45548,6 +45550,28 @@ pub mod omnia {
             pub type Conflict = super::super::super::omnia::vcs::types::Conflict;
             pub type Error = super::super::super::omnia::vcs::types::Error;
             pub type Precondition = super::super::super::omnia::vcs::types::Precondition;
+            /// What a commit holds at one path.
+            #[derive(Clone)]
+            pub enum Entry {
+                /// A regular file, byte for byte as committed.
+                File(_rt::Vec<u8>),
+                /// A symbolic link, with the target it names.
+                Link(_rt::String),
+                /// A directory or a submodule.
+                Other,
+            }
+            impl ::core::fmt::Debug for Entry {
+                fn fmt(
+                    &self,
+                    f: &mut ::core::fmt::Formatter<'_>,
+                ) -> ::core::fmt::Result {
+                    match self {
+                        Entry::File(e) => f.debug_tuple("Entry::File").field(e).finish(),
+                        Entry::Link(e) => f.debug_tuple("Entry::Link").field(e).finish(),
+                        Entry::Other => f.debug_tuple("Entry::Other").finish(),
+                    }
+                }
+            }
             /// How a path in a working copy differs from the head.
             #[repr(u8)]
             #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -45781,7 +45805,7 @@ pub mod omnia {
                 #[inline]
                 unsafe fn drop(_handle: u32) {
                     wasip3::wit_bindgen::rt::extern_wasm! {
-                        #[link(wasm_import_module = "omnia:vcs/workspace@0.1.0")] unsafe
+                        #[link(wasm_import_module = "omnia:vcs/workspace@0.1.1")] unsafe
                         extern "C" { #[link_name = "[resource-drop]workspace"] fn
                         drop(arg0 : i32,); }
                     }
@@ -45835,7 +45859,7 @@ pub mod omnia {
                                 _results: *mut u8,
                             ) -> u32 {
                                 wasip3::wit_bindgen::rt::extern_wasm! {
-                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.0")]
+                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.1")]
                                     unsafe extern "C" { #[link_name =
                                     "[async-lower][method]workspace.resolve"] fn call(arg0 :
                                     i32, arg1 : * mut u8, arg2 : usize, arg3 : * mut u8,) ->
@@ -46051,6 +46075,362 @@ pub mod omnia {
             }
             impl Workspace {
                 #[allow(unused_unsafe, clippy::all)]
+                /// Read `path` as committed at `revision`, even on a read-only mount.
+                ///
+                /// Nothing is written and no link is followed. No checkout conversion,
+                /// filter, attribute or host setting changes the bytes.
+                ///
+                /// - `path` is a nonempty `/`-separated relative path. An empty
+                ///   segment, `.`, `..` or a backslash is `invalid`.
+                /// - A revision that names no commit fails with `not-found`.
+                /// - An absent path answers `none`.
+                /// - A file larger than `limit` bytes is `invalid`.
+                #[allow(async_fn_in_trait)]
+                pub async fn read(
+                    &self,
+                    revision: _rt::String,
+                    path: _rt::String,
+                    limit: u64,
+                ) -> ::core::result::Result<::core::option::Option<Entry>, Error> {
+                    unsafe {
+                        #[derive(Copy, Clone)]
+                        struct ParamsLower(*mut u8);
+                        unsafe impl Send for ParamsLower {}
+                        use wasip3::wit_bindgen::rt::async_support::Subtask as _Subtask;
+                        struct _MySubtask<'a> {
+                            _unused: core::marker::PhantomData<&'a ()>,
+                        }
+                        #[allow(unused_parens)]
+                        unsafe impl<'a> _Subtask for _MySubtask<'a> {
+                            type Params = (&'a Workspace, _rt::String, _rt::String, u64);
+                            type Results = ::core::result::Result<
+                                ::core::option::Option<Entry>,
+                                Error,
+                            >;
+                            type ParamsLower = ParamsLower;
+                            fn abi_layout(&mut self) -> ::core::alloc::Layout {
+                                unsafe {
+                                    ::core::alloc::Layout::from_size_align_unchecked(
+                                        (24 + 8 * ::core::mem::size_of::<*const u8>()),
+                                        8,
+                                    )
+                                }
+                            }
+                            fn results_offset(&mut self) -> usize {
+                                (16 + 4 * ::core::mem::size_of::<*const u8>())
+                            }
+                            unsafe fn call_import(
+                                &mut self,
+                                _params: Self::ParamsLower,
+                                _results: *mut u8,
+                            ) -> u32 {
+                                wasip3::wit_bindgen::rt::extern_wasm! {
+                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.1")]
+                                    unsafe extern "C" { #[link_name =
+                                    "[async-lower][method]workspace.read"] fn call(arg0 : * mut
+                                    u8, arg1 : * mut u8,) -> i32; }
+                                }
+                                unsafe { call(_params.0, _results) as u32 }
+                            }
+                            unsafe fn params_dealloc_lists(
+                                &mut self,
+                                _params: Self::ParamsLower,
+                            ) {
+                                unsafe {
+                                    let l0 = *_params
+                                        .0
+                                        .add(::core::mem::size_of::<*const u8>())
+                                        .cast::<*mut u8>();
+                                    let l1 = *_params
+                                        .0
+                                        .add(2 * ::core::mem::size_of::<*const u8>())
+                                        .cast::<usize>();
+                                    _rt::cabi_dealloc(l0, l1, 1);
+                                    let l2 = *_params
+                                        .0
+                                        .add(3 * ::core::mem::size_of::<*const u8>())
+                                        .cast::<*mut u8>();
+                                    let l3 = *_params
+                                        .0
+                                        .add(4 * ::core::mem::size_of::<*const u8>())
+                                        .cast::<usize>();
+                                    _rt::cabi_dealloc(l2, l3, 1);
+                                }
+                            }
+                            unsafe fn params_dealloc_lists_and_own(
+                                &mut self,
+                                _params: Self::ParamsLower,
+                            ) {
+                                unsafe {
+                                    let l0 = *_params
+                                        .0
+                                        .add(::core::mem::size_of::<*const u8>())
+                                        .cast::<*mut u8>();
+                                    let l1 = *_params
+                                        .0
+                                        .add(2 * ::core::mem::size_of::<*const u8>())
+                                        .cast::<usize>();
+                                    _rt::cabi_dealloc(l0, l1, 1);
+                                    let l2 = *_params
+                                        .0
+                                        .add(3 * ::core::mem::size_of::<*const u8>())
+                                        .cast::<*mut u8>();
+                                    let l3 = *_params
+                                        .0
+                                        .add(4 * ::core::mem::size_of::<*const u8>())
+                                        .cast::<usize>();
+                                    _rt::cabi_dealloc(l2, l3, 1);
+                                }
+                            }
+                            unsafe fn params_lower(
+                                &mut self,
+                                (_lower0, _lower1, _lower2, _lower3): Self::Params,
+                                _ptr: *mut u8,
+                            ) -> Self::ParamsLower {
+                                let _param_ptr = unsafe { _ptr.add(0) };
+                                unsafe {
+                                    *_param_ptr.add(0).cast::<i32>() = (_lower0).handle()
+                                        as i32;
+                                }
+                                let _param_ptr = unsafe {
+                                    _ptr.add(::core::mem::size_of::<*const u8>())
+                                };
+                                unsafe {
+                                    let vec0 = (_lower1.into_bytes()).into_boxed_slice();
+                                    let ptr0 = vec0.as_ptr().cast::<u8>();
+                                    let len0 = vec0.len();
+                                    ::core::mem::forget(vec0);
+                                    *_param_ptr
+                                        .add(::core::mem::size_of::<*const u8>())
+                                        .cast::<usize>() = len0;
+                                    *_param_ptr.add(0).cast::<*mut u8>() = ptr0.cast_mut();
+                                }
+                                let _param_ptr = unsafe {
+                                    _ptr.add((3 * ::core::mem::size_of::<*const u8>()))
+                                };
+                                unsafe {
+                                    let vec0 = (_lower2.into_bytes()).into_boxed_slice();
+                                    let ptr0 = vec0.as_ptr().cast::<u8>();
+                                    let len0 = vec0.len();
+                                    ::core::mem::forget(vec0);
+                                    *_param_ptr
+                                        .add(::core::mem::size_of::<*const u8>())
+                                        .cast::<usize>() = len0;
+                                    *_param_ptr.add(0).cast::<*mut u8>() = ptr0.cast_mut();
+                                }
+                                let _param_ptr = unsafe {
+                                    _ptr.add((8 + 4 * ::core::mem::size_of::<*const u8>()))
+                                };
+                                unsafe {
+                                    *_param_ptr.add(0).cast::<i64>() = _rt::as_i64(_lower3);
+                                }
+                                ParamsLower(_ptr)
+                            }
+                            unsafe fn results_lift(
+                                &mut self,
+                                _ptr: *mut u8,
+                            ) -> Self::Results {
+                                unsafe {
+                                    let l0 = i32::from(*_ptr.add(0).cast::<u8>());
+                                    match l0 {
+                                        0 => {
+                                            let e = {
+                                                let l1 = i32::from(
+                                                    *_ptr.add(::core::mem::size_of::<*const u8>()).cast::<u8>(),
+                                                );
+                                                match l1 {
+                                                    0 => None,
+                                                    1 => {
+                                                        let e = {
+                                                            let l2 = i32::from(
+                                                                *_ptr
+                                                                    .add(2 * ::core::mem::size_of::<*const u8>())
+                                                                    .cast::<u8>(),
+                                                            );
+                                                            let v9 = match l2 {
+                                                                0 => {
+                                                                    let e9 = {
+                                                                        let l3 = *_ptr
+                                                                            .add(3 * ::core::mem::size_of::<*const u8>())
+                                                                            .cast::<*mut u8>();
+                                                                        let l4 = *_ptr
+                                                                            .add(4 * ::core::mem::size_of::<*const u8>())
+                                                                            .cast::<usize>();
+                                                                        let len5 = l4;
+                                                                        <_ as From<
+                                                                            _rt::Vec<_>,
+                                                                        >>::from(_rt::Vec::from_raw_parts(l3.cast(), len5, len5))
+                                                                    };
+                                                                    Entry::File(e9)
+                                                                }
+                                                                1 => {
+                                                                    let e9 = {
+                                                                        let l6 = *_ptr
+                                                                            .add(3 * ::core::mem::size_of::<*const u8>())
+                                                                            .cast::<*mut u8>();
+                                                                        let l7 = *_ptr
+                                                                            .add(4 * ::core::mem::size_of::<*const u8>())
+                                                                            .cast::<usize>();
+                                                                        let len8 = l7;
+                                                                        let bytes8 = _rt::Vec::from_raw_parts(
+                                                                            l6.cast(),
+                                                                            len8,
+                                                                            len8,
+                                                                        );
+                                                                        _rt::string_lift(bytes8)
+                                                                    };
+                                                                    Entry::Link(e9)
+                                                                }
+                                                                n => {
+                                                                    debug_assert_eq!(n, 2, "invalid enum discriminant");
+                                                                    Entry::Other
+                                                                }
+                                                            };
+                                                            v9
+                                                        };
+                                                        Some(e)
+                                                    }
+                                                    _ => _rt::invalid_enum_discriminant(),
+                                                }
+                                            };
+                                            Ok(e)
+                                        }
+                                        1 => {
+                                            let e = {
+                                                let l10 = i32::from(
+                                                    *_ptr.add(::core::mem::size_of::<*const u8>()).cast::<u8>(),
+                                                );
+                                                use super::super::super::omnia::types::types::Error as V29;
+                                                let v29 = match l10 {
+                                                    0 => {
+                                                        let e29 = {
+                                                            let l11 = *_ptr
+                                                                .add(2 * ::core::mem::size_of::<*const u8>())
+                                                                .cast::<*mut u8>();
+                                                            let l12 = *_ptr
+                                                                .add(3 * ::core::mem::size_of::<*const u8>())
+                                                                .cast::<usize>();
+                                                            let len13 = l12;
+                                                            let bytes13 = _rt::Vec::from_raw_parts(
+                                                                l11.cast(),
+                                                                len13,
+                                                                len13,
+                                                            );
+                                                            _rt::string_lift(bytes13)
+                                                        };
+                                                        V29::NotFound(e29)
+                                                    }
+                                                    1 => {
+                                                        let e29 = {
+                                                            let l14 = *_ptr
+                                                                .add(2 * ::core::mem::size_of::<*const u8>())
+                                                                .cast::<*mut u8>();
+                                                            let l15 = *_ptr
+                                                                .add(3 * ::core::mem::size_of::<*const u8>())
+                                                                .cast::<usize>();
+                                                            let len16 = l15;
+                                                            let bytes16 = _rt::Vec::from_raw_parts(
+                                                                l14.cast(),
+                                                                len16,
+                                                                len16,
+                                                            );
+                                                            _rt::string_lift(bytes16)
+                                                        };
+                                                        V29::Denied(e29)
+                                                    }
+                                                    2 => {
+                                                        let e29 = {
+                                                            let l17 = *_ptr
+                                                                .add(2 * ::core::mem::size_of::<*const u8>())
+                                                                .cast::<*mut u8>();
+                                                            let l18 = *_ptr
+                                                                .add(3 * ::core::mem::size_of::<*const u8>())
+                                                                .cast::<usize>();
+                                                            let len19 = l18;
+                                                            let bytes19 = _rt::Vec::from_raw_parts(
+                                                                l17.cast(),
+                                                                len19,
+                                                                len19,
+                                                            );
+                                                            _rt::string_lift(bytes19)
+                                                        };
+                                                        V29::Invalid(e29)
+                                                    }
+                                                    3 => {
+                                                        let e29 = {
+                                                            let l20 = *_ptr
+                                                                .add(2 * ::core::mem::size_of::<*const u8>())
+                                                                .cast::<*mut u8>();
+                                                            let l21 = *_ptr
+                                                                .add(3 * ::core::mem::size_of::<*const u8>())
+                                                                .cast::<usize>();
+                                                            let len22 = l21;
+                                                            let bytes22 = _rt::Vec::from_raw_parts(
+                                                                l20.cast(),
+                                                                len22,
+                                                                len22,
+                                                            );
+                                                            _rt::string_lift(bytes22)
+                                                        };
+                                                        V29::Unsupported(e29)
+                                                    }
+                                                    4 => {
+                                                        let e29 = {
+                                                            let l23 = *_ptr
+                                                                .add(2 * ::core::mem::size_of::<*const u8>())
+                                                                .cast::<*mut u8>();
+                                                            let l24 = *_ptr
+                                                                .add(3 * ::core::mem::size_of::<*const u8>())
+                                                                .cast::<usize>();
+                                                            let len25 = l24;
+                                                            let bytes25 = _rt::Vec::from_raw_parts(
+                                                                l23.cast(),
+                                                                len25,
+                                                                len25,
+                                                            );
+                                                            _rt::string_lift(bytes25)
+                                                        };
+                                                        V29::Unavailable(e29)
+                                                    }
+                                                    n => {
+                                                        debug_assert_eq!(n, 5, "invalid enum discriminant");
+                                                        let e29 = {
+                                                            let l26 = *_ptr
+                                                                .add(2 * ::core::mem::size_of::<*const u8>())
+                                                                .cast::<*mut u8>();
+                                                            let l27 = *_ptr
+                                                                .add(3 * ::core::mem::size_of::<*const u8>())
+                                                                .cast::<usize>();
+                                                            let len28 = l27;
+                                                            let bytes28 = _rt::Vec::from_raw_parts(
+                                                                l26.cast(),
+                                                                len28,
+                                                                len28,
+                                                            );
+                                                            _rt::string_lift(bytes28)
+                                                        };
+                                                        V29::Other(e29)
+                                                    }
+                                                };
+                                                v29
+                                            };
+                                            Err(e)
+                                        }
+                                        _ => _rt::invalid_enum_discriminant(),
+                                    }
+                                }
+                            }
+                        }
+                        _MySubtask {
+                            _unused: core::marker::PhantomData,
+                        }
+                            .call((self, revision, path, limit))
+                            .await
+                    }
+                }
+            }
+            impl Workspace {
+                #[allow(unused_unsafe, clippy::all)]
                 /// Whether `ancestor` is in the history of `descendant`. A commit is in
                 /// its own history. A revision that names no commit fails with
                 /// `not-found`.
@@ -46090,7 +46470,7 @@ pub mod omnia {
                                 _results: *mut u8,
                             ) -> u32 {
                                 wasip3::wit_bindgen::rt::extern_wasm! {
-                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.0")]
+                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.1")]
                                     unsafe extern "C" { #[link_name =
                                     "[async-lower][method]workspace.is-ancestor"] fn call(arg0 :
                                     * mut u8, arg1 : * mut u8,) -> i32; }
@@ -46391,7 +46771,7 @@ pub mod omnia {
                                 _results: *mut u8,
                             ) -> u32 {
                                 wasip3::wit_bindgen::rt::extern_wasm! {
-                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.0")]
+                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.1")]
                                     unsafe extern "C" { #[link_name =
                                     "[async-lower][method]workspace.log"] fn call(arg0 : * mut
                                     u8, arg1 : * mut u8,) -> i32; }
@@ -46858,7 +47238,7 @@ pub mod omnia {
                                 _results: *mut u8,
                             ) -> u32 {
                                 wasip3::wit_bindgen::rt::extern_wasm! {
-                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.0")]
+                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.1")]
                                     unsafe extern "C" { #[link_name =
                                     "[async-lower][method]workspace.head"] fn call(arg0 : i32,
                                     arg1 : * mut u8,) -> i32; }
@@ -47108,7 +47488,7 @@ pub mod omnia {
                                 _results: *mut u8,
                             ) -> u32 {
                                 wasip3::wit_bindgen::rt::extern_wasm! {
-                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.0")]
+                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.1")]
                                     unsafe extern "C" { #[link_name =
                                     "[async-lower][method]workspace.status"] fn call(arg0 : *
                                     mut u8, arg1 : * mut u8,) -> i32; }
@@ -47476,7 +47856,7 @@ pub mod omnia {
                                 _results: *mut u8,
                             ) -> u32 {
                                 wasip3::wit_bindgen::rt::extern_wasm! {
-                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.0")]
+                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.1")]
                                     unsafe extern "C" { #[link_name =
                                     "[async-lower][method]workspace.commit"] fn call(arg0 : i32,
                                     arg1 : * mut u8, arg2 : usize, arg3 : * mut u8,) -> i32; }
@@ -47753,7 +48133,7 @@ pub mod omnia {
                                 _results: *mut u8,
                             ) -> u32 {
                                 wasip3::wit_bindgen::rt::extern_wasm! {
-                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.0")]
+                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.1")]
                                     unsafe extern "C" { #[link_name =
                                     "[async-lower][method]workspace.merge"] fn call(arg0 : * mut
                                     u8, arg1 : * mut u8,) -> i32; }
@@ -48245,7 +48625,7 @@ pub mod omnia {
                                 _results: *mut u8,
                             ) -> u32 {
                                 wasip3::wit_bindgen::rt::extern_wasm! {
-                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.0")]
+                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.1")]
                                     unsafe extern "C" { #[link_name =
                                     "[async-lower][method]workspace.bookmark"] fn call(arg0 :
                                     i32, arg1 : * mut u8, arg2 : usize, arg3 : * mut u8,) ->
@@ -48515,7 +48895,7 @@ pub mod omnia {
                                 _results: *mut u8,
                             ) -> u32 {
                                 wasip3::wit_bindgen::rt::extern_wasm! {
-                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.0")]
+                                    #[link(wasm_import_module = "omnia:vcs/workspace@0.1.1")]
                                     unsafe extern "C" { #[link_name =
                                     "[async-lower][method]workspace.set-bookmark"] fn call(arg0
                                     : * mut u8, arg1 : * mut u8,) -> i32; }
@@ -48959,7 +49339,7 @@ pub mod omnia {
                             _results: *mut u8,
                         ) -> u32 {
                             wasip3::wit_bindgen::rt::extern_wasm! {
-                                #[link(wasm_import_module = "omnia:vcs/workspaces@0.1.0")]
+                                #[link(wasm_import_module = "omnia:vcs/workspaces@0.1.1")]
                                 unsafe extern "C" { #[link_name = "[async-lower]add"] fn
                                 call(arg0 : * mut u8, arg1 : * mut u8,) -> i32; }
                             }
@@ -49282,7 +49662,7 @@ pub mod omnia {
                             _results: *mut u8,
                         ) -> u32 {
                             wasip3::wit_bindgen::rt::extern_wasm! {
-                                #[link(wasm_import_module = "omnia:vcs/workspaces@0.1.0")]
+                                #[link(wasm_import_module = "omnia:vcs/workspaces@0.1.1")]
                                 unsafe extern "C" { #[link_name = "[async-lower]remove"] fn
                                 call(arg0 : i32, arg1 : * mut u8,) -> i32; }
                             }
@@ -49540,7 +49920,7 @@ pub mod omnia {
                             _results: *mut u8,
                         ) -> u32 {
                             wasip3::wit_bindgen::rt::extern_wasm! {
-                                #[link(wasm_import_module = "omnia:vcs/remotes@0.1.0")]
+                                #[link(wasm_import_module = "omnia:vcs/remotes@0.1.1")]
                                 unsafe extern "C" { #[link_name = "[async-lower]clone"] fn
                                 call(arg0 : * mut u8, arg1 : * mut u8,) -> i32; }
                             }
@@ -49864,7 +50244,7 @@ pub mod omnia {
                             _results: *mut u8,
                         ) -> u32 {
                             wasip3::wit_bindgen::rt::extern_wasm! {
-                                #[link(wasm_import_module = "omnia:vcs/remotes@0.1.0")]
+                                #[link(wasm_import_module = "omnia:vcs/remotes@0.1.1")]
                                 unsafe extern "C" { #[link_name = "[async-lower]fetch"] fn
                                 call(arg0 : i32, arg1 : * mut u8, arg2 : usize, arg3 : * mut
                                 u8,) -> i32; }
@@ -50096,7 +50476,7 @@ pub mod omnia {
                             _results: *mut u8,
                         ) -> u32 {
                             wasip3::wit_bindgen::rt::extern_wasm! {
-                                #[link(wasm_import_module = "omnia:vcs/remotes@0.1.0")]
+                                #[link(wasm_import_module = "omnia:vcs/remotes@0.1.1")]
                                 unsafe extern "C" { #[link_name = "[async-lower]bookmark"]
                                 fn call(arg0 : * mut u8, arg1 : * mut u8,) -> i32; }
                             }
@@ -50407,7 +50787,7 @@ pub mod omnia {
                             _results: *mut u8,
                         ) -> u32 {
                             wasip3::wit_bindgen::rt::extern_wasm! {
-                                #[link(wasm_import_module = "omnia:vcs/remotes@0.1.0")]
+                                #[link(wasm_import_module = "omnia:vcs/remotes@0.1.1")]
                                 unsafe extern "C" { #[link_name = "[async-lower]push"] fn
                                 call(arg0 : * mut u8, arg1 : * mut u8,) -> i32; }
                             }
@@ -50741,7 +51121,7 @@ pub mod omnia {
                             _results: *mut u8,
                         ) -> u32 {
                             wasip3::wit_bindgen::rt::extern_wasm! {
-                                #[link(wasm_import_module = "omnia:vcs/store@0.1.0")] unsafe
+                                #[link(wasm_import_module = "omnia:vcs/store@0.1.1")] unsafe
                                 extern "C" { #[link_name = "[async-lower]open"] fn call(arg0
                                 : i32, arg1 : * mut u8, arg2 : usize, arg3 : * mut u8,) ->
                                 i32; }
@@ -50980,7 +51360,7 @@ pub mod omnia {
                             _results: *mut u8,
                         ) -> u32 {
                             wasip3::wit_bindgen::rt::extern_wasm! {
-                                #[link(wasm_import_module = "omnia:vcs/store@0.1.0")] unsafe
+                                #[link(wasm_import_module = "omnia:vcs/store@0.1.1")] unsafe
                                 extern "C" { #[link_name = "[async-lower]init"] fn call(arg0
                                 : i32, arg1 : * mut u8, arg2 : usize, arg3 : * mut u8,) ->
                                 i32; }
@@ -56248,8 +56628,8 @@ pub mod wit_stream {
 )]
 #[doc(hidden)]
 #[allow(clippy::octal_escapes)]
-pub static __WIT_BINDGEN_COMPONENT_TYPE: [u8; 21055] = *b"\
-\0asm\x0d\0\x01\0\0\x19\x16wit-component-encoding\x04\0\x07\xc0\xa3\x01\x01A\x02\
+pub static __WIT_BINDGEN_COMPONENT_TYPE: [u8; 21166] = *b"\
+\0asm\x0d\0\x01\0\0\x19\x16wit-component-encoding\x04\0\x07\xaf\xa4\x01\x01A\x02\
 \x01A\xb8\x01\x01B\x06\x01q\x06\x09not-found\x01s\0\x06denied\x01s\0\x07invalid\x01\
 s\0\x0bunsupported\x01s\0\x0bunavailable\x01s\0\x05other\x01s\0\x04\0\x05error\x03\
 \0\0\x01w\x04\0\x09timestamp\x03\0\x02\x01s\x04\0\x04json\x03\0\x04\x03\0\x17omn\
@@ -56660,85 +57040,88 @@ store@0.1.0\x05i\x01B\x10\x02\x03\x02\x01\x01\x04\0\x05error\x03\0\0\x02\x03\x02
 \0\x08location\x03\0\x05\x01s\x04\0\x09commit-id\x03\0\x07\x01q\x02\x06absent\0\0\
 \x07matches\x01\x08\0\x04\0\x0cprecondition\x03\0\x09\x01k\x08\x01r\x01\x07curre\
 nt\x0b\x04\0\x08conflict\x03\0\x0c\x01r\x01\x06details\x04\0\x08occupied\x03\0\x0e\
-\x03\0\x15omnia:vcs/types@0.1.0\x05j\x02\x03\0*\x09commit-id\x02\x03\0*\x08confl\
-ict\x02\x03\0*\x05error\x02\x03\0*\x0cprecondition\x01B<\x02\x03\x02\x01k\x04\0\x09\
+\x03\0\x15omnia:vcs/types@0.1.1\x05j\x02\x03\0*\x09commit-id\x02\x03\0*\x08confl\
+ict\x02\x03\0*\x05error\x02\x03\0*\x0cprecondition\x01BC\x02\x03\x02\x01k\x04\0\x09\
 commit-id\x03\0\0\x02\x03\x02\x01l\x04\0\x08conflict\x03\0\x02\x02\x03\x02\x01m\x04\
-\0\x05error\x03\0\x04\x02\x03\x02\x01n\x04\0\x0cprecondition\x03\0\x06\x01m\x03\x05\
-added\x08modified\x07deleted\x04\0\x0bchange-kind\x03\0\x08\x01r\x02\x04paths\x04\
-kind\x09\x04\0\x06change\x03\0\x0a\x01p\x0b\x01ks\x01r\x02\x07changes\x0c\x04nex\
-t\x0d\x04\0\x0bstatus-page\x03\0\x0e\x01r\x02\x02id\x01\x07messages\x04\0\x09log\
--entry\x03\0\x10\x01p\x11\x01r\x02\x07entries\x12\x04next\x0d\x04\0\x08log-page\x03\
-\0\x13\x01m\x03\x05union\x04ours\x06theirs\x04\0\x08strategy\x03\0\x15\x01r\x02\x07\
-patterns\x08strategy\x16\x04\0\x04rule\x03\0\x17\x01ps\x01q\x02\x09conflicts\x01\
-\x19\0\x07pending\x01\x19\0\x04\0\x08unmerged\x03\0\x1a\x04\0\x09workspace\x03\x01\
-\x01h\x1c\x01k\x01\x01j\x01\x1e\x01\x05\x01C\x02\x04self\x1d\x08revisions\0\x1f\x04\
-\0\x19[method]workspace.resolve\x01\x20\x01j\x01\x7f\x01\x05\x01C\x03\x04self\x1d\
-\x08ancestors\x0adescendants\0!\x04\0\x1d[method]workspace.is-ancestor\x01\"\x01\
-ky\x01j\x01\x14\x01\x05\x01C\x05\x04self\x1d\x08revisions\x04base\x0d\x05after\x0d\
-\x05limit#\0$\x04\0\x15[method]workspace.log\x01%\x01C\x01\x04self\x1d\0\x1f\x04\
-\0\x16[method]workspace.head\x01&\x01j\x01\x0f\x01\x05\x01C\x03\x04self\x1d\x05a\
-fter\x0d\x05limit#\0'\x04\0\x18[method]workspace.status\x01(\x01C\x02\x04self\x1d\
-\x07messages\0\x1f\x04\0\x18[method]workspace.commit\x01)\x01p\x18\x01j\x01\x01\x01\
-\x1b\x01j\x01+\x01\x05\x01C\x04\x04self\x1d\x08revisions\x07messages\x06policy*\0\
-,\x04\0\x17[method]workspace.merge\x01-\x01C\x02\x04self\x1d\x04names\0\x1f\x04\0\
-\x1a[method]workspace.bookmark\x01.\x01k\x07\x01j\0\x01\x03\x01j\x010\x01\x05\x01\
-C\x04\x04self\x1d\x04names\x08revisions\x04when/\01\x04\0\x1e[method]workspace.s\
-et-bookmark\x012\x03\0\x19omnia:vcs/workspace@0.1.0\x05o\x02\x03\0*\x08location\x02\
-\x03\0*\x08occupied\x02\x03\0+\x09workspace\x01B\x11\x02\x03\x02\x01m\x04\0\x05e\
-rror\x03\0\0\x02\x03\x02\x01p\x04\0\x08location\x03\0\x02\x02\x03\x02\x01q\x04\0\
-\x08occupied\x03\0\x04\x02\x03\x02\x01r\x04\0\x09workspace\x03\0\x06\x01h\x07\x01\
-i\x07\x01j\x01\x09\x01\x05\x01j\x01\x0a\x01\x01\x01C\x03\x09workspace\x08\x02at\x03\
-\x08revisions\0\x0b\x04\0\x03add\x01\x0c\x01j\0\x01\x01\x01C\x01\x09workspace\x08\
-\0\x0d\x04\0\x06remove\x01\x0e\x03\0\x1aomnia:vcs/workspaces@0.1.0\x05s\x01B\x1e\
-\x02\x03\x02\x01k\x04\0\x09commit-id\x03\0\0\x02\x03\x02\x01m\x04\0\x05error\x03\
-\0\x02\x02\x03\x02\x01p\x04\0\x08location\x03\0\x04\x02\x03\x02\x01q\x04\0\x08oc\
-cupied\x03\0\x06\x02\x03\x02\x01r\x04\0\x09workspace\x03\0\x08\x01k\x01\x01r\x01\
-\x07current\x0a\x04\0\x08diverged\x03\0\x0b\x01ky\x01i\x09\x01j\x01\x0e\x01\x07\x01\
-j\x01\x0f\x01\x03\x01C\x03\x03urls\x02at\x05\x05depth\x0d\0\x10\x04\0\x05clone\x01\
-\x11\x01h\x09\x01j\0\x01\x03\x01C\x02\x09workspace\x12\x06remotes\0\x13\x04\0\x05\
-fetch\x01\x14\x01j\x01\x0a\x01\x03\x01C\x03\x09workspace\x12\x06remotes\x04names\
-\0\x15\x04\0\x08bookmark\x01\x16\x01j\0\x01\x0c\x01j\x01\x17\x01\x03\x01C\x03\x09\
-workspace\x12\x06remotes\x04names\0\x18\x04\0\x04push\x01\x19\x03\0\x17omnia:vcs\
-/remotes@0.1.0\x05t\x01B\x10\x02\x03\x02\x01m\x04\0\x05error\x03\0\0\x02\x03\x02\
-\x01p\x04\0\x08location\x03\0\x02\x02\x03\x02\x01q\x04\0\x08occupied\x03\0\x04\x02\
-\x03\x02\x01r\x04\0\x09workspace\x03\0\x06\x01i\x07\x01j\x01\x08\x01\x01\x01C\x01\
-\x02at\x03\0\x09\x04\0\x04open\x01\x0a\x01j\x01\x08\x01\x05\x01j\x01\x0b\x01\x01\
-\x01C\x01\x02at\x03\0\x0c\x04\0\x04init\x01\x0d\x03\0\x15omnia:vcs/store@0.1.0\x05\
-u\x01B\x19\x02\x03\x02\x01\x01\x04\0\x05error\x03\0\0\x02\x03\x02\x01\x02\x04\0\x09\
-timestamp\x03\0\x02\x01s\x04\0\x0dconnection-id\x03\0\x04\x01s\x04\0\x05route\x03\
-\0\x06\x01o\x02ss\x01p\x08\x04\0\x08metadata\x03\0\x09\x01p}\x01q\x02\x04text\x01\
-s\0\x06binary\x01\x0b\0\x04\0\x07message\x03\0\x0c\x01r\x02\x04code{\x06reasons\x04\
-\0\x0bclose-frame\x03\0\x0e\x04\0\x06client\x03\x01\x01k\x07\x01k\x03\x01r\x05\x0a\
-connection\x05\x05route\x11\x07message\x0d\x08metadata\x0a\x08deadline\x12\x04\0\
-\x05event\x03\0\x13\x01i\x10\x01j\x01\x15\x01\x01\x01C\x01\x04names\0\x16\x04\0\x16\
-[static]client.connect\x01\x17\x03\0\x1bomnia:websocket/types@0.1.0\x05v\x02\x03\
-\0/\x06client\x02\x03\0/\x0dconnection-id\x02\x03\0/\x05error\x02\x03\0/\x07mess\
-age\x01B\x0d\x02\x03\x02\x01w\x04\0\x06client\x03\0\0\x02\x03\x02\x01x\x04\0\x0d\
-connection-id\x03\0\x02\x02\x03\x02\x01y\x04\0\x05error\x03\0\x04\x02\x03\x02\x01\
-z\x04\0\x07message\x03\0\x06\x01h\x01\x01p\x03\x01j\0\x01\x05\x01C\x03\x06client\
-\x08\x07message\x07\x06except\x09\0\x0a\x04\0\x04send\x01\x0b\x03\0\x1fomnia:web\
-socket/broadcast@0.1.0\x05{\x02\x03\0/\x0bclose-frame\x01B\x15\x02\x03\x02\x01w\x04\
-\0\x06client\x03\0\0\x02\x03\x02\x01|\x04\0\x0bclose-frame\x03\0\x02\x02\x03\x02\
-\x01x\x04\0\x0dconnection-id\x03\0\x04\x02\x03\x02\x01y\x04\0\x05error\x03\0\x06\
-\x02\x03\x02\x01z\x04\0\x07message\x03\0\x08\x01h\x01\x01p\x05\x01j\0\x01\x07\x01\
-C\x03\x06client\x0a\x0bconnections\x0b\x07message\x09\0\x0c\x04\0\x04send\x01\x0d\
-\x01k\x03\x01C\x03\x06client\x0a\x0aconnection\x05\x05frame\x0e\0\x0c\x04\0\x05c\
-lose\x01\x0f\x01j\x01\x7f\x01\x07\x01C\x02\x06client\x0a\x0aconnection\x05\0\x10\
-\x04\0\x06exists\x01\x11\x03\0!omnia:websocket/connections@0.1.0\x05}\x01B\x12\x02\
-\x03\x02\x01\x01\x04\0\x05error\x03\0\0\x01s\x04\0\x06digest\x03\0\x02\x01ks\x01\
-k\x03\x01r\x03\x09references\x08registry\x04\x03pin\x05\x04\0\x07release\x03\0\x06\
-\x01r\x02\x04paths\x03pin\x05\x04\0\x04file\x03\0\x08\x01q\x03\x08declared\x01s\0\
-\x04path\x01\x09\0\x07release\x01\x07\0\x04\0\x06source\x03\0\x0a\x01ps\x01r\x03\
-\x04names\x06digest\x03\x07exports\x0c\x04\0\x06plugin\x03\0\x0d\x01k\x0e\x01r\x02\
-\x05found\x03\x07current\x0f\x04\0\x08conflict\x03\0\x10\x03\0\x19omnia:plugins/\
-types@0.1.0\x05~\x02\x03\02\x08conflict\x02\x03\02\x05error\x02\x03\02\x06plugin\
-\x02\x03\02\x06source\x01B\x0c\x02\x03\x02\x01\x7f\x04\0\x08conflict\x03\0\0\x02\
-\x03\x02\x01\x80\x01\x04\0\x05error\x03\0\x02\x02\x03\x02\x01\x81\x01\x04\0\x06p\
-lugin\x03\0\x04\x02\x03\x02\x01\x82\x01\x04\0\x06source\x03\0\x06\x01j\x01\x05\x01\
-\x01\x01j\x01\x08\x01\x03\x01C\x01\x06source\x07\0\x09\x04\0\x04load\x01\x0a\x03\
-\0\x1aomnia:plugins/loader@0.1.0\x05\x83\x01\x04\0\x18omnia:sdk/imports@0.41.0\x04\
-\0\x0b\x0d\x01\0\x07imports\x03\0\0\0G\x09producers\x01\x0cprocessed-by\x02\x0dw\
-it-component\x070.264.0\x10wit-bindgen-rust\x060.64.1";
+\0\x05error\x03\0\x04\x02\x03\x02\x01n\x04\0\x0cprecondition\x03\0\x06\x01p}\x01\
+q\x03\x04file\x01\x08\0\x04link\x01s\0\x05other\0\0\x04\0\x05entry\x03\0\x09\x01\
+m\x03\x05added\x08modified\x07deleted\x04\0\x0bchange-kind\x03\0\x0b\x01r\x02\x04\
+paths\x04kind\x0c\x04\0\x06change\x03\0\x0d\x01p\x0e\x01ks\x01r\x02\x07changes\x0f\
+\x04next\x10\x04\0\x0bstatus-page\x03\0\x11\x01r\x02\x02id\x01\x07messages\x04\0\
+\x09log-entry\x03\0\x13\x01p\x14\x01r\x02\x07entries\x15\x04next\x10\x04\0\x08lo\
+g-page\x03\0\x16\x01m\x03\x05union\x04ours\x06theirs\x04\0\x08strategy\x03\0\x18\
+\x01r\x02\x07patterns\x08strategy\x19\x04\0\x04rule\x03\0\x1a\x01ps\x01q\x02\x09\
+conflicts\x01\x1c\0\x07pending\x01\x1c\0\x04\0\x08unmerged\x03\0\x1d\x04\0\x09wo\
+rkspace\x03\x01\x01h\x1f\x01k\x01\x01j\x01!\x01\x05\x01C\x02\x04self\x20\x08revi\
+sions\0\"\x04\0\x19[method]workspace.resolve\x01#\x01k\x0a\x01j\x01$\x01\x05\x01\
+C\x04\x04self\x20\x08revisions\x04paths\x05limitw\0%\x04\0\x16[method]workspace.\
+read\x01&\x01j\x01\x7f\x01\x05\x01C\x03\x04self\x20\x08ancestors\x0adescendants\0\
+'\x04\0\x1d[method]workspace.is-ancestor\x01(\x01ky\x01j\x01\x17\x01\x05\x01C\x05\
+\x04self\x20\x08revisions\x04base\x10\x05after\x10\x05limit)\0*\x04\0\x15[method\
+]workspace.log\x01+\x01C\x01\x04self\x20\0\"\x04\0\x16[method]workspace.head\x01\
+,\x01j\x01\x12\x01\x05\x01C\x03\x04self\x20\x05after\x10\x05limit)\0-\x04\0\x18[\
+method]workspace.status\x01.\x01C\x02\x04self\x20\x07messages\0\"\x04\0\x18[meth\
+od]workspace.commit\x01/\x01p\x1b\x01j\x01\x01\x01\x1e\x01j\x011\x01\x05\x01C\x04\
+\x04self\x20\x08revisions\x07messages\x06policy0\02\x04\0\x17[method]workspace.m\
+erge\x013\x01C\x02\x04self\x20\x04names\0\"\x04\0\x1a[method]workspace.bookmark\x01\
+4\x01k\x07\x01j\0\x01\x03\x01j\x016\x01\x05\x01C\x04\x04self\x20\x04names\x08rev\
+isions\x04when5\07\x04\0\x1e[method]workspace.set-bookmark\x018\x03\0\x19omnia:v\
+cs/workspace@0.1.1\x05o\x02\x03\0*\x08location\x02\x03\0*\x08occupied\x02\x03\0+\
+\x09workspace\x01B\x11\x02\x03\x02\x01m\x04\0\x05error\x03\0\0\x02\x03\x02\x01p\x04\
+\0\x08location\x03\0\x02\x02\x03\x02\x01q\x04\0\x08occupied\x03\0\x04\x02\x03\x02\
+\x01r\x04\0\x09workspace\x03\0\x06\x01h\x07\x01i\x07\x01j\x01\x09\x01\x05\x01j\x01\
+\x0a\x01\x01\x01C\x03\x09workspace\x08\x02at\x03\x08revisions\0\x0b\x04\0\x03add\
+\x01\x0c\x01j\0\x01\x01\x01C\x01\x09workspace\x08\0\x0d\x04\0\x06remove\x01\x0e\x03\
+\0\x1aomnia:vcs/workspaces@0.1.1\x05s\x01B\x1e\x02\x03\x02\x01k\x04\0\x09commit-\
+id\x03\0\0\x02\x03\x02\x01m\x04\0\x05error\x03\0\x02\x02\x03\x02\x01p\x04\0\x08l\
+ocation\x03\0\x04\x02\x03\x02\x01q\x04\0\x08occupied\x03\0\x06\x02\x03\x02\x01r\x04\
+\0\x09workspace\x03\0\x08\x01k\x01\x01r\x01\x07current\x0a\x04\0\x08diverged\x03\
+\0\x0b\x01ky\x01i\x09\x01j\x01\x0e\x01\x07\x01j\x01\x0f\x01\x03\x01C\x03\x03urls\
+\x02at\x05\x05depth\x0d\0\x10\x04\0\x05clone\x01\x11\x01h\x09\x01j\0\x01\x03\x01\
+C\x02\x09workspace\x12\x06remotes\0\x13\x04\0\x05fetch\x01\x14\x01j\x01\x0a\x01\x03\
+\x01C\x03\x09workspace\x12\x06remotes\x04names\0\x15\x04\0\x08bookmark\x01\x16\x01\
+j\0\x01\x0c\x01j\x01\x17\x01\x03\x01C\x03\x09workspace\x12\x06remotes\x04names\0\
+\x18\x04\0\x04push\x01\x19\x03\0\x17omnia:vcs/remotes@0.1.1\x05t\x01B\x10\x02\x03\
+\x02\x01m\x04\0\x05error\x03\0\0\x02\x03\x02\x01p\x04\0\x08location\x03\0\x02\x02\
+\x03\x02\x01q\x04\0\x08occupied\x03\0\x04\x02\x03\x02\x01r\x04\0\x09workspace\x03\
+\0\x06\x01i\x07\x01j\x01\x08\x01\x01\x01C\x01\x02at\x03\0\x09\x04\0\x04open\x01\x0a\
+\x01j\x01\x08\x01\x05\x01j\x01\x0b\x01\x01\x01C\x01\x02at\x03\0\x0c\x04\0\x04ini\
+t\x01\x0d\x03\0\x15omnia:vcs/store@0.1.1\x05u\x01B\x19\x02\x03\x02\x01\x01\x04\0\
+\x05error\x03\0\0\x02\x03\x02\x01\x02\x04\0\x09timestamp\x03\0\x02\x01s\x04\0\x0d\
+connection-id\x03\0\x04\x01s\x04\0\x05route\x03\0\x06\x01o\x02ss\x01p\x08\x04\0\x08\
+metadata\x03\0\x09\x01p}\x01q\x02\x04text\x01s\0\x06binary\x01\x0b\0\x04\0\x07me\
+ssage\x03\0\x0c\x01r\x02\x04code{\x06reasons\x04\0\x0bclose-frame\x03\0\x0e\x04\0\
+\x06client\x03\x01\x01k\x07\x01k\x03\x01r\x05\x0aconnection\x05\x05route\x11\x07\
+message\x0d\x08metadata\x0a\x08deadline\x12\x04\0\x05event\x03\0\x13\x01i\x10\x01\
+j\x01\x15\x01\x01\x01C\x01\x04names\0\x16\x04\0\x16[static]client.connect\x01\x17\
+\x03\0\x1bomnia:websocket/types@0.1.0\x05v\x02\x03\0/\x06client\x02\x03\0/\x0dco\
+nnection-id\x02\x03\0/\x05error\x02\x03\0/\x07message\x01B\x0d\x02\x03\x02\x01w\x04\
+\0\x06client\x03\0\0\x02\x03\x02\x01x\x04\0\x0dconnection-id\x03\0\x02\x02\x03\x02\
+\x01y\x04\0\x05error\x03\0\x04\x02\x03\x02\x01z\x04\0\x07message\x03\0\x06\x01h\x01\
+\x01p\x03\x01j\0\x01\x05\x01C\x03\x06client\x08\x07message\x07\x06except\x09\0\x0a\
+\x04\0\x04send\x01\x0b\x03\0\x1fomnia:websocket/broadcast@0.1.0\x05{\x02\x03\0/\x0b\
+close-frame\x01B\x15\x02\x03\x02\x01w\x04\0\x06client\x03\0\0\x02\x03\x02\x01|\x04\
+\0\x0bclose-frame\x03\0\x02\x02\x03\x02\x01x\x04\0\x0dconnection-id\x03\0\x04\x02\
+\x03\x02\x01y\x04\0\x05error\x03\0\x06\x02\x03\x02\x01z\x04\0\x07message\x03\0\x08\
+\x01h\x01\x01p\x05\x01j\0\x01\x07\x01C\x03\x06client\x0a\x0bconnections\x0b\x07m\
+essage\x09\0\x0c\x04\0\x04send\x01\x0d\x01k\x03\x01C\x03\x06client\x0a\x0aconnec\
+tion\x05\x05frame\x0e\0\x0c\x04\0\x05close\x01\x0f\x01j\x01\x7f\x01\x07\x01C\x02\
+\x06client\x0a\x0aconnection\x05\0\x10\x04\0\x06exists\x01\x11\x03\0!omnia:webso\
+cket/connections@0.1.0\x05}\x01B\x12\x02\x03\x02\x01\x01\x04\0\x05error\x03\0\0\x01\
+s\x04\0\x06digest\x03\0\x02\x01ks\x01k\x03\x01r\x03\x09references\x08registry\x04\
+\x03pin\x05\x04\0\x07release\x03\0\x06\x01r\x02\x04paths\x03pin\x05\x04\0\x04fil\
+e\x03\0\x08\x01q\x03\x08declared\x01s\0\x04path\x01\x09\0\x07release\x01\x07\0\x04\
+\0\x06source\x03\0\x0a\x01ps\x01r\x03\x04names\x06digest\x03\x07exports\x0c\x04\0\
+\x06plugin\x03\0\x0d\x01k\x0e\x01r\x02\x05found\x03\x07current\x0f\x04\0\x08conf\
+lict\x03\0\x10\x03\0\x19omnia:plugins/types@0.1.0\x05~\x02\x03\02\x08conflict\x02\
+\x03\02\x05error\x02\x03\02\x06plugin\x02\x03\02\x06source\x01B\x0c\x02\x03\x02\x01\
+\x7f\x04\0\x08conflict\x03\0\0\x02\x03\x02\x01\x80\x01\x04\0\x05error\x03\0\x02\x02\
+\x03\x02\x01\x81\x01\x04\0\x06plugin\x03\0\x04\x02\x03\x02\x01\x82\x01\x04\0\x06\
+source\x03\0\x06\x01j\x01\x05\x01\x01\x01j\x01\x08\x01\x03\x01C\x01\x06source\x07\
+\0\x09\x04\0\x04load\x01\x0a\x03\0\x1aomnia:plugins/loader@0.1.0\x05\x83\x01\x04\
+\0\x18omnia:sdk/imports@0.41.0\x04\0\x0b\x0d\x01\0\x07imports\x03\0\0\0G\x09prod\
+ucers\x01\x0cprocessed-by\x02\x0dwit-component\x070.264.0\x10wit-bindgen-rust\x06\
+0.64.1";
 #[cfg(not(target_family = "wasm"))]
 const _: () = {
     #[unsafe(
