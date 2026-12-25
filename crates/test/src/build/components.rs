@@ -188,7 +188,7 @@ impl Components {
             };
         }
 
-        for name in env::CHECK_ONLY_VARS {
+        for name in env::RERUN_VARS {
             rerun_if_env_changed(name);
         }
         let root = env::path_var("CARGO_MANIFEST_DIR").join(&self.root);

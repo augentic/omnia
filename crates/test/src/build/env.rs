@@ -20,10 +20,13 @@ pub fn outer_target_is_wasm32() -> bool {
     env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32")
 }
 
-// The outer variables that mark a check-only invocation: cargo names clippy
-// through `RUSTC_WORKSPACE_WRAPPER`, and rust-analyzer's check sets
-// `RA_RUSTC_WRAPPER`.
-pub const CHECK_ONLY_VARS: [&str; 2] = ["RUSTC_WORKSPACE_WRAPPER", "RA_RUSTC_WRAPPER"];
+// The outer variables the build depends on that cargo does not fingerprint, so
+// a change to one must rerun the script:
+// - cargo names clippy through `RUSTC_WORKSPACE_WRAPPER`;
+// - rust-analyzer's check sets `RA_RUSTC_WRAPPER`;
+// - the nested build inherits `CARGO_BUILD_WARNINGS`.
+pub const RERUN_VARS: [&str; 3] =
+    ["RUSTC_WORKSPACE_WRAPPER", "RA_RUSTC_WRAPPER", "CARGO_BUILD_WARNINGS"];
 
 pub fn outer_is_check_only() -> bool {
     check_only(|name| env::var_os(name))

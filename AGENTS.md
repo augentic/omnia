@@ -40,6 +40,7 @@ See the [contribution guide](CONTRIBUTING.md#pull-request-procedure) for what CI
 
 **Build directories:** Delta checkouts link only `.env`. Each checkout builds into its own `target/`, which may be deleted at any time.
 
+- If `target` is still a symlink to another checkout, remove only the link with `unlink target`. Never clean or delete through it.
 - Never pass `CARGO_TARGET_DIR` or `--target-dir` a path outside the checkout, or create a build directory inside another checkout.
 - Keep anything that must survive outside `target/`.
 - Builds keep no debugging information. Prefix one command with `CARGO_PROFILE_DEV_DEBUG=2` to restore line numbers in backtraces.
