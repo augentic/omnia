@@ -44,6 +44,12 @@
 //!
 //! The nested build is a no-op when the outer target is itself `wasm32`;
 //! `gen.rs` then holds only its header.
+//!
+//! A check-only run, `cargo clippy` or rust-analyzer's check, never runs what
+//! it compiles. It skips the nested `wasm32-wasip3` build and writes an empty
+//! `<name>.wasm` stand-in per program under `OUT_DIR`. `gen.rs`, its
+//! `foreach_<group>!` macros and any `include_bytes!` of an artifact still
+//! compile.
 
 mod components;
 mod env;

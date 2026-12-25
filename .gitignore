@@ -1,6 +1,4 @@
-target/
-# Delta links the root target as a symlink, not a directory.
-/target
+target
 .env
 **/*.rs.bk
 rustc-ice-*

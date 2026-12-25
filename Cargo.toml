@@ -128,6 +128,14 @@ omnia-wasi-vcs = { path = "crates/wasi-vcs", version = "0.41.0" }
 omnia-wasi-websocket = { path = "crates/wasi-websocket", version = "0.41.0" }
 test-programs = { path = "crates/test-programs" }
 
+# Lean development builds: no incremental caches and no debugging information.
+# `CARGO_INCREMENTAL=1` or `CARGO_PROFILE_DEV_DEBUG=2` restores either for one
+# command. No `debug` key may sit under `[profile.dev.package]`, which would
+# override `CARGO_PROFILE_DEV_DEBUG`.
+[profile.dev]
+debug = false
+incremental = false
+
 [profile.release]
 lto = true
 opt-level = "s"

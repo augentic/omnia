@@ -164,14 +164,16 @@ impl Components {
     /// Runs the nested build and registers every input with cargo.
     ///
     /// A no-op producing an empty [`Built`] when the outer target is itself
-    /// `wasm32`.
+    /// `wasm32`. A check-only run, `cargo clippy` or rust-analyzer's check,
+    /// skips the nested build. It writes an empty stand-in for each artifact
+    /// under `OUT_DIR` instead.
     ///
     /// # Panics
     ///
     /// Panics when a cargo build-script variable is missing, discovery finds
     /// an unexpected layout, the manifest to sync lacks the marker or no
-    /// example source feeds it, the nested build fails, or an artifact is
-    /// missing afterwards.
+    /// example source feeds it, the nested build fails, an artifact is
+    /// missing afterwards, or a stand-in cannot be written.
     #[must_use]
     pub fn build(self) -> Built {
         let header = format!(
@@ -186,6 +188,9 @@ impl Components {
             };
         }
 
+        for name in env::RERUN_VARS {
+            rerun_if_env_changed(name);
+        }
         let root = env::path_var("CARGO_MANIFEST_DIR").join(&self.root);
         let root = root
             .canonicalize()
@@ -205,7 +210,18 @@ impl Components {
             sync(&root.join(manifest), &examples);
         }
 
-        let target_dir = env::nested_dir(&env::path_var("OUT_DIR"));
+        let out_dir = env::path_var("OUT_DIR");
+        if env::outer_is_check_only() {
+            let built = Built {
+                header,
+                programs,
+                artifacts_dir: out_dir,
+            };
+            built.write_stand_ins();
+            return built;
+        }
+
+        let target_dir = env::nested_dir(&out_dir);
         for mut command in self.nested_builds(&root, &target_dir, &programs) {
             let status = command
                 .status()
@@ -223,7 +239,7 @@ impl Components {
             programs,
             artifacts_dir: target_dir.join(WASM_TARGET).join("debug"),
         };
-        built.register_inputs();
+        built.register_inputs(&target_dir);
         built
     }
 
@@ -319,6 +335,18 @@ impl Source {
 #[expect(clippy::print_stdout, reason = "cargo's build-script protocol")]
 fn rerun_if_changed(path: &Path) {
     println!("cargo:rerun-if-changed={}", path.display());
+}
+
+#[expect(clippy::print_stdout, reason = "cargo's build-script protocol")]
+fn rerun_if_env_changed(name: &str) {
+    println!("cargo:rerun-if-env-changed={name}");
+}
+
+// The nested build's dep-info also lists its own outputs, such as the
+// `gen.rs` a guest package includes. Each build rewrites them, so watching
+// them would rerun this script and rebuild every dependent every time.
+fn source_inputs(paths: Vec<String>, target_dir: &Path) -> impl Iterator<Item = String> {
+    paths.into_iter().filter(move |path| !Path::new(path).starts_with(target_dir))
 }
 
 // rewrites the `[[example]]` list when it disagrees with `programs`
@@ -436,7 +464,8 @@ fn package_programs(group: &str, packages: Vec<String>) -> Vec<Program> {
 pub struct Built {
     header: String,
     programs: Vec<Program>,
-    // The profile directory; examples are uplifted one level below it.
+    // The nested build's profile directory, or `OUT_DIR` in a check-only run;
+    // examples sit one level below it.
     artifacts_dir: PathBuf,
 }
 
@@ -448,7 +477,10 @@ impl Built {
         &self.programs
     }
 
-    /// The compiled component for `program`.
+    /// The path of the component for `program`.
+    ///
+    /// In a check-only run the file is an empty stand-in; see
+    /// [`Components::build`].
     #[must_use]
     pub fn artifact(&self, program: &Program) -> PathBuf {
         let file = format!("{}.wasm", program.name);
@@ -459,7 +491,20 @@ impl Built {
         }
     }
 
-    fn register_inputs(&self) {
+    // a check never runs what it compiles, so each artifact may be empty
+    fn write_stand_ins(&self) {
+        for program in &self.programs {
+            let artifact = self.artifact(program);
+            if let Some(dir) = artifact.parent() {
+                fs::create_dir_all(dir)
+                    .unwrap_or_else(|err| panic!("creating {}: {err}", dir.display()));
+            }
+            fs::write(&artifact, [])
+                .unwrap_or_else(|err| panic!("writing {}: {err}", artifact.display()));
+        }
+    }
+
+    fn register_inputs(&self, target_dir: &Path) {
         let mut seen = BTreeSet::new();
         for program in &self.programs {
             let artifact = self.artifact(program);
@@ -479,7 +524,7 @@ impl Built {
             let dep_info = artifact.with_extension("d");
             let contents = fs::read_to_string(&dep_info)
                 .unwrap_or_else(|err| panic!("reading {}: {err}", dep_info.display()));
-            for path in dep_info_paths(&contents) {
+            for path in source_inputs(dep_info_paths(&contents), target_dir) {
                 if seen.insert(path.clone()) {
                     rerun_if_changed(Path::new(&path));
                 }
@@ -540,6 +585,18 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn generated_inputs() {
+        let target_dir = Path::new("/repo/target/wasm32-fixtures");
+        let paths = vec![
+            "/repo/target/wasm32-fixtures/wasm32-wasip3/debug/build/test-programs/0a1b/out/gen.rs"
+                .to_owned(),
+            "/repo/crates/test-programs/programs/http/echo.rs".to_owned(),
+        ];
+        let inputs: Vec<String> = source_inputs(paths, target_dir).collect();
+        assert_eq!(inputs, ["/repo/crates/test-programs/programs/http/echo.rs"]);
     }
 
     // The features ride the example build of the named package alone; a

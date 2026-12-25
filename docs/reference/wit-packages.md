@@ -25,7 +25,7 @@ Reference for the `omnia:*` WIT packages Omnia publishes to the `omnia.host` was
 | `omnia:plugins` | `0.1.0` | [`crates/plugin/wit`](../../crates/plugin/wit/plugins.wit) |
 | `omnia:sql` | `0.1.0` | [`crates/wasi-sql/wit`](../../crates/wasi-sql/wit/sql.wit) |
 | `omnia:vault` | `0.1.0` | [`crates/wasi-vault/wit`](../../crates/wasi-vault/wit/vault.wit) |
-| `omnia:vcs` | `0.1.0` | [`crates/wasi-vcs/wit`](../../crates/wasi-vcs/wit/vcs.wit) |
+| `omnia:vcs` | `0.1.1` | [`crates/wasi-vcs/wit`](../../crates/wasi-vcs/wit/vcs.wit) |
 | `omnia:websocket` | `0.1.0` | [`crates/wasi-websocket/wit`](../../crates/wasi-websocket/wit/websocket.wit) |
 
 - Every package but `omnia:types` takes its `error` from `omnia:types/types`. `omnia:model`, `omnia:mounts`, and `omnia:vcs` also use `wasi:filesystem` and its dependency `wasi:clocks` at 0.3.2, which `wasi.dev` serves.

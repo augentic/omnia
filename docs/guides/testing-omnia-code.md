@@ -141,6 +141,8 @@ fn main() {
 
 `Components` runs the nested `wasm32-wasip3` build into `target/wasm32-fixtures` — a sibling of the outer profile directory shared by every outer configuration, so plain `cargo test` is self-contained and a version or toolchain bump rebuilds the tree incrementally instead of leaving the last one behind under a per-hash `OUT_DIR` — and `write_gen` emits one `pub const <GROUP>_<SCENARIO>: &str` artifact path per program plus a `foreach_<group>!` macro that fails to compile unless an identically named test exists at the invocation site. `scan` discovers programs from a `<group>/<scenario>.rs` tree and `sync_examples` keeps the `[[example]]` stanzas in step; `examples([..])` names them explicitly instead. A repository whose components under test are shipped `cdylib` packages adds them to the same build with `packages([..]).group(name)`, so one `gen.rs` carries the components and the programs that drive them.
 
+A check-only run (`cargo clippy` or rust-analyzer's check) never runs what it compiles, so `Components` skips the nested `wasm32-wasip3` build there. It writes an empty `<name>.wasm` stand-in per program under `OUT_DIR` instead, so `gen.rs`, its `foreach_<group>!` macros and any `include_bytes!` of an artifact still compile.
+
 ## Examples to read
 
 - Handler tests: [`crates/test/tests/host.rs`](../../crates/test/tests/host.rs) — `harness_flow` boots one guest over `ScriptedTables`, `MatchedHttp`, `Sink`, and `FixedIdentity`, and drives it with `send` and `deliver`.
