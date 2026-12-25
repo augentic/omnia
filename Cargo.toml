@@ -10,7 +10,7 @@ homepage = "https://augentic.io"
 keywords = ["runtime", "wasi", "wasm", "wasmtime", "component-model"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/augentic/omnia"
-rust-version = "1.100"
+rust-version = "1.101"
 version = "0.41.0"
 
 [workspace.lints.rust]
@@ -140,6 +140,7 @@ incremental = false
 lto = true
 opt-level = "s"
 strip = true
+trim-paths = "object"
 
 # The guest compile path and component digests run in nearly every e2e test;
 # unoptimized, Cranelift alone is ~10x slower.

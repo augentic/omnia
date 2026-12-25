@@ -16,7 +16,7 @@ Omnia can be used for standalone [WASI](https://wasi.dev/) guest development and
 
 ## Quick start
 
-Requires **Rust 1.100+** (`rust-toolchain.toml` installs `wasm32-wasip3` automatically).
+Requires **Rust 1.101+** (`rust-toolchain.toml` installs `wasm32-wasip3` automatically).
 
 ```bash
 rustup update stable
