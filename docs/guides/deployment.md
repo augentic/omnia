@@ -23,7 +23,9 @@ cargo build --release --target wasm32-wasip3 -p <guest-crate>
 cargo build --release -p <host-crate>
 ```
 
-The workspace release profile already enables LTO, `opt-level = "s"`, and symbol stripping, which keeps the host binary small.
+The workspace release profile already enables LTO, `opt-level = "s"`, and symbol stripping, which keeps the host binary small. It also trims build paths, replacing the build machine's directories in compiled output with fixed prefixes. A deployment's own workspace gets the same by adding `trim-paths = "object"` to its `[profile.release]`, which needs Rust 1.101 or later.
+
+Trimming does not reach an embedded guest declared by `path:` alone. The runtime names that guest by the path's stem at run time, so the host binary keeps the path, such as the absolute one `concat!(env!("CARGO_MANIFEST_DIR"), ...)` builds. A deployment that trims paths gives each embedded guest a [`name:`](../reference/runtime-macro.md#guest-entries-pathpackage-name-routes-command-digest-grants).
 
 ## Ahead-of-time compilation
 

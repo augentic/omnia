@@ -72,13 +72,22 @@ const NESTED_TARGET: &str = "wasm32-fixtures";
 
 // The outer build's host compiler settings are stripped, so they do not leak
 // into the wasm32 build. `KEPT_CARGO_VARS` and `sanitise` name the exceptions.
+// The profile is named so a `build.profile` in a Cargo configuration file
+// cannot move the guests out of the directory the builder reads.
 pub fn nested_build(root: &Path, target_dir: &Path) -> Command {
     // Reuse the outer cargo to stay on its toolchain; read before sanitising.
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let deny_warnings = denies_warnings(env::var("RUSTFLAGS").ok().as_deref());
 
     let mut command = Command::new(cargo);
-    command.current_dir(root).args(["build", "--locked", "--target", WASM_TARGET]);
+    command.current_dir(root).args([
+        "build",
+        "--locked",
+        "--profile",
+        "dev",
+        "--target",
+        WASM_TARGET,
+    ]);
     sanitise(&mut command, env::vars_os().filter_map(|(key, _)| key.into_string().ok()));
     command.env("CARGO_TARGET_DIR", target_dir);
     // Wasmtime ignores guest DWARF unless asked for it; it would only inflate
@@ -188,6 +197,13 @@ mod tests {
                 "RUSTFLAGS",
             ]
         );
+    }
+
+    #[test]
+    fn nested_profile() {
+        let command = nested_build(Path::new("."), Path::new("target"));
+        let args: Vec<_> = command.get_args().collect();
+        assert!(args.windows(2).any(|pair| pair == ["--profile", "dev"]), "{args:?}");
     }
 
     #[test]
