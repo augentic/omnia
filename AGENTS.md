@@ -38,7 +38,11 @@ Work from the repository root. Install [mise](https://mise.jdx.dev/getting-start
 
 See the [contribution guide](CONTRIBUTING.md#pull-request-procedure) for what CI covers and `mise tasks` for other commands.
 
-**Linked Delta checkouts:** `.env` and `target/` are shared. Do not clean or sweep the shared target. For fixture tests, set `CARGO_TARGET_DIR="$PWD/.cargo/target"` in the test command: another checkout can replace a guest in `target/wasm32-fixtures` after Cargo releases its build lock.
+**Build directories:** Delta checkouts link only `.env`. Each checkout builds into its own `target/`, which may be deleted at any time.
+
+- Never pass `CARGO_TARGET_DIR` or `--target-dir` a path outside the checkout, or create a build directory inside another checkout.
+- Keep anything that must survive outside `target/`.
+- Builds keep no debugging information. Prefix one command with `CARGO_PROFILE_DEV_DEBUG=2` to restore line numbers in backtraces.
 
 ## Pull request checks
 
