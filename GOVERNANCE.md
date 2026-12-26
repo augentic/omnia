@@ -13,7 +13,7 @@ The Augentic community adheres to the following principles:
 
 ## Maintainer Role Expectations
 
-Overall, Maintainers are responsible for the project as a whole and are expected to guide the general project direction as well as be the final reviewer on PRs and perform releases. Maintainers may be specifically responsible for one or more components within a project, and are expected to contribute code and documentation, review PRs including ensuring quality of code, triage issues, proactively fix bugs, and perform maintenance tasks for these components.
+Maintainers are responsible for the project as a whole. They guide its direction, oversee PR reviews and perform releases. Maintainers may be specifically responsible for one or more components within a project, and are expected to contribute code and documentation, review PRs including ensuring quality of code, triage issues, proactively fix bugs, and perform maintenance tasks for these components.
 
 ## Changes in Maintainership
 
@@ -37,7 +37,9 @@ Maintainers will be added to the Augentic GitHub organization.
 
 ## Approving and Merging PRs
 
-All PRs must receive approval from at least one maintainer prior to merging.
+PRs require approval from at least one maintainer before merging. For Omnia PRs to `main`, an approving GitHub review from Claude on the current head commit can substitute for maintainer approval when Claude Code Review passes and the [approval policy](.claude/approvals.yml) permits it. A passing check alone is not an approving review.
+
+If any changed file matches the policy’s sensitive paths, a maintainer who is not an author of the change must approve, even when Claude Code Review passes.
 
 ## Changes in Governance
 
