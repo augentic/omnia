@@ -13,6 +13,7 @@ use omnia_core::{
 use wasm_pkg_client::Registry;
 
 use crate::admission::Admission;
+use crate::registry;
 use crate::source::Location;
 
 /// Host-side `omnia:plugins/loader.load` — embedder sugar over the runtime's
@@ -276,12 +277,16 @@ impl Plugins {
 }
 
 // The registry a load names is parsed before the caller's `hosts` are read,
-// so a malformed one is invalid whatever that list holds.
+// so a malformed one is invalid whatever that list holds. It is held as the
+// fetch's first request dials it. A name can parse and still make no URL,
+// as one with a port past 65535 does.
 fn check_registry(endpoint: &str, caller: &Grants) -> Result<(), Error> {
-    let registry = endpoint.parse::<Registry>().map_err(|error| {
+    let invalid = |error: &dyn std::fmt::Display| {
         Error::invalid(format!("registry `{endpoint}` is not a valid name: {error}"))
-    })?;
-    if caller.allows_host(registry.host()) {
+    };
+    let registry = endpoint.parse::<Registry>().map_err(|error| invalid(&error))?;
+    let url = registry::metadata_url(&registry).map_err(|error| invalid(&error))?;
+    if registry::reaches(caller, &url) {
         Ok(())
     } else {
         Err(Error::denied(format!(

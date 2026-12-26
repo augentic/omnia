@@ -215,7 +215,7 @@ async fn model_request_flow() {
     let workspace = scratch();
     fs::create_dir(workspace.path().join("nested")).expect("creating nested dir");
     let model = ScriptedModel::answering(["hi"]);
-    let grants = omnia::Grants::all().hosts(["*.npmjs.org", "api.cursor.sh"]);
+    let grants = omnia::Grants::all().hosts(["*.npmjs.org", "api.cursor.sh", "*.models.test:443"]);
     let guest =
         GuestEntry::new("guest", test_programs::MODEL_REQUEST_FLOW).command().grants(grants);
 

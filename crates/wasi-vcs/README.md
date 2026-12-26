@@ -24,11 +24,12 @@ SDK's `vcs` module binds, over one `VcsClient` per backend.
   mount that the host holds for the whole call. A guest that rearranges its
   tree meanwhile cannot redirect the call, and the backend never sees a
   descriptor.
-- `clone`, `fetch`, and `push` hand the backend the guest's grants. It
-  refuses each address the call would dial, and each redirect it would
-  follow, whose host the guest's `hosts` refuse, with `denied` before
-  anything connects. A `fetch` or `push` remote is a name the repository
-  records, so an address there is `not-found`.
+- The backend receives the guest's `hosts` grants, including port limits,
+  on `clone`, `fetch` and `push`. It must refuse a destination outside
+  those grants with `denied` before connecting, including on redirects. A
+  backend that checks just the name needs a grant without a port. A
+  `fetch` or `push` remote is a name the repository records, so an address
+  there is `not-found`.
 - A local address, a path or a `file://` URL, is held to the guest's mounts
   instead. The backend locates each one the call would dial through
   `Place::locate`, and each further directory the dial reaches, such as

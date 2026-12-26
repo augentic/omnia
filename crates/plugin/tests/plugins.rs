@@ -708,9 +708,10 @@ async fn malformed_registries() {
 }
 
 // The registry a load names is held to the loading guest's `hosts` before
-// anything is fetched, and so is every hop its fetch makes. A malformed one
-// is invalid whether or not the grants list hosts, and `*` reaches no
-// address however it is spelled.
+// anything is fetched, and so is every hop its fetch makes. Each is held on
+// the port it dials: a registry named without one on its scheme's, 443 for
+// `registry.test`. A malformed one is invalid whether or not the grants list
+// hosts, and `*` reaches no address however it is spelled.
 #[tokio::test]
 async fn endpoint_hosts() {
     let scratch = scratch();
@@ -724,26 +725,48 @@ async fn endpoint_hosts() {
         Manifest::new().guest(entry).registries(registries.clone())
     };
 
-    let manifest = requester(test_programs::PLUGINS_LOAD, Grants::all().hosts(["registry.test"]));
-    let status =
-        run(manifest, &["release@registry.test", ECHOER_PACKAGE]).await.expect("deployment runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "the requester's assertions all held");
+    for entry in ["registry.test", "registry.test:443"] {
+        let manifest = requester(test_programs::PLUGINS_LOAD, Grants::all().hosts([entry]));
+        let status = run(manifest, &["release@registry.test", ECHOER_PACKAGE])
+            .await
+            .expect("deployment runs");
+        assert_eq!(status, ExitStatus::SUCCESS, "the requester's assertions held under `{entry}`");
+    }
 
     let outside: &[&str] =
         &["release@other.test", ECHOER_PACKAGE, "denied", "registry `other.test` is a host"];
     let malformed: &[&str] =
         &["release@bad name", ECHOER_PACKAGE, "invalid", "registry `bad name` is not a valid name"];
+    let bad_port: &[&str] = &[
+        "release@registry.test:65536",
+        ECHOER_PACKAGE,
+        "invalid",
+        "registry `registry.test:65536` is not a valid name",
+    ];
     let address: &[&str] =
         &["release@127.0.0.1.", ECHOER_PACKAGE, "denied", "registry `127.0.0.1.` is a host"];
+    let implicit: &[&str] =
+        &["release@registry.test", ECHOER_PACKAGE, "denied", "registry `registry.test` is a host"];
     for (grants, rows) in [
-        (Grants::all().hosts(["registry.test"]), vec![outside, malformed]),
-        (Grants::all(), vec![malformed]),
+        (Grants::all().hosts(["registry.test"]), vec![outside, malformed, bad_port]),
+        (Grants::all().hosts(["registry.test:8443"]), vec![implicit]),
+        (Grants::all(), vec![malformed, bad_port]),
         (Grants::all().hosts(["*"]), vec![address]),
     ] {
         let manifest = requester(test_programs::PLUGINS_REFUSED, grants);
         let status = run(manifest, &rows.join(&"--")).await.expect("deployment runs");
         assert_eq!(status, ExitStatus::SUCCESS, "the requester's assertions all held");
     }
+
+    // a grant of another port of the loopback's name refuses it before any request
+    let release = format!("release@{}", loopback.name());
+    let refusal = format!("registry `{}` is a host", loopback.name());
+    let manifest =
+        requester(test_programs::PLUGINS_REFUSED, Grants::all().hosts([format!("{NAME}:1")]));
+    let row = [release.as_str(), ECHOER_PACKAGE, "denied", refusal.as_str()];
+    let status = run(manifest, &row).await.expect("deployment runs");
+    assert_eq!(status, ExitStatus::SUCCESS, "the requester's assertions all held");
+    loopback.finish();
 
     // the loopback redirects the layer to its address, a hop the grants refuse
     let echoer = std::fs::read(test_programs::LINK_ECHOER).expect("reading the echoer");
@@ -753,9 +776,9 @@ async fn endpoint_hosts() {
         Exchange::new(NAME, "/v2/test/echoer/manifests/1.0.0", support::manifest(&echoer)),
         Exchange::new(NAME, layer, redirect(&loopback.url(ADDRESS, "/layer"))),
     ]);
-    let release = format!("release@{}", loopback.name());
     let manifest = requester(test_programs::PLUGINS_REFUSED, Grants::all().hosts([NAME]));
-    let row = [release.as_str(), ECHOER_PACKAGE, "denied", "leads to `127.0.0.1`"];
+    let leads = format!("leads to `{}`", loopback.authority(ADDRESS));
+    let row = [release.as_str(), ECHOER_PACKAGE, "denied", leads.as_str()];
     let status = run(manifest, &row).await.expect("deployment runs");
     assert_eq!(status, ExitStatus::SUCCESS, "the requester's assertions all held");
     loopback.finish();

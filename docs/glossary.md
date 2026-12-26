@@ -39,7 +39,7 @@ A ceiling one party sets on what another may reach. Omnia sets one at two levels
 - **Per guest**, a deployment's `omnia::Grants`: a manifest's `[guest.grants]`, the macro's `grants:`, or `GuestEntry::grants`. Its lists narrow the deployment for one guest:
   - `env`, the inherited host variables the guest sees;
   - `mounts`, the standing [mounts](#mount) preopened into it, and the ones a path it loads may lie beneath. A name grants read-only access. A table such as `{ name = "out", writable = true }` also asks for write access;
-  - `hosts`, the host names its outbound `wasi:http` requests, its model workers' egress, and the registries it names to the [guest loader](#guest-loader) may reach;
+  - `hosts`, the host names, each optionally limited to one port, its outbound `wasi:http` requests, its model workers' egress, and the registries it names to the [guest loader](#guest-loader) may reach;
   - `guests`, the guests it may call over a link or load through the [guest loader](#guest-loader), by name;
   - `interfaces`, the packages it may import code from, checked when it is admitted.
 

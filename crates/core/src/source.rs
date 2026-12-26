@@ -280,9 +280,9 @@ impl Source {
 /// [`acquire`](Self::acquire) takes the [`Grants`] of the loading guest, and
 /// [`Grants::all`] for a declared package's first use. A source refuses each
 /// request a fetch from the `endpoint` a load names would make, and each
-/// redirect it would follow, whose host [`Grants::allows_host`] refuses. The
-/// fetch fails with [`Denied`](crate::ErrorKind::Denied) before anything connects to
-/// that host. A fetch from the registry the deployment's routing picks is the
+/// redirect it would follow, whose host and port [`Grants::allows_host_port`]
+/// refuses. The fetch fails with [`Denied`](crate::ErrorKind::Denied) before anything
+/// connects there. A fetch from the registry the deployment's routing picks is the
 /// deployment's word, so the grants do not hold it.
 pub trait RegistrySource: Send + Sync + 'static {
     /// Produce the raw component bytes for the exact `package` reference.

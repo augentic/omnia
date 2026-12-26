@@ -188,26 +188,40 @@ fn incoming_stream() -> SourceSpec {
     precompiled(test_programs::HTTP_INCOMING_STREAM).expect("the guest precompiles")
 }
 
-// The origin listens on `127.0.0.1`, so one origin answers both names the
+// Each origin listens on `127.0.0.1`, so one origin answers both names the
 // guest uses, and a refusal shows as a hit that never arrives. `*` reaches
 // every host name, and no more of the address than `localhost` alone does.
+// A grant of the first origin's port reaches no other port of `localhost`.
 #[tokio::test]
 async fn http_outgoing_hosts() {
-    for hosts in ["localhost", "*"] {
+    let paths = |origin: &Origin| -> Vec<String> {
+        origin.hits().into_iter().map(|hit| hit.path).collect()
+    };
+    for case in ["localhost", "*", "ported"] {
         let (origin, url) = Origin::serve().await;
+        let (other, other_url) = Origin::serve().await;
         let (_, port) = url.rsplit_once(':').expect("the origin's port");
-        let backends = Backends::defaults().await.config([("PORT", port.to_owned())]);
-        let grants = Grants::none().hosts([hosts]).interfaces(["*"]);
+        let (_, other_port) = other_url.rsplit_once(':').expect("the other origin's port");
+        let ported = case == "ported";
+        let hosts = if ported { format!("localhost:{port}") } else { case.to_owned() };
+        let backends = Backends::defaults().await.config([
+            ("PORT", port.to_owned()),
+            ("OTHER_PORT", other_port.to_owned()),
+            ("PORTED", ported.to_string()),
+        ]);
+        let grants = Grants::none().hosts([hosts.as_str()]).interfaces(["*"]);
 
         let guest =
             GuestEntry::new("guest", test_programs::HTTP_OUTGOING_HOSTS).command().grants(grants);
         run_deployment(Deployment::new().entry(guest), backends).await;
 
         // the address, however spelled, and the hop to it were refused before
-        // any connection
-        let hits = origin.hits();
-        let paths: Vec<_> = hits.iter().map(|hit| hit.path.as_str()).collect();
-        assert_eq!(paths, ["/resource", "/redirect", "/resource", "/redirect"], "under `{hosts}`");
+        // any connection, and so was each request to the other port under a
+        // grant of the first
+        let first = ["/resource", "/redirect", "/resource", "/redirect", "/redirect"];
+        assert_eq!(paths(&origin), first, "under `{hosts}`");
+        let second: &[&str] = if ported { &[] } else { &["/resource", "/resource"] };
+        assert_eq!(paths(&other), second, "under `{hosts}`");
     }
 }
 

@@ -31,9 +31,10 @@ pub trait HttpBorrow: Send {
     /// the store's [`ResourceTable`] and the [`Grants`] of the store's guest.
     ///
     /// A backend that sends requests refuses one, and each redirect it
-    /// follows, whose host [`Grants::allows_host`] refuses. The request
-    /// fails with [`ErrorCode::HttpRequestDenied`] before it connects, as
-    /// [`HttpDefault`]'s do.
+    /// follows, whose host and port [`Grants::allows_host_port`] refuses.
+    /// The port is the URL's, else 80 for `http` and 443 for `https`. The
+    /// request fails with [`ErrorCode::HttpRequestDenied`] before it
+    /// connects, as [`HttpDefault`]'s do.
     fn as_view<'a>(
         &'a mut self, table: &'a mut ResourceTable, grants: &'a Arc<Grants>,
     ) -> WasiHttpCtxView<'a>;

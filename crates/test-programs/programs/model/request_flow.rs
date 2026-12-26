@@ -1,10 +1,11 @@
 //! One request crosses the boundary intact under a `hosts` grant of
-//! `*.npmjs.org` and `api.cursor.sh`, and the host refuses every other
-//! before the backend runs.
+//! `*.npmjs.org`, `api.cursor.sh` and `*.models.test:443`, and the host
+//! refuses every other before the backend runs.
 //!
 //! - `generation`, a tool and a worker grant reach the backend intact. An
 //!   effort level the host does not know reaches it by its name.
-//! - Worker egress reaching past the `hosts` grant is `denied`.
+//! - Worker egress reaching past the `hosts` grant is `denied`. Egress names
+//!   no port, so a grant of one port of a host covers none of it.
 //! - A malformed request is `invalid`, at the host or at the SDK. The host
 //!   checks a worker grant's shape before the `hosts` grant.
 //! - Over the raw bindings, a nested directory descriptor is not an
@@ -52,7 +53,7 @@ async fn shape() {
 }
 
 async fn egress_denied() {
-    for entry in ["*.cursor.sh", "npmjs.com", "*.org"] {
+    for entry in ["*.cursor.sh", "npmjs.com", "*.org", "api.models.test"] {
         let error = worker(egress(entry)).complete().await.expect_err("the egress is refused");
         assert_eq!(error.code(), "denied", "egress `{entry}`: {error:?}");
         assert!(error.description().contains(entry), "egress `{entry}`: {error:?}");

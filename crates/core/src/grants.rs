@@ -13,7 +13,8 @@ use crate::{egress, names};
 /// other guests, and the packages it imports.
 ///
 /// Each list either reaches everything of its kind or holds the entries it
-/// reaches. A [`hosts`](Self::hosts) entry is a host pattern. Any other
+/// reaches. A [`hosts`](Self::hosts) entry is a host pattern, optionally
+/// limited to one port. Any other
 /// entry is a whole name, or a prefix that ends in `*`, so `wasi:*` covers
 /// every package of the `wasi` namespace.
 ///
@@ -91,8 +92,7 @@ struct MountGrants {
 
 impl MountGrants {
     fn meet(inner: Option<&Self>, outer: Option<&Self>) -> Option<Self> {
-        let meet_list =
-            |list: fn(&Self) -> &[String]| meet(inner.map(list), outer.map(list), names::covers);
+        let meet_list = |list: fn(&Self) -> &[String]| NAMES.meet(inner.map(list), outer.map(list));
         Some(Self {
             reach: meet_list(|mounts| mounts.reach.as_slice())?,
             write: meet_list(|mounts| mounts.write.as_slice())?,
@@ -170,7 +170,9 @@ impl Grants {
     ///
     /// An entry is `*` for every host name, a host name such as
     /// `api.example.com`, or `*.example.com` for that domain and every host
-    /// beneath it. The list holds the host named by:
+    /// beneath it. A host name or `*.suffix` may end in `:` and a port with no
+    /// leading zero, as `api.internal:8443` does, to reach that port alone. An
+    /// entry without one reaches every port. The list holds the host named by:
     ///
     /// - an outbound `wasi:http` request, and each redirect the default
     ///   backend follows for it;
@@ -231,22 +233,36 @@ impl Grants {
         allows(self.mounts.as_ref().map(|mounts| mounts.write.as_slice()), name)
     }
 
-    /// Whether these grants reach the host `host`, such as a request URL's host.
+    /// Whether these grants reach every port of the host `host`.
+    ///
+    /// A list reaches it only through an entry that names no port. Ask
+    /// [`allows_host_port`](Self::allows_host_port) when the port is known.
     #[must_use]
     pub fn allows_host(&self, host: &str) -> bool {
-        self.hosts
-            .as_deref()
-            .is_none_or(|hosts| hosts.iter().any(|pattern| egress::matches_host(pattern, host)))
+        self.reaches_host(host, None)
     }
 
-    /// Whether these grants reach every host the [host pattern](crate::host_pattern) `entry` matches.
+    /// Whether these grants reach `port` on the host `host`, such as the host and port a request URL dials.
+    #[must_use]
+    pub fn allows_host_port(&self, host: &str, port: u16) -> bool {
+        self.reaches_host(host, Some(port))
+    }
+
+    fn reaches_host(&self, host: &str, port: Option<u16>) -> bool {
+        self.hosts
+            .as_deref()
+            .is_none_or(|hosts| hosts.iter().any(|entry| egress::grant_matches(entry, host, port)))
+    }
+
+    /// Whether these grants reach every port of every host the [host pattern](crate::host_pattern) `entry` matches.
     ///
-    /// A model worker's `egress` entry is one such pattern.
+    /// A model worker's `egress` entry is one such pattern. An entry of
+    /// these grants that names a port covers none.
     #[must_use]
     pub fn covers_host(&self, entry: &str) -> bool {
         self.hosts
             .as_deref()
-            .is_none_or(|hosts| hosts.iter().any(|pattern| egress::covers_host(pattern, entry)))
+            .is_none_or(|hosts| hosts.iter().any(|pattern| egress::grant_covers(pattern, entry)))
     }
 
     /// Whether these grants reach the guest `name`, such as a link call's target.
@@ -281,16 +297,18 @@ impl Grants {
     /// A list keeps no entry that another of its entries covers, so two
     /// narrowings that reach the same names are equal. Two lists with
     /// nothing in common narrow to an empty list, which reaches nothing. A
-    /// mount grant permits writes only where both sides ask for them.
+    /// mount grant permits writes only where both sides ask for them. Two
+    /// host entries meet in the hosts and port both reach, so
+    /// `*.example.com:443` within `api.example.com` is `api.example.com:443`.
     #[must_use]
     pub fn within(&self, outer: &Self) -> Self {
         let meet_names = |inner: &Option<Vec<String>>, outer: &Option<Vec<String>>| {
-            meet(inner.as_deref(), outer.as_deref(), names::covers)
+            NAMES.meet(inner.as_deref(), outer.as_deref())
         };
         Self {
             env: meet_names(&self.env, &outer.env),
             mounts: MountGrants::meet(self.mounts.as_ref(), outer.mounts.as_ref()),
-            hosts: meet(self.hosts.as_deref(), outer.hosts.as_deref(), egress::covers_host),
+            hosts: HOSTS.meet(self.hosts.as_deref(), outer.hosts.as_deref()),
             guests: meet_names(&self.guests, &outer.guests),
             interfaces: meet_names(&self.interfaces, &outer.interfaces),
         }
@@ -309,7 +327,8 @@ impl Grants {
     /// - in [`env`](Self::env), is not a variable [`pattern`](crate::env::pattern),
     ///   or reaches no variable `inherit` names;
     /// - in [`mounts`](Self::mounts), names none of `mounts`;
-    /// - in [`hosts`](Self::hosts), is not `*` or a [host pattern](crate::host_pattern);
+    /// - in [`hosts`](Self::hosts), is not `*`, or a [host pattern](crate::host_pattern)
+    ///   with an optional port from 1 to 65535 written without leading zeros;
     /// - in [`guests`](Self::guests), is not `*`, a guest name, or a prefix of
     ///   one that ends in `*`;
     /// - in [`interfaces`](Self::interfaces), is not `*`, a package such as
@@ -328,7 +347,7 @@ impl Grants {
             }
         }
         for entry in self.hosts.iter().flatten().filter(|entry| *entry != "*") {
-            egress::host_pattern(entry).map_err(|why| anyhow!("`hosts` entry `{entry}` {why}"))?;
+            egress::host_grant(entry).map_err(|why| anyhow!("`hosts` entry `{entry}` {why}"))?;
         }
         for entry in self.guests.iter().flatten() {
             if !is_guest_pattern(entry) {
@@ -370,27 +389,51 @@ fn allows(list: Option<&[String]>, name: &str) -> bool {
     list.is_none_or(|list| list.iter().any(|pattern| names::matches(pattern, name)))
 }
 
-// two patterns meet in the narrower of them, or not at all, so the meeting of
-// two lists is exact
-fn meet(
-    inner: Option<&[String]>, outer: Option<&[String]>, covers: fn(&str, &str) -> bool,
-) -> Option<Vec<String>> {
-    let met: Vec<&str> = match (inner, outer) {
-        (None, None) => return None,
-        (Some(list), None) | (None, Some(list)) => list.iter().map(String::as_str).collect(),
-        (Some(inner), Some(outer)) => inner
-            .iter()
-            .flat_map(|a| outer.iter().filter_map(move |b| narrower(covers, a, b)))
-            .collect(),
-    };
-    let mut list = None;
-    add(
-        &mut list,
-        met.iter()
-            .copied()
-            .filter(|entry| !met.iter().any(|other| other != entry && covers(other, entry))),
-    );
-    list
+// How one kind of list compares its entries.
+#[derive(Clone, Copy)]
+struct Rule {
+    covers: fn(&str, &str) -> bool,
+    // the entry reaching exactly what both reach, when anything is reached by both
+    common: fn(&str, &str) -> Option<String>,
+}
+
+const NAMES: Rule = Rule {
+    covers: names::covers,
+    common: common_name,
+};
+
+const HOSTS: Rule = Rule {
+    covers: egress::grant_covers,
+    common: egress::grant_meet,
+};
+
+impl Rule {
+    // Entries meet in their common entry, or not at all, so the meeting of
+    // two lists is exact.
+    fn meet(self, inner: Option<&[String]>, outer: Option<&[String]>) -> Option<Vec<String>> {
+        let met: Vec<String> = match (inner, outer) {
+            (None, None) => return None,
+            (Some(list), None) | (None, Some(list)) => list.to_vec(),
+            (Some(inner), Some(outer)) => inner
+                .iter()
+                .flat_map(|a| outer.iter().filter_map(move |b| (self.common)(a, b)))
+                .collect(),
+        };
+        let mut list = None;
+        add(
+            &mut list,
+            met.iter()
+                .filter(|entry| {
+                    !met.iter().any(|other| other != *entry && (self.covers)(other, entry))
+                })
+                .cloned(),
+        );
+        list
+    }
+}
+
+fn common_name(a: &str, b: &str) -> Option<String> {
+    narrower(names::covers, a, b).map(str::to_owned)
 }
 
 // the pattern matching exactly what both match, when anything matches both
@@ -509,7 +552,16 @@ mod tests {
         Grants::none()
             .env(["ORDERS_URL", "ORD*", "HOME", "*"])
             .mounts(["data", "lo*"])
-            .hosts(["*", "*.example.com", "api.example.net", "localhost"])
+            .hosts([
+                "*",
+                "*.example.com",
+                "api.example.net",
+                "localhost",
+                "api.example.net:1",
+                "api.example.net:65535",
+                "*.example.com:1",
+                "*.example.com:65535",
+            ])
             .guests(["*", "pricing", "acme:*", "acme:tool"])
             .interfaces(["*", "wasi:*", "wasi:http", "omnia-test:*", "acme:pri*", "wasi*"])
             .validate(&mounts, &inherit)
@@ -552,8 +604,21 @@ mod tests {
         for (entry, why) in [
             ("127.0.0.1", "is an IP literal"),
             ("[::1]", "is an IP literal"),
-            ("a.com:443", "carries a port"),
             ("https://a.com", "carries a scheme"),
+            ("https://a.com:443", "carries a scheme"),
+            ("a.com:443/path", "carries a path"),
+            ("127.0.0.1:443", "is an IP literal"),
+            ("[::1]:443", "is an IP literal"),
+            ("2130706433:80", "ends in a numeric label"),
+            ("a.com:", "carries a port that is not a number from 1 to 65535"),
+            ("a.com:0", "carries a port that is not a number from 1 to 65535"),
+            ("a.com:65536", "carries a port that is not a number from 1 to 65535"),
+            ("a.com:0443", "writes its port with a leading zero"),
+            ("a.com:00", "carries a port that is not a number from 1 to 65535"),
+            ("a.com:+443", "carries a port that is not a number from 1 to 65535"),
+            ("a.com:https", "carries a port that is not a number from 1 to 65535"),
+            ("a.b:c:443", "carries a port"),
+            ("*:443", "names a port on `*`"),
             ("2130706433", "ends in a numeric label"),
             ("0x7f", "ends in a numeric label"),
             ("example.1", "ends in a numeric label"),
@@ -611,8 +676,20 @@ mod tests {
         );
         assert_eq!(outer.within(&inner), met);
 
+        // two host entries meet in the hosts and the port both reach, even
+        // when neither entry covers the other
+        let ported = Grants::none().hosts(["*.example.com:443", "api.example.net:8443"]);
+        let named = Grants::none().hosts(["api.example.com", "*.example.net", "example.org:80"]);
+        let met = Grants::none().hosts(["api.example.com:443", "api.example.net:8443"]);
+        assert_eq!(ported.within(&named), met);
+        assert_eq!(named.within(&ported), met);
+        let same = Grants::none().hosts(["api.example.com:443"]);
+        assert_eq!(same.within(&Grants::none().hosts(["*.example.com:443"])), same);
+        assert_eq!(same.within(&Grants::none().hosts(["*.example.com:80"])), Grants::none());
+
         let any = Grants::none().hosts(["*"]);
         assert_eq!(any.within(&any), any);
+        assert_eq!(any.within(&ported), ported);
         assert_eq!(
             any.within(&outer),
             Grants::none().hosts([
@@ -656,7 +733,7 @@ mod tests {
             .env(["ORDERS_*", "ORDERS_URL"])
             .mounts(["*"])
             .writable_mounts(["out"])
-            .hosts(["*.example.com", "api.example.com"]);
+            .hosts(["*.example.com", "api.example.com", "*.example.com:443", "api.example.com:80"]);
         let plain = Grants::none()
             .env(["ORDERS_*"])
             .mounts(["*"])
@@ -668,6 +745,12 @@ mod tests {
         // a list of `*` is still a list, and a write request is part of the reach
         assert_ne!(Grants::all().env(["*"]), Grants::all());
         assert_ne!(plain, Grants::none().env(["ORDERS_*"]).mounts(["*"]).hosts(["*.example.com"]));
+
+        // a port narrows an entry, and two ports are two entries
+        let port = Grants::none().hosts(["api.example.com:443"]);
+        assert_ne!(port, Grants::none().hosts(["api.example.com"]));
+        assert_ne!(port, Grants::none().hosts(["api.example.com:80"]));
+        assert_eq!(port, Grants::none().hosts(["api.example.com:443", "API.example.com:443"]));
     }
 
     #[test]
@@ -704,7 +787,28 @@ mod tests {
 
         let any = Grants::none().hosts(["*"]);
         assert!(any.allows_host("localhost") && any.covers_host("*.example.com"));
+        assert!(any.allows_host_port("localhost", 1));
         assert!(Grants::all().allows_host("127.0.0.1"));
+        assert!(Grants::all().allows_host_port("127.0.0.1", 80));
+
+        // an entry with a port reaches that port alone, and a check that names
+        // no port only an entry that names none
+        let ported =
+            Grants::none().hosts(["api.example.net:8443", "*.cdn.example.com:443", "localhost"]);
+        assert!(ported.allows_host_port("api.example.net", 8443));
+        assert!(ported.allows_host_port("A.CDN.example.com", 443));
+        for port in [65535, 8080, 1] {
+            assert!(ported.allows_host_port("localhost", port), "`localhost:{port}` is reached");
+        }
+        assert!(ported.allows_host("localhost") && ported.covers_host("localhost"));
+        for (host, port) in [("api.example.net", 443), ("a.cdn.example.com", 80), ("cdn.org", 443)]
+        {
+            assert!(!ported.allows_host_port(host, port), "`{host}:{port}` is not reached");
+        }
+        for host in ["api.example.net", "a.cdn.example.com"] {
+            assert!(!ported.allows_host(host), "every port of `{host}` is not reached");
+            assert!(!ported.covers_host(host), "`{host}` is not covered");
+        }
 
         // a URL parser drops a trailing dot before it reads a numeric last
         // label as an address, so a list reaches plain host names alone
@@ -719,6 +823,7 @@ mod tests {
             "a_b.example.com",
         ] {
             assert!(!any.allows_host(host), "`{host}` is not reached under `*`");
+            assert!(!any.allows_host_port(host, 80), "`{host}:80` is not reached under `*`");
             assert!(!named.allows_host(host), "`{host}` is not reached under a named list");
         }
     }

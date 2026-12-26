@@ -614,7 +614,7 @@ async fn vcs_grants() {
     let project = scratch();
     let hidden = scratch();
     fs::create_dir(hidden.path().join("origin")).expect("creating the hidden repository");
-    let grants = Grants::all().hosts(["example.test"]).writable_mounts(["."]);
+    let grants = Grants::all().hosts(["example.test", "git.example.net:22"]).writable_mounts(["."]);
     let recorder = Recorder::with_remotes([("hidden", hidden.path().join("origin"))]);
     let guest =
         GuestEntry::new("guest", test_programs::VCS_GRANTS).command().grants(grants.clone());
@@ -624,7 +624,8 @@ async fn vcs_grants() {
         .mount(hidden.mount_as("hidden", true));
     run(&recorder, deployment).await;
 
-    // every place held the one mount the grants name, so `hidden` located nothing
+    // the backend got the grants whole, port limit included, and every place
+    // held the one mount the grants name, so `hidden` located nothing
     assert_eq!(recorder.grants(), vec![grants; 4]);
     assert_eq!(recorder.mounts(), vec!["."; 4]);
     assert!(!recorder.calls().iter().any(|call| call.starts_with("located")));
