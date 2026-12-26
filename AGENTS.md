@@ -20,7 +20,7 @@ Read [`/define`](.agents/skills/define/SKILL.md) before creating, editing or rew
 - An issue labelled `breaking`, `cross-repo` or `security`, or spanning more than one area, is planned locally with the maintainer, never resolved by a cloud agent alone.
 - Until 1.0, file vulnerabilities as public issues labelled `security` and fix them as ordinary bugs. Use a private advisory only when the maintainer chooses to embargo the finding.
 - Name any conflict files the change touches in the issue's Scope: WIT under `crates/*/wit`, `crates/sdk/src/bindings` and `Cargo.lock`.
-- The `approved` label records the maintainer's approval of an issue as written. Only a label added by an administrator, a login whose repository role is `admin`, counts. Editing the title or body after it was added voids it. An agent working under an administrator's login can still add it: the maintainer accepts that for now.
+- Require independent issue approval before `/code` claims or implements an issue. Approval label: `approved`.
 
 **Planning with the maintainer:** check the issue's claims against current `main`. Correct stale claims in the body and comment on what changed and why.
 
