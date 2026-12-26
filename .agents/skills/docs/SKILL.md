@@ -3,8 +3,8 @@ name: docs
 description: >-
   Rules for developer documentation in this repository. Use when a change
   adds or alters behaviour that a docs page, README or example describes, or
-  when writing a new page. Run its audit only when the maintainer asks for it
-  by name, as in /docs audit update or /docs audit review.
+  when writing a new page. Review all pages for accuracy, gaps and
+  duplication only when the maintainer asks for /docs audit.
 ---
 
 # Docs

@@ -2,8 +2,8 @@
 name: comments
 description: >-
   Rules for Rust comments and rustdoc in this repository. Use when adding or
-  changing Rust code that carries comments or docs. Run its audit only when
-  the maintainer asks for it by name, as in /comments audit.
+  changing Rust code that carries comments or docs. Review all comments and
+  rustdoc only when the maintainer asks for /comments audit.
 ---
 
 # Comments
