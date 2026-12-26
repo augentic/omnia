@@ -1,12 +1,12 @@
 # .claude/approvals.yml
 version: 1
-mode: observe
+mode: enforce
 rules:
-  - purpose: "A change takes two people. When Claude's review passes, its author is enough."
+  - purpose: "A change takes two people. When code review passes, one is enough and Claude can approve."
     paths: ["**"]
     verdict: { claude: comments, seats: 2 }
     override:
-      - { if: "claude/code_review = pass", verdict: { claude: comments, seats: 1 } }
+      - { if: "claude/code_review = pass", verdict: { claude: approves, seats: 1 } }
     findings:
       resolution:
         claude/code_review: [humans, "!pr/authors"]
