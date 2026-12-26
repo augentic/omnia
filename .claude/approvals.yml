@@ -1,0 +1,16 @@
+# .claude/approvals.yml
+version: 1
+mode: observe
+rules:
+  - purpose: "A change takes two people. When Claude's review passes, its author is enough."
+    paths: ["**"]
+    verdict: { claude: comments, seats: 2 }
+    override:
+      - { if: "claude/code_review = pass", verdict: { claude: comments, seats: 1 } }
+    findings:
+      resolution:
+        claude/code_review: [humans, "!pr/authors"]
+  - purpose: "A change to how changes are reviewed, built or published takes one person who is not an author."
+    paths: [".github/**", "**/.claude/**", ".agents/**", "AGENTS.md", "crates/*/wit/**", "supply-chain/**"]
+    nested: inherit
+    verdict: { claude: comments, seats: [{ count: 1, from: [humans, "!pr/authors"] }] }
