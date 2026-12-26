@@ -2,8 +2,8 @@
 name: tests
 description: >-
   Rules for writing and naming tests in this repository. Use before adding or
-  changing a test. Run its audit only when the maintainer asks for it by
-  name, as in /tests audit unit or /tests audit names.
+  changing a test. Review the whole suite for redundant coverage only when
+  the maintainer asks for /tests audit.
 ---
 
 # Tests

@@ -66,7 +66,7 @@ opentelemetry-otlp = { version = "0.33.1", default-features = false }
 opentelemetry-proto = "0.33.1"
 opentelemetry_sdk = { version = "0.33.1", default-features = false }
 parking_lot = "0.13.0"
-proc-macro2 = "1.0.107"
+proc-macro2 = "1.0.108"
 prost = "0.14.6"
 quote = "1.0.47"
 rcgen = "0.14.12"
@@ -79,7 +79,7 @@ serde_json = "1.0.157"
 sha2 = "0.11.3"
 syn = { version = "3.0.10", features = ["full"] }
 tempfile = "3.27.0"
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 tokio = { version = "1.55.0", default-features = false }
 tokio-stream = { version = "0.1.19", features = ["sync"] }
 tokio-tungstenite = "0.30.0"
@@ -93,9 +93,9 @@ trybuild = "1"
 wasip3 = { version = "0.12.0", features = ["http-compat"] }
 wasm-metadata = { version = "0.264.0", default-features = false, features = ["oci"] }
 wasm-pkg-client = "0.16.3"
-wasmtime = { version = "52.0.0", default-features = false, features = ["anyhow", "component-model-bytes", "parallel-compilation"] }
-wasmtime-wasi = { version = "52.0.0", default-features = false, features = ["p3"] }
-wasmtime-wasi-http = { version = "52.0.0", default-features = false, features = ["p3"] }
+wasmtime = { version = "52.0.1", default-features = false, features = ["anyhow", "component-model-bytes", "parallel-compilation"] }
+wasmtime-wasi = { version = "52.0.1", default-features = false, features = ["p3"] }
+wasmtime-wasi-http = { version = "52.0.1", default-features = false, features = ["p3"] }
 wit-bindgen = { version = "0.64.1", features = ["async-spawn"] }
 wit-bindgen-core = "0.64.1"
 wit-bindgen-rust = "0.64.1"
