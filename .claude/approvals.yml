@@ -1,16 +1,29 @@
 # .claude/approvals.yml
 version: 1
-mode: observe
+mode: enforce
 rules:
-  - purpose: "A change takes two people. When Claude's review passes, its author is enough."
+  - purpose: "A change takes two people. When code review passes, one is enough and Claude can approve."
     paths: ["**"]
     verdict: { claude: comments, seats: 2 }
     override:
-      - { if: "claude/code_review = pass", verdict: { claude: comments, seats: 1 } }
+      - { if: "claude/code_review = pass", verdict: { claude: approves, seats: 1 } }
     findings:
       resolution:
         claude/code_review: [humans, "!pr/authors"]
   - purpose: "A change to how changes are reviewed, built or published takes one person who is not an author."
-    paths: [".github/**", "**/.claude/**", ".agents/**", "AGENTS.md", "crates/*/wit/**", "supply-chain/**"]
+    paths:
+      - ".github/**"
+      - "**/.claude/**"
+      - ".agents/**"
+      - "AGENTS.md"
+      - "crates/*/wit/**"
+      - "supply-chain/**"
+      - "xtask/**"
+      - ".wkg-config.toml"
+      - "mise.toml"
+      - "deny.toml"
+      - ".cargo/**"
+      - "Makefile"
+      - "rust-toolchain.toml"
     nested: inherit
     verdict: { claude: comments, seats: [{ count: 1, from: [humans, "!pr/authors"] }] }

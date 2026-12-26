@@ -51,9 +51,10 @@ See the [contribution guide](CONTRIBUTING.md#pull-request-procedure) for what CI
 A pull request is green when these checks pass on its head commit:
 
 - `ci / Format`, `ci / Clippy`, `ci / Test`, `ci / Docs`, `ci / Deny` and `ci / Vet`;
-- `WIT`.
+- `WIT`;
+- `Claude Approvals` for pull requests to `main`.
 
-Claude Code Review, Claude Approvals, Cursor Bugbot and CodeQL (`CodeQL`, `Analyze (actions)`) are informational. A neutral or skipped result from them doesn't block. Their findings, and any failure, are still read and triaged.
+Claude Code Review, Cursor Bugbot and CodeQL (`CodeQL`, `Analyze (actions)`) are informational. A neutral or skipped result from them doesn't block. Their findings, and any failure, are still read and triaged.
 
 ## Testing policy
 

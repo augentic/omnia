@@ -30,7 +30,7 @@ Target `main` for normal changes or the existing `release-*` line for a requeste
 4. Accept the Developer's Certificate of Origin on all commits (see above).
 5. Link the issue the pull request resolves in its description: `Closes #<n>`, or `Part of #<n>` when it is one of several. GitHub closes the issue when the pull request that says `Closes` merges. When the issue has a milestone, a maintainer gives the pull request the same one.
 
-All contributions are made via pull request. All patches from all contributors get reviewed. At least one review from a maintainer is required for all patches (even patches from maintainers). When CI fails, authors are expected to update the pull request until it passes.
+Submit every contribution as a pull request, including changes by maintainers. Follow the [PR approval rules](GOVERNANCE.md#approving-and-merging-prs). On eligible PRs to `main`, Claude can submit the approving review. If the PR touches any sensitive file, ask a maintainer who did not author the change to approve it. When CI fails, update the pull request until it passes.
 
 Normally, all pull requests must include tests that cover your change. Occasionally, a change will be very difficult to test for; in those cases, include a note in your commit message explaining why.
 
