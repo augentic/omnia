@@ -48,6 +48,7 @@
 - [WIT Packages](reference/wit-packages.md)
 - [`runtime!` Macro](reference/runtime-macro.md)
 - [Model Interface](reference/model.md)
+- [Mount Lending](reference/mounts.md)
 - [SQL Interface](reference/sql.md)
 - [DocStore Interface](reference/docstore.md)
 - [Provider Contract](reference/provider-contract.md)
