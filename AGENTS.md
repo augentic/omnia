@@ -22,6 +22,8 @@ Read [`/define`](.agents/skills/define/SKILL.md) before creating, editing or rew
 - Name any conflict files the change touches in the issue's Scope: WIT under `crates/*/wit`, `crates/sdk/src/bindings` and `Cargo.lock`.
 - Require independent issue approval before `/code` claims or implements an issue. Approval label: `approved`.
 
+Specification: the pages under `docs/reference/`, `docs/Architecture.md`, `docs/security-model.md`, `README.md`, each crate's `README.md`, and the WIT files directly under `crates/wasi-*/wit/` and `crates/plugin/wit/`.
+
 **Planning with the maintainer:** check the issue's claims against current `main`. Correct stale claims in the body and comment on what changed and why.
 
 **Implementing on your own:** check against `main`, but never edit the issue. For drift that leaves the fix and every **Accepted when** item intact, note it in the PR and continue. If a claim changes the fix or an acceptance item, or the proposed fix is no longer best, comment on the issue explaining why and stop without implementing.
