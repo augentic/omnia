@@ -136,11 +136,7 @@ impl<'a> Named<'a> {
     // to load leaves the defaults, as wasm-pkg-client's does, but a hop the
     // grants refuse fails the fetch, and so does a body past the size limit.
     async fn locate(&self) -> Result<(String, Option<String>), Error> {
-        let scheme = match self.registry.host() {
-            "localhost" | "127.0.0.1" => "http",
-            _ => "https",
-        };
-        let url = parse(&format!("{scheme}://{}{METADATA_PATH}", self.registry))?;
+        let url = metadata_url(self.registry)?;
         let fetched = match self.send(self.client.get(url.clone())).await {
             Ok(response) => self.body(response, &url, "reading the registry's metadata").await,
             Err(error) => Err(error),
@@ -249,13 +245,12 @@ impl<'a> Named<'a> {
             .build()
             .map_err(|error| Error::unavailable(format!("building a request: {error}")))?;
         let url = request.url().clone();
-        let host = url.host_str().unwrap_or_default();
-        if !self.grants.allows_host(host) {
-            return Err(self.leads_to(host));
+        if !reaches(self.grants, &url) {
+            return Err(self.leads_to(&destination(&url)));
         }
         self.client.execute(request).await.map_err(|error| {
-            if let Some(host) = redirect_denied(&error) {
-                return self.leads_to(host);
+            if let Some(destination) = redirect_denied(&error) {
+                return self.leads_to(destination);
             }
             Error::unavailable(format!(
                 "fetching `{url}`: {:#}",
@@ -283,9 +278,10 @@ impl<'a> Named<'a> {
         super::capped(chunks, self.max_bytes, &format!("`{url}`")).await
     }
 
-    fn leads_to(&self, host: &str) -> Error {
+    fn leads_to(&self, destination: &str) -> Error {
         Error::denied(format!(
-            "registry `{}` leads to `{host}`, a host the loading guest's grants do not reach",
+            "registry `{}` leads to `{destination}`, a destination the loading guest's grants \
+             do not reach",
             self.registry
         ))
     }
@@ -371,6 +367,29 @@ fn bearer(header: &str) -> Option<(String, Option<String>)> {
     Some((param("realm")?, param("service")))
 }
 
+// The registry's metadata, over `https`, or `http` for a loopback registry,
+// as wasm-pkg-client asks for it: the first request a fetch makes.
+pub fn metadata_url(registry: &Registry) -> Result<Url, Error> {
+    let scheme = match registry.host() {
+        "localhost" | "127.0.0.1" => "http",
+        _ => "https",
+    };
+    parse(&format!("{scheme}://{registry}{METADATA_PATH}"))
+}
+
+// Whether `grants` reach the host and port `url` dials. The port is the
+// URL's, else its scheme's default.
+pub fn reaches(grants: &Grants, url: &Url) -> bool {
+    let host = url.host_str().unwrap_or_default();
+    url.port_or_known_default()
+        .map_or_else(|| grants.allows_host(host), |port| grants.allows_host_port(host, port))
+}
+
+fn destination(url: &Url) -> String {
+    let host = url.host_str().unwrap_or_default();
+    url.port_or_known_default().map_or_else(|| host.to_owned(), |port| format!("{host}:{port}"))
+}
+
 fn parse(url: &str) -> Result<Url, Error> {
     Url::parse(url).map_err(|error| Error::unavailable(format!("`{url}` is not a URL: {error}")))
 }
@@ -378,11 +397,11 @@ fn parse(url: &str) -> Result<Url, Error> {
 // reqwest's default policy past the host check, so its ten-hop limit holds
 fn held_redirects(grants: Grants) -> redirect::Policy {
     redirect::Policy::custom(move |attempt| {
-        let host = attempt.url().host_str().unwrap_or_default().to_owned();
-        if grants.allows_host(&host) {
+        if reaches(&grants, attempt.url()) {
             redirect::Policy::default().redirect(attempt)
         } else {
-            attempt.error(RedirectDenied(host))
+            let destination = destination(attempt.url());
+            attempt.error(RedirectDenied(destination))
         }
     })
 }
@@ -398,7 +417,11 @@ struct RedirectDenied(String);
 
 impl Display for RedirectDenied {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "a redirect to `{}` is a host the loading guest's grants do not reach", self.0)
+        write!(
+            f,
+            "a redirect to `{}` is a destination the loading guest's grants do not reach",
+            self.0
+        )
     }
 }
 

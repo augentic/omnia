@@ -16,6 +16,7 @@ use wasm_pkg_client::{Client, Config, PackageRef, Registry, RegistryMapping};
 use wasmtime::Engine;
 
 use self::named::Named;
+pub use self::named::{metadata_url, reaches};
 use crate::store::{NoStore, PackageStore, Reference};
 
 /// Registry acquisition using [wasm-pkg-client], through a [`PackageStore`].
@@ -33,7 +34,7 @@ use crate::store::{NoStore, PackageStore, Reference};
 /// A fetch from the registry a load names is held to the [`Grants`]
 /// [`acquire`](RegistrySource::acquire) is passed. Each request it would
 /// make fails with [`Denied`](omnia_core::ErrorKind::Denied), before anything connects, when
-/// the grants do not reach its host:
+/// the grants do not reach its host and port, the URL's or its scheme's default:
 ///
 /// - the registry's `/.well-known/wasm-pkg/registry.json` metadata;
 /// - the manifest and layer, at the OCI host that metadata names;

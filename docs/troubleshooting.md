@@ -56,11 +56,11 @@ A guest named a `release` with a `registry` other than the one the deployment's 
 
 ### `registry ... is a host the loading guest's grants do not reach`
 
-A guest named a `release` with a `registry` whose host its `hosts` grant does not reach, so the load is `denied` before anything is fetched. Add the registry's host to the loading guest's `hosts`, or drop the registry and let the deployment's routing pick one. A registry spelled as an address, or ending in a `.`, is refused under any list, `*` included. A `registry` that is not a host name with an optional `:port` is `invalid`, as `registry ... is not a valid name`, whatever the grants.
+A guest named a `release` with a `registry` whose host and port its `hosts` grant does not reach, so the load is `denied` before anything is fetched. A registry named without a port is held on its scheme's: 443, or 80 for `localhost` and `127.0.0.1`. Add the registry's host, or its host and port, to the loading guest's `hosts`, or drop the registry and let the deployment's routing pick one. A registry spelled as an address, or ending in a `.`, is refused under any list, `*` included. A `registry` that is not a host name with an optional `:port` is `invalid`, as `registry ... is not a valid name`, whatever the grants.
 
-### `registry ... leads to ..., a host the loading guest's grants do not reach`
+### `registry ... leads to ..., a destination the loading guest's grants do not reach`
 
-A guest named a `release` with a `registry` its `hosts` grant reaches, and the fetch led to a host the grant does not: the OCI host the registry's metadata names, the token realm a `401` names, or a redirect. The load is `denied` before anything connects to that host. One registry often spans several hosts. `omnia.host` redirects its metadata to `augentic.io`, which names `ghcr.io`, and `ghcr.io` redirects each layer to `pkg-containers.githubusercontent.com`, so a guest that loads from `omnia.host` lists all four. To list none, route the namespace in the deployment's `registries` and drop the load's `registry`: the registry the deployment's routing picks is held to the routing alone.
+A guest named a `release` with a `registry` its `hosts` grant reaches, and the fetch led to a host and port the grant does not: the OCI host the registry's metadata names, the token realm a `401` names, or a redirect. The message names the destination as `host:port`, with the scheme's default port where the URL names none. The load is `denied` before anything connects there. One registry often spans several hosts. `omnia.host` redirects its metadata to `augentic.io`, which names `ghcr.io`, and `ghcr.io` redirects each layer to `pkg-containers.githubusercontent.com`, so a guest that loads from `omnia.host` lists all four. To list none, route the namespace in the deployment's `registries` and drop the load's `registry`: the registry the deployment's routing picks is held to the routing alone.
 
 ### `the loading guest's grants reach no guest ..., which ... names`
 
@@ -119,7 +119,7 @@ A grants table holds an entry the deployment cannot honour, and the message name
 - an `env` entry that is not a variable name, or a prefix of one ending in `*`;
 - an `env` entry that reaches no variable `[env] inherit` or `--env` passes;
 - a `mounts` entry that names no `[[mount]]` of the deployment;
-- a `hosts` entry that carries a scheme, a port, or a path, is an IP literal, or ends in a numeric label (`2130706433`, `example.1`), which reads as an IP address, where a host name, `*.suffix`, or `*` belongs;
+- a `hosts` entry that carries a scheme or a path, is an IP literal, ends in a numeric label (`2130706433`, `example.1`), which reads as an IP address, names a port on `*`, carries a port that is not a number from 1 to 65535, or writes its port with a leading zero (`:0443` for `:443`). A host name or `*.suffix` belongs there, with an optional `:port`, or `*`;
 - a `guests` entry that is empty or holds a `*` before its end, where a guest name or a prefix of one ending in `*` belongs;
 - an `interfaces` entry that names an interface (`wasi:http/types`), a version (`wasi:http@0.3.0`), or a bare namespace (`wasi`), where a package (`wasi:http`) or a prefix such as `wasi:*` belongs.
 
@@ -246,7 +246,7 @@ Asking to write a read-only mount does not fail startup. The guest can read the 
 
 ### An outbound request fails with `http-request-denied`
 
-The request's host, or the host a redirect leads to, is outside the guest's `hosts` list. The host refuses it before anything connects. A grants table that leaves out `hosts`, `[plugins.grants]` included, reaches no hosts. Add the host: a whole name, `*.suffix` for a domain and every host beneath it, or `*` for every host name. A host spelled as an address (`127.0.0.1`, `2130706433`, `[::1]`), or one ending in a `.`, is refused under any list, `*` included. Only an unrestricted guest can reach an address. In a test, `MatchedHttp` refuses the same requests and records none of them.
+The request's host and port, or those a redirect leads to, are outside the guest's `hosts` list. The port is the URL's, else 80 for `http` and 443 for `https`. The host refuses it before anything connects. A grants table that leaves out `hosts`, `[plugins.grants]` included, reaches no hosts. Add the host: a whole name, `*.suffix` for a domain and every host beneath it, or `*` for every host name. A name or `*.suffix` with `:port` reaches that port alone, so add the port the request dials, or drop it to reach every port. A host spelled as an address (`127.0.0.1`, `2130706433`, `[::1]`), or one ending in a `.`, is refused under any list, `*` included. Only an unrestricted guest can reach an address. In a test, `MatchedHttp` refuses the same requests and records none of them.
 
 ### `guest ... may not call ... (call to ...): its grants reach no such guest`
 
@@ -282,7 +282,7 @@ The host rejected the request, or the guest's side of its session: messages with
 
 ### `worker egress ... reaches hosts the guest's grants do not`
 
-The completion is `denied`: its worker `egress` names a host the guest's `hosts` grant does not cover. Each entry must lie within the list. `*.example.com` covers `api.example.com` and `*.api.example.com`, and `api.example.com` covers itself alone. Add the host to the guest's `hosts`, or narrow the egress.
+The completion is `denied`: its worker `egress` names a host the guest's `hosts` grant does not cover. Each entry must lie within the list. `*.example.com` covers `api.example.com` and `*.api.example.com`, and `api.example.com` covers itself alone. Egress names no port, so an entry of `hosts` that names one covers no egress. Add the host, without a port, to the guest's `hosts`, or narrow the egress.
 
 ### `no local tree on this node` (cursor backend)
 

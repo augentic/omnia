@@ -1,5 +1,7 @@
 //! Host-name patterns: the rule a `hosts` grant and a model worker's
 //! `egress` share.
+//!
+//! A `hosts` entry may also name one port.
 
 use std::net::IpAddr;
 
@@ -36,6 +38,75 @@ pub fn host_pattern(entry: &str) -> Result<(), &'static str> {
         return Err("ends in a numeric label, which reads as an IP address");
     }
     Ok(())
+}
+
+// A `hosts` entry: `*`, or a host pattern with an optional decimal port.
+// The port is written as the number alone, so two spellings of one entry
+// never differ.
+pub fn host_grant(entry: &str) -> Result<(), &'static str> {
+    // a scheme, a path, or an address reads as itself, not as a port
+    if entry.contains("://")
+        || entry.contains('/')
+        || entry.trim_prefix("*.").starts_with('[')
+        || entry.parse::<IpAddr>().is_ok()
+    {
+        return host_pattern(entry);
+    }
+    let (pattern, port) = split_port(entry);
+    let Some(port) = port else {
+        return host_pattern(pattern);
+    };
+    if pattern == "*" {
+        return Err("names a port on `*`, which reaches every port already");
+    }
+    let number = port
+        .parse::<u16>()
+        .ok()
+        .filter(|number| *number != 0 && port.bytes().all(|byte| byte.is_ascii_digit()));
+    let Some(number) = number else {
+        return Err("carries a port that is not a number from 1 to 65535");
+    };
+    if number.to_string() != port {
+        return Err("writes its port with a leading zero");
+    }
+    host_pattern(pattern)
+}
+
+// whether the `hosts` entry reaches `host` on `port`; a check that knows no
+// port is reached only by an entry that names none
+pub fn grant_matches(entry: &str, host: &str, port: Option<u16>) -> bool {
+    let (pattern, entry_port) = split_port(entry);
+    entry_port.is_none_or(|entry_port| port.is_some() && entry_port.parse().ok() == port)
+        && matches_host(pattern, host)
+}
+
+// whether every host and port `inner` reaches, `outer` reaches too
+pub fn grant_covers(outer: &str, inner: &str) -> bool {
+    let (outer, outer_port) = split_port(outer);
+    let (inner, inner_port) = split_port(inner);
+    (outer_port.is_none() || outer_port == inner_port) && covers_host(outer, inner)
+}
+
+// the entry reaching exactly what both reach, when anything is reached by both
+pub fn grant_meet(a: &str, b: &str) -> Option<String> {
+    let (a_pattern, a_port) = split_port(a);
+    let (b_pattern, b_port) = split_port(b);
+    if a_port.is_some() && b_port.is_some() && a_port != b_port {
+        return None;
+    }
+    let port = a_port.or(b_port);
+    let pattern = if covers_host(b_pattern, a_pattern) {
+        a_pattern
+    } else if covers_host(a_pattern, b_pattern) {
+        b_pattern
+    } else {
+        return None;
+    };
+    Some(port.map_or_else(|| pattern.to_owned(), |port| format!("{pattern}:{port}")))
+}
+
+fn split_port(entry: &str) -> (&str, Option<&str>) {
+    entry.rsplit_once(':').map_or((entry, None), |(pattern, port)| (pattern, Some(port)))
 }
 
 // A host matches as a plain name alone. A URL parser reads an IP literal or

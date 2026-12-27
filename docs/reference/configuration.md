@@ -168,7 +168,7 @@ routes.websocket = ["events.*"]     # one optional list per trigger
 [guest.grants]                      # required unless the guest sets grants = "all"
 env = ["ORDERS_*"]                  # of what [env] inherit passes
 mounts = [{ name = ".", writable = true }]  # ask to write the workspace
-hosts = ["api.example.com"]         # the hosts it calls out to
+hosts = ["api.example.com:443"]     # the hosts it calls out to, here on one port
 guests = ["responder"]              # the guests it calls or loads
 interfaces = [                      # the packages it imports code from
     "wasi:cli", "wasi:clocks", "wasi:random", "omnia:otel",  # what every omnia-sdk guest imports
@@ -240,7 +240,9 @@ Field notes:
     - the `registry` an `omnia:plugins` `release` load names, and each request and redirect of its fetch, which are `denied` before anything connects;
     - each address an `omnia:vcs` `clone`, `fetch`, or `push` dials, and each redirect its backend follows, which are `denied` before anything connects.
 
-    An entry is a host name (`api.example.com`), `*.suffix` for a domain and every host beneath it, or `*` for every host name. It carries no scheme, port, or path, is not an IP literal, and does not end in a numeric label (`2130706433`, `example.1`), which reads as an IP address. Matching ignores case. The list matches plain host names alone, `*` included, so a host spelled as an address, or one ending in a `.`, is refused under any list. [Security Model](../security-model.md#what-omnia-does-not-protect-against) says what a granted name can still lead to.
+    An entry is a host name (`api.example.com`), `*.suffix` for a domain and every host beneath it, or `*` for every host name. A host name or `*.suffix` may end in a colon and a decimal port from 1 to 65535, written without leading zeros, as in `api.internal:8443`. The wildcard `*` alone takes no port. A name carries no scheme or path, is not an IP literal, and does not end in a numeric label (`2130706433`, `example.1`), which reads as an IP address. Matching ignores case. An entry without a port allows every port on the names it matches. An entry with a port allows only that port. No list, even `*`, matches an address or a name ending in `.`.
+
+    Each HTTP request and redirect must match both the name and the destination port. A URL without a port uses 80 for HTTP or 443 for HTTPS. A guest loaded by path or release gets only the destinations both grants allow. For example, `*.example.com:443` combined with `api.example.com` allows only `api.example.com:443`. [Security Model](../security-model.md#what-omnia-does-not-protect-against) says what a granted name can still lead to.
   - `guests` — the guests the guest calls or loads, by name. The list holds:
     - each link call, which fails before its target loads, naming the caller and the target;
     - each `omnia:plugins` load, which is `denied` before anything is read or fetched. A load is held by the name it registers under: the declared name, a path's file stem, or a release's reference without its version.

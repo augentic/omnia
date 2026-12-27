@@ -193,10 +193,10 @@ impl WasiHttpHooks for HttpHooks {
         Box::new(async move {
             let (mut parts, body) = request.into_parts();
 
-            // the URL is parsed once, so the host checked is the host dialled
+            // the URL is parsed once, so the host and port checked are the ones dialled
             let url = reqwest::Url::parse(&parts.uri.to_string())
                 .map_err(|_parse| HttpError::HttpRequestUriInvalid)?;
-            if url.host_str().is_some_and(|host| !grants.allows_host(host)) {
+            if url.host_str().is_some_and(|host| !reaches(&grants, host, &url)) {
                 return Err(HttpError::HttpRequestDenied);
             }
 
@@ -309,17 +309,27 @@ impl Clients {
 // reqwest's default policy past the host check, so its ten-hop limit holds
 fn held_redirects(grants: Arc<Grants>) -> redirect::Policy {
     redirect::Policy::custom(move |attempt| {
-        let host = attempt.url().host_str().unwrap_or_default().to_owned();
-        if grants.allows_host(&host) {
+        let url = attempt.url();
+        let host = url.host_str().unwrap_or_default();
+        if reaches(&grants, host, url) {
             redirect::Policy::default().redirect(attempt)
         } else {
-            attempt.error(RedirectDenied(host))
+            let destination = url
+                .port_or_known_default()
+                .map_or_else(|| host.to_owned(), |port| format!("{host}:{port}"));
+            attempt.error(RedirectDenied(destination))
         }
     })
 }
 
+// The port is the URL's, else its scheme's default.
+fn reaches(grants: &Grants, host: &str, url: &reqwest::Url) -> bool {
+    url.port_or_known_default()
+        .map_or_else(|| grants.allows_host(host), |port| grants.allows_host_port(host, port))
+}
+
 #[derive(Debug, thiserror::Error)]
-#[error("a redirect to `{0}` is a host the guest's grants do not reach")]
+#[error("a redirect to `{0}` is a destination the guest's grants do not reach")]
 struct RedirectDenied(String);
 
 // A response body held to its between-bytes limit: the deadline

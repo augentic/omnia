@@ -466,8 +466,13 @@ fn rename(id: i64) -> Request<Bytes> {
 #[tokio::test]
 async fn harness_http_hosts() {
     let price = Response::new(Bytes::from_static(br#"{"price":12}"#));
-    let http = MatchedHttp::default().on(Method::GET, "https://prices.test/items/7", price);
-    let grants = Grants::none().hosts(["prices.test"]).interfaces(["*"]);
+    let quote = Response::new(Bytes::from_static(br#"{"quote":3}"#));
+    let http = MatchedHttp::default().on(Method::GET, "https://prices.test/items/7", price).on(
+        Method::GET,
+        "http://quotes.test/items/7",
+        quote,
+    );
+    let grants = Grants::none().hosts(["prices.test:443", "quotes.test:80"]).interfaces(["*"]);
     let guest = GuestEntry::new("hosts", test_programs::HARNESS_HTTP_HOSTS).command();
 
     let status = Deployment::new()
@@ -481,8 +486,9 @@ async fn harness_http_hosts() {
         .expect("deployment runs");
     assert_eq!(status, ExitStatus::SUCCESS, "the guest's assertions held");
 
-    let [priced] = http.requests().try_into().expect("one request recorded");
-    assert_eq!(priced.uri, "https://prices.test/items/7");
+    // only the two requests on each scheme's default port were recorded
+    let uris: Vec<String> = http.requests().iter().map(|request| request.uri.to_string()).collect();
+    assert_eq!(uris, ["https://prices.test/items/7", "http://quotes.test/items/7"]);
 }
 
 #[test]

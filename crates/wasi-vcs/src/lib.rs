@@ -93,8 +93,10 @@ impl<B: Provides<Self>> Host<B> for WasiVcs {
 /// [`push`](Self::push) take the [`Grants`] of the store's guest,
 /// [`Grants::all`] for a guest without a grants table. A backend refuses
 /// each address the call would dial, and each redirect it would follow,
-/// whose host [`Grants::allows_host`] refuses. The call fails with
-/// [`Error::Denied`] before anything connects.
+/// whose host and port [`Grants::allows_host_port`] refuses. The call fails
+/// with [`Error::Denied`] before anything connects. A backend that checks
+/// the host alone, through [`Grants::allows_host`], is reached only by an
+/// entry that names no port.
 ///
 /// A local address names no host, so the guest's mounts hold it instead. A
 /// backend locates each one a call would dial through [`Place::locate`], a

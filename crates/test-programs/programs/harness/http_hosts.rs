@@ -1,5 +1,9 @@
-//! Two outbound GETs under a `hosts` grant of `prices.test` alone.
-//! `prices.test` answers, and `other.test` is `http-request-denied`.
+//! Outbound GETs under a `hosts` grant of `prices.test:443` and
+//! `quotes.test:80`.
+//!
+//! `prices.test` over `https` and `quotes.test` over `http` answer on
+//! their default ports. Their other ports and `other.test` are
+//! `http-request-denied`.
 
 use http::{Method, Request, StatusCode};
 use wasip3::http::types::ErrorCode;
@@ -12,11 +16,21 @@ async fn scenario() {
         .expect("`prices.test` is granted");
     assert_eq!(response.status(), StatusCode::OK);
 
-    let error = omnia_sdk::http::send(get("https://other.test/items/7"))
+    let response = omnia_sdk::http::send(get("http://quotes.test/items/7"))
         .await
-        .expect_err("`other.test` is outside the grant");
-    let code = error.downcast_ref::<ErrorCode>().expect("a wasi:http error code");
-    assert!(matches!(code, ErrorCode::HttpRequestDenied), "got {code:?}");
+        .expect("`quotes.test` over `http` is granted");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    for url in [
+        "https://other.test/items/7",
+        "http://prices.test/items/7",
+        "https://prices.test:8443/items/7",
+        "https://quotes.test/items/7",
+    ] {
+        let error = omnia_sdk::http::send(get(url)).await.expect_err("outside the grant");
+        let code = error.downcast_ref::<ErrorCode>().expect("a wasi:http error code");
+        assert!(matches!(code, ErrorCode::HttpRequestDenied), "`{url}` got {code:?}");
+    }
 }
 
 fn get(url: &str) -> Request<String> {

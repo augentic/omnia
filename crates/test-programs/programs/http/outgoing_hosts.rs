@@ -1,8 +1,14 @@
-//! Outbound GETs under a `hosts` grant that reaches `localhost`, against the
-//! host's loopback origin by name and by address. `localhost` answers, and a
-//! redirect within it is followed. The loopback address is
-//! `http-request-denied` however it is spelled, whether the guest names it
-//! or a redirect from `localhost` leads there.
+//! Outbound GETs under a `hosts` grant that reaches `localhost` on the port
+//! `PORT` names, against the host's loopback origin by name and by address.
+//!
+//! `localhost` answers, and a redirect within it is followed. The loopback
+//! address is `http-request-denied` however it is spelled, whether the guest
+//! names it or a redirect from `localhost` leads there.
+//!
+//! A second origin listens on `OTHER_PORT`. When `PORTED` is `true`, the
+//! grant names `PORT`, so a request to the other origin is
+//! `http-request-denied`, whether the guest names it or a redirect leads
+//! there. Otherwise it answers.
 
 use http::{Method, Request, StatusCode};
 use omnia_sdk::config;
@@ -12,6 +18,8 @@ omnia_sdk::command::export!(scenario);
 
 async fn scenario() {
     let port: String = config::require("PORT").await.expect("PORT seeded");
+    let other: String = config::require("OTHER_PORT").await.expect("OTHER_PORT seeded");
+    let ported: String = config::require("PORTED").await.expect("PORTED seeded");
     let by_name = format!("http://localhost:{port}");
     let by_address = format!("http://127.0.0.1:{port}");
 
@@ -37,6 +45,19 @@ async fn scenario() {
             omnia_sdk::http::send(get(&url)).await.expect_err("an address is outside the grant");
         let code = error.downcast_ref::<ErrorCode>().expect("a wasi:http error code");
         assert!(matches!(code, ErrorCode::HttpRequestDenied), "`{url}` got {code:?}");
+    }
+
+    let other = format!("http://localhost:{other}");
+    for url in [format!("{other}/resource"), format!("{by_name}/redirect?to={other}/resource")] {
+        let sent = omnia_sdk::http::send(get(&url)).await;
+        if ported == "true" {
+            let error = sent.expect_err("another port is outside the grant");
+            let code = error.downcast_ref::<ErrorCode>().expect("a wasi:http error code");
+            assert!(matches!(code, ErrorCode::HttpRequestDenied), "`{url}` got {code:?}");
+        } else {
+            let response = sent.expect("every port of `localhost` is granted");
+            assert_eq!(response.status(), StatusCode::OK, "`{url}`");
+        }
     }
 }
 

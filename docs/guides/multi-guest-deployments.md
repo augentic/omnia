@@ -168,7 +168,7 @@ Once a guest has a table, a list the table leaves out grants nothing, `interface
 
 - `env` filters the guest's environment.
 - `mounts` limits the guest's preopens and the paths it may load a component from. A name alone gives read-only access. If the adapter must write `data`, use `mounts = [{ name = "data", writable = true }]` and mark the deployment's `data` mount writable too.
-- `hosts` refuses an outbound `wasi:http` request, or a redirect, to a host outside it before anything connects. It holds a model worker's `egress` the same way, and the registry a plugin load names at every request and redirect of its fetch. It matches host names alone, so `*` reaches every name and never an address.
+- `hosts` refuses an outbound `wasi:http` request, or a redirect, to a host outside it before anything connects. It holds a model worker's `egress` the same way, and the registry a plugin load names at every request and redirect of its fetch. An entry such as `api.example.com:443` reaches one port of its host, and one without a port every port. It matches host names, never addresses, so `*` reaches every name and never an address.
 - `guests` refuses a link call to a guest outside it before that guest loads, and an `omnia:plugins` load that registers under a name outside it before anything is read.
 - `interfaces` refuses a component that imports code from a package outside it when the guest is admitted, naming every such package at once. Name each package rather than writing `wasi:*`, which would grant `wasi:http`, and with it outbound requests to its `hosts`, to a guest that serves no HTTP.
 

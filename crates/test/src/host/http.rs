@@ -39,7 +39,7 @@ impl Recorded {
 /// Outbound `wasi:http` answered by the first route matching method, URL,
 /// and optionally body.
 ///
-/// A request to a host the guest's grants do not reach fails with
+/// A request to a host and port the guest's grants do not reach fails with
 /// [`HttpRequestDenied`](ErrorCode::HttpRequestDenied), as it does over
 /// [`HttpDefault`](omnia_wasi_http::HttpDefault), and is not recorded. Every
 /// other request is recorded, matched or not. One no route matches fails the
@@ -132,8 +132,19 @@ impl WasiHttpHooks for Hooks {
         &mut self, request: Request<WasiBody>, _options: Option<RequestOptions>, settled: Settled,
     ) -> Box<dyn Future<Output = Result<(Response<WasiBody>, Settled), ErrorCode>> + Send> {
         let inner = Arc::clone(&self.inner);
-        let denied = request.uri().host().is_some_and(|host| {
-            self.grants.as_ref().is_some_and(|grants| !grants.allows_host(host))
+        let uri = request.uri();
+        let port = uri.port_u16().or_else(|| match uri.scheme_str() {
+            Some("http") => Some(80),
+            Some("https") => Some(443),
+            _ => None,
+        });
+        let denied = uri.host().is_some_and(|host| {
+            self.grants.as_ref().is_some_and(|grants| {
+                !port.map_or_else(
+                    || grants.allows_host(host),
+                    |port| grants.allows_host_port(host, port),
+                )
+            })
         });
         Box::new(async move {
             if denied {

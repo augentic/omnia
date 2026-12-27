@@ -458,9 +458,11 @@ async fn named_registry_protocols() {
 }
 
 // Every way the loopback serves the release, fetched first under a grant of
-// its host name alone and then under every host. A fetch with a hop to the
-// address is refused at that hop, before it connects, and succeeds once every
-// host is granted. The rest succeed under both. A realm is sent the
+// its host name alone, then of that name on the registry's port, and then
+// under every host. A fetch with a hop to the address is refused at that hop,
+// before it connects, and succeeds once every host is granted. The rest
+// succeed under all three. A hop to another port of the granted name is
+// refused under a grant of the registry's port. A realm is sent the
 // deployment's credentials for the registry and no others.
 #[tokio::test]
 async fn registry_hops() {
@@ -469,29 +471,51 @@ async fn registry_hops() {
     let acquirer = RegistryClient::new(config, NoStore);
     let named = loopback.name();
     let held = Grants::all().hosts([NAME]);
+    let ported = Grants::all().hosts([named.as_str()]);
+    let denied = |fetched: &Result<Vec<u8>, Error>, destination: &str| {
+        let needle = format!("registry `{named}` leads to `{destination}`");
+        matches!(fetched.as_ref().err().and_then(|error| failed_as(error, ErrorKind::Denied)), Some(detail) if detail.contains(&needle))
+    };
 
     for fetch in Fetch::ALL {
-        let mut exchanges = fetch.exchanges(&loopback);
-        let refused = exchanges.iter().position(|exchange| exchange.host == ADDRESS);
-        exchanges.truncate(refused.unwrap_or(exchanges.len()));
-        loopback.script(exchanges);
-        let fetched = acquirer.acquire(PACKAGE, Some(&named), &held).await;
-        if refused.is_some() {
-            let needle = format!("registry `{named}` leads to `{ADDRESS}`");
-            assert!(
-                matches!(fetched.as_ref().err().and_then(|error| failed_as(error, ErrorKind::Denied)), Some(detail) if detail.contains(&needle)),
-                "{fetch:?} is refused at the hop to the address: {fetched:?}"
-            );
-        } else {
-            assert_eq!(fetched.expect("fetches"), CONTENT, "{fetch:?}");
+        for grants in [&held, &ported] {
+            let mut exchanges = fetch.exchanges(&loopback);
+            let refused = exchanges.iter().position(|exchange| exchange.host == ADDRESS);
+            exchanges.truncate(refused.unwrap_or(exchanges.len()));
+            loopback.script(exchanges);
+            let fetched = acquirer.acquire(PACKAGE, Some(&named), grants).await;
+            if refused.is_some() {
+                assert!(
+                    denied(&fetched, &loopback.authority(ADDRESS)),
+                    "{fetch:?} is refused at the hop to the address: {fetched:?}"
+                );
+            } else {
+                assert_eq!(fetched.expect("fetches"), CONTENT, "{fetch:?}");
+            }
+            loopback.finish();
         }
-        loopback.finish();
 
         loopback.script(fetch.exchanges(&loopback));
         let fetched = acquirer.acquire(PACKAGE, Some(&named), &Grants::all()).await;
         assert_eq!(fetched.expect("fetches under every host"), CONTENT, "{fetch:?}");
         loopback.finish();
     }
+
+    // the closed port is never dialled, so nothing but the grant refuses it
+    loopback.script([
+        Exchange::new(NAME, METADATA, not_found()),
+        Exchange::new(NAME, MANIFEST, manifest(CONTENT)),
+        Exchange::new(NAME, layer(""), redirect(&format!("http://{NAME}:1/layer"))),
+    ]);
+    let fetched = acquirer.acquire(PACKAGE, Some(&named), &ported).await;
+    assert!(denied(&fetched, &format!("{NAME}:1")), "the hop to port 1: {fetched:?}");
+    loopback.finish();
+
+    loopback.script([]);
+    let elsewhere = Grants::all().hosts([format!("{NAME}:1")]);
+    let fetched = acquirer.acquire(PACKAGE, Some(&named), &elsewhere).await;
+    assert!(denied(&fetched, &named), "the registry's own port: {fetched:?}");
+    loopback.finish();
 
     let credentials = "auth = { username = \"omnia\", password = \"secret\" }\n";
     let config = Config::from_toml(&format!("{}{credentials}", loopback.toml()))
