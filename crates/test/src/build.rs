@@ -8,7 +8,8 @@
 //! profile directory shared by every outer feature set, profile, and
 //! build-script hash, so a version or toolchain bump rebuilds the fixtures
 //! incrementally rather than leaving the previous tree behind under a
-//! per-hash `OUT_DIR`.
+//! per-hash `OUT_DIR`. Because every outer feature set reads the same guests,
+//! [`Components::features`] takes one fixed list.
 //!
 //! ```no_run
 //! // build.rs
