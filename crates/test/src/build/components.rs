@@ -65,8 +65,13 @@ impl Components {
     /// Cargo features enabled on the package whose examples are built.
     ///
     /// A feature-gated handler reaches its suite only when the guest is
-    /// built with the feature, so a `build.rs` passes the ones its own
-    /// package was built with.
+    /// built with the feature, so name every feature a suite needs.
+    ///
+    /// Pass the same fixed list for every outer build. In one build
+    /// directory, every outer feature set and profile reads the same guest
+    /// file for a program. A list taken from the outer build's features lets
+    /// a build with other features replace that file. A test built earlier
+    /// and not rebuilt then runs the other build's guest.
     #[must_use]
     pub fn features<S: Into<String>>(mut self, names: impl IntoIterator<Item = S>) -> Self {
         self.features.extend(names.into_iter().map(Into::into));
