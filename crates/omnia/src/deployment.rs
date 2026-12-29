@@ -10,10 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
-pub use manifest::{
-    Env, GuestEntry, GuestRoutes, Manifest, Mount, PluginsConfig, RegistryConfig, Transport,
-    TransportKind,
-};
+pub use manifest::{Env, GuestEntry, GuestRoutes, Manifest, Mount, PluginsConfig, RegistryConfig};
 use omnia_core::wasmtime::component::Linker;
 use omnia_core::wasmtime::{Config, Engine};
 use omnia_core::{

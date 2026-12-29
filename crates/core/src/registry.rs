@@ -102,10 +102,10 @@ impl From<String> for GuestId {
 }
 
 /// A registered guest over the backend bundle `B`: an opaque identity bound
-/// to a resolution target.
+/// to its pre-instantiated component.
 pub struct Guest<B: 'static> {
     id: GuestId,
-    target: Target<B>,
+    instance_pre: InstancePre<StoreCtx<B>>,
     digest: Digest,
     exports: Arc<[String]>,
     grants: Arc<Grants>,
@@ -116,7 +116,7 @@ impl<B: 'static> Guest<B> {
     // the digest is of the bytes the guest was loaded from, so the
     // attestation lives and dies with the registry entry itself
     #[must_use]
-    pub(crate) fn local(
+    pub(crate) fn new(
         id: GuestId, instance_pre: InstancePre<StoreCtx<B>>, digest: Digest, grants: Grants,
         resources: GuestResources,
     ) -> Self {
@@ -128,7 +128,7 @@ impl<B: 'static> Guest<B> {
             .collect();
         Self {
             id,
-            target: Target::Local(instance_pre),
+            instance_pre,
             digest,
             exports,
             grants: Arc::new(grants),
@@ -171,9 +171,7 @@ impl<B: 'static> Guest<B> {
     /// fresh on a new [`wasmtime::Store`] per call.
     #[must_use]
     pub const fn instance_pre(&self) -> &InstancePre<StoreCtx<B>> {
-        match &self.target {
-            Target::Local(pre) => pre,
-        }
+        &self.instance_pre
     }
 
     /// Returns the underlying component, used to introspect the guest's
@@ -182,11 +180,6 @@ impl<B: 'static> Guest<B> {
     pub fn component(&self) -> &Component {
         self.instance_pre().component()
     }
-}
-
-// a remote variant will land with distributed transport
-enum Target<B: 'static> {
-    Local(InstancePre<StoreCtx<B>>),
 }
 
 /// Pre-instantiated guests keyed by identity, sharing an [`Engine`] and a native host set.
@@ -242,7 +235,7 @@ impl<B: 'static> Registry<B> {
                 .instantiate_pre(&native_linker, &id, &component)
                 .with_context(|| format!("pre-instantiating guest `{id}`"))?;
             let resolved = resources.resolve(&grants);
-            let guest = Guest::local(id.clone(), instance_pre, digest, grants, resolved);
+            let guest = Guest::new(id.clone(), instance_pre, digest, grants, resolved);
             if guests.insert(id.clone(), Arc::new(guest)).is_some() {
                 bail!("duplicate guest id `{id}`: guest identities must be unique");
             }

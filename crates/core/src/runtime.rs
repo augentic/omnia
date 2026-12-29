@@ -744,7 +744,7 @@ impl<B: Backends> Runtime<B> {
             .instantiate_pre(&id, &component)
             .map_err(|error| Error::invalid(format!("pre-instantiating `{id}`: {error:#}")))?;
         let resources = self.inner.resources.resolve(&grants);
-        let guest = Arc::new(Guest::local(id.clone(), instance_pre, digest, grants, resources));
+        let guest = Arc::new(Guest::new(id.clone(), instance_pre, digest, grants, resources));
 
         match registry.publish(Arc::clone(&guest)) {
             Ok(()) => {

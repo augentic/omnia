@@ -16,7 +16,7 @@ cargo run --example http-routing -- run --manifest examples/http-routing/omnia.t
 
 The `runtime!` macro can also compile a default deployment into the binary: a path via `manifest:`, or the manifest itself via the inline `guests` / `mounts` / `plugins` keys, where each guest's component is embedded in the binary and carries its own `routes`. That default is used only when the command line supplies no source. See [Composing a Runtime](composing-a-runtime.md#default-manifest-manifest).
 
-A manifest declares guests, mounts, routes, each guest's grants, the package store and registries, and transports. It needs at least one `[[guest]]`, and each guest must state its grants. Paths resolve relative to the manifest's own directory.
+A manifest declares guests, mounts, routes, each guest's grants, and the package store and registries. It needs at least one `[[guest]]`, and each guest must state its grants. Paths resolve relative to the manifest's own directory.
 
 ```toml
 [[guest]]
@@ -138,7 +138,6 @@ A few constraints:
 - Dispatch is deployment-wide. An unrestricted guest can call any guest that exports the interface it imports. A guest with a [grants table](#grants-what-each-guest-reaches) imports the interface only when its `interfaces` name the package, and calls only the guests its `guests` name. An import no guest exports is relayed too, so the deployment boots and the call fails. The exporter does not have to be loaded at startup: a manifest file's guest loads when the first call names it (so above, `router`'s first `echo` is what loads `responder`), and a guest registered later — or loaded through `omnia:plugins/loader` — can serve the call too. A runtime built without Omnia's `link` feature leaves such imports unsatisfied, so the deployment fails at boot.
 - Calls can nest (A calls B calls C) up to `MAX_DISPATCH_DEPTH` (default 8), so accidental recursion cannot run forever.
 - Each call takes an instance from the pool but no slot of the [concurrency gate](../reference/configuration.md#concurrency-gate), so set `MAX_CONCURRENT_INVOCATIONS` below `POOL_MAX_INSTANCES` by the margin [Pool sizing](performance-tuning.md#2-pool-sizing) works out.
-- Today the call stays in-process. Declaring `unix`, `nats`, or `quic` under `[transport]` is rejected at load.
 
 The [`guest-link`](../../examples/guest-link/) example is a complete caller/callee pair.
 
