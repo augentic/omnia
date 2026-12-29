@@ -13,7 +13,7 @@ use omnia::wasmtime::component::{Linker, Val};
 use omnia::{
     Backends, ChainCtx, ChainPolicy, CompileOptions, Deployment, DeploymentBuilder, Digest,
     ErrorKind, Grants, GuestEntry, GuestId, Host, Manifest, Mode, Runtime, RuntimeOptions,
-    StoreCtx, Transport, TransportKind, Verified,
+    StoreCtx, Verified,
 };
 use tracing_subscriber::layer::{Context, SubscriberExt as _};
 use tracing_subscriber::{EnvFilter, Layer, Registry};
@@ -741,14 +741,8 @@ async fn invalid_manifests() {
          [[guest]]\nsource.path = \"./b/echo.wasm\"\n",
     )
     .expect("writing the manifest");
-    let mut unix =
-        Manifest::new().guest(GuestEntry::new("only", "./only.wasm").grants(Grants::all()));
-    unix.transport = Transport {
-        default: TransportKind::Unix,
-    };
 
     let rows = [
-        (unix, "transport `Unix` is not yet implemented"),
         (
             Manifest::new()
                 .guest(GuestEntry::new("a", "./a.wasm").command())

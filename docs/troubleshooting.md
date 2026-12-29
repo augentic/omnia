@@ -98,10 +98,6 @@ Another process holds the trigger port. `HTTP_ADDR` (default `0.0.0.0:8080`) and
 
 Backends connect eagerly at startup, before the deployment assembles; a bad `REDIS_URL`/`POSTGRES_URL`/etc. fails the whole process by design. The error names the backend. For local work, either start the service or switch the runtime back to the in-tree default backend.
 
-### `transport ... is not yet implemented`
-
-Only `in-process` is a valid `[transport] default`. Remove `unix`/`nats`/`quic` from the manifest — they're reserved for distributed dispatch.
-
 ### `guest ... is the package ..., but this runtime was built without the loader feature`
 
 A manifest declares a `source.package` guest, but the runtime has no registry client to fetch it with. Packages are fetched through omnia's `loader` feature; enable it on the `omnia` dependency (`features = ["loader"]`), or give the guest a `source.path`.

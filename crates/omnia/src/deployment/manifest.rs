@@ -44,8 +44,6 @@ pub struct Manifest {
     /// declared `source.package` or one a guest loads — is acquired through;
     /// absent, every package is refused.
     pub plugins: Option<PluginsConfig>,
-    /// Transport configuration for host-mediated calls.
-    pub transport: Transport,
 }
 
 impl Manifest {
@@ -203,12 +201,6 @@ impl Manifest {
                 .grants
                 .validate(&mounts, &self.env.inherit)
                 .context("`[plugins.grants]` is invalid")?;
-        }
-        if self.transport.default != TransportKind::InProcess {
-            bail!(
-                "transport `{:?}` is not yet implemented; only in-process transport is supported",
-                self.transport.default
-            );
         }
         // refuse policy the compiled runtime cannot serve, rather than never install it
         if !features.loader {
@@ -648,32 +640,6 @@ pub struct GuestRoutes {
     pub messaging: Vec<String>,
     /// WebSocket route patterns (same syntax as messaging).
     pub websocket: Vec<String>,
-}
-
-/// Transport configuration for host-mediated calls.
-///
-/// Only the in-process default is implemented; manifest validation rejects any
-/// other value.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Transport {
-    /// The transport used for host-mediated calls.
-    pub default: TransportKind,
-}
-
-/// A transport mechanism for host-mediated calls.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-pub enum TransportKind {
-    /// In-process in-memory routing — the co-located default (the only implemented kind).
-    #[default]
-    InProcess,
-    /// Unix-domain socket (same node, separate processes).
-    Unix,
-    /// NATS (cross-node).
-    Nats,
-    /// QUIC (cross-node).
-    Quic,
 }
 
 // Unit tests by design: manifest parsing/validation is pure translation.

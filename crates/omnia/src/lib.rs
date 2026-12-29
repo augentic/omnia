@@ -40,7 +40,7 @@ pub use omnia_plugin::{
 
 pub use self::deployment::{
     Deployment, DeploymentBuilder, Env, GuestEntry, GuestRoutes, Manifest, Mount, PluginsConfig,
-    RegistryConfig, Transport, TransportKind,
+    RegistryConfig,
 };
 pub use self::entry::ManifestSource;
 #[doc(hidden)]
